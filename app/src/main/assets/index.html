@@ -1,0 +1,1621 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>IGRIS OS v4 — Multi-Agent Voice & Automation HUD</title>
+  <style>
+    :root {
+      --bg: #050a12;
+      --bg-grid: rgba(0, 229, 255, 0.05);
+      --panel: rgba(10, 20, 36, 0.88);
+      --panel-solid: #0a1424;
+      --border: rgba(0, 229, 255, 0.25);
+      --border-strong: rgba(0, 229, 255, 0.6);
+      --text: #e8f8ff;
+      --muted: #7ea3ba;
+      --accent: #00e5ff;
+      --accent-2: #7c4dff;
+      --accent-soft: rgba(0, 229, 255, 0.13);
+      --amber: #ffb300;
+      --green: #00e676;
+      --danger: #ff5252;
+      --shadow: 0 0 32px rgba(0, 229, 255, 0.14);
+      --radius: 16px;
+      --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --mono: "JetBrains Mono", "Fira Code", Consolas, monospace;
+    }
+
+    body.theme-modern {
+      --bg: #0e1015;
+      --bg-grid: rgba(255, 255, 255, 0.014);
+      --panel: rgba(22, 25, 32, 0.94);
+      --panel-solid: #161920;
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(124, 156, 255, 0.55);
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #7c9cff;
+      --accent-2: #a78bfa;
+      --accent-soft: rgba(124, 156, 255, 0.14);
+      --shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: var(--font);
+      background-color: var(--bg);
+      background-image:
+        linear-gradient(var(--bg-grid) 1px, transparent 1px),
+        linear-gradient(90deg, var(--bg-grid) 1px, transparent 1px);
+      background-size: 30px 30px;
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+      transition: background-color 0.3s ease, color 0.3s ease;
+    }
+
+    /* Top Bar */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 18px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+      backdrop-filter: blur(12px);
+      position: sticky;
+      top: 0;
+      z-index: 25;
+      flex-wrap: wrap;
+    }
+
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--accent); box-shadow: 0 0 12px var(--accent);
+      animation: pulse 2s infinite;
+    }
+    .brand-name { font-size: 16px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; }
+    .pill {
+      font-size: 11px; font-family: var(--mono); padding: 3px 8px;
+      border-radius: 999px; border: 1px solid var(--border);
+      background: var(--accent-soft); color: var(--accent); white-space: nowrap;
+    }
+
+    .nav-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+    button {
+      font-family: inherit; font-size: 12.5px; font-weight: 500;
+      color: var(--text); background: transparent;
+      border: 1px solid var(--border); border-radius: 10px;
+      padding: 6px 11px; cursor: pointer; transition: all 0.18s ease;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    button:hover { border-color: var(--border-strong); background: var(--accent-soft); }
+    button.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+    button.primary { background: var(--accent); color: #05101a; border-color: var(--accent); font-weight: 600; }
+    button.primary:hover { filter: brightness(1.08); }
+    button.danger { border-color: rgba(255,82,82,0.5); color: #ff8a80; }
+    button.danger:hover { background: rgba(255,82,82,0.18); }
+
+    /* Telemetry Strip */
+    .telemetry {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; padding: 6px 18px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(0, 0, 0, 0.28);
+      font-size: 11.5px; font-family: var(--mono); color: var(--muted);
+      flex-wrap: wrap;
+    }
+    .telemetry span strong { color: var(--text); font-weight: 600; }
+
+    /* Main Grid */
+    .shell {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 290px 1fr;
+      gap: 14px;
+      max-width: 1320px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 14px;
+      min-height: 0;
+    }
+    @media (max-width: 900px) {
+      .shell { grid-template-columns: 1fr; }
+      .side-panel { order: 2; }
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(10px);
+    }
+
+    .side-panel { display: flex; flex-direction: column; gap: 12px; }
+
+    /* Reactor & Waveform */
+    .reactor-wrap { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; }
+    .reactor { position: relative; width: 118px; height: 118px; display: grid; place-items: center; }
+    .ring { position: absolute; border-radius: 50%; border: 2px solid var(--accent); opacity: 0.55; }
+    .ring.r1 { width: 118px; height: 118px; border-style: dashed; animation: spin 18s linear infinite; }
+    .ring.r2 { width: 92px; height: 92px; border-color: var(--border-strong); border-left-color: transparent; border-right-color: transparent; animation: spin-rev 8s linear infinite; }
+    .ring.r3 { width: 64px; height: 64px; background: radial-gradient(circle, var(--accent-soft) 0%, transparent 72%); box-shadow: inset 0 0 18px var(--accent-soft), 0 0 20px var(--accent-soft); }
+    .reactor.listening .ring.r1 { border-color: var(--amber); animation-duration: 4s; }
+    .reactor.thinking .ring.r2 { animation-duration: 1.8s; border-color: var(--green); }
+    .blip-svg { position: relative; z-index: 2; width: 52px; height: 52px; }
+    .status-label { font-size: 12.5px; font-weight: 700; color: var(--accent); letter-spacing: 0.08em; }
+    .status-sub { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+    #waveCanvas { width: 100%; height: 34px; border-radius: 8px; background: rgba(0,0,0,0.22); border: 1px solid var(--border); }
+
+    .mini-title {
+      font-size: 10.5px; font-family: var(--mono); text-transform: uppercase;
+      letter-spacing: 0.12em; color: var(--muted); margin-bottom: 8px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+
+    .quick-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .toggle-chip { justify-content: space-between; font-size: 12px; padding: 7px 9px; }
+    .toggle-chip .state { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+    .toggle-chip.on { border-color: var(--accent); background: var(--accent-soft); }
+    .toggle-chip.on .state { color: var(--accent); font-weight: 700; }
+    .slider-row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; margin-top: 7px; }
+    input[type="range"] { flex: 1; accent-color: var(--accent); }
+
+    /* Chat Area */
+    .chat-card {
+      display: flex; flex-direction: column; gap: 10px;
+      min-height: 580px; max-height: calc(100vh - 122px);
+    }
+
+    .messages {
+      flex: 1; overflow-y: auto; display: flex; flex-direction: column;
+      gap: 11px; padding-right: 4px;
+    }
+
+    .msg {
+      max-width: 90%; padding: 11px 14px; border-radius: 14px;
+      line-height: 1.5; font-size: 13.5px; word-wrap: break-word;
+    }
+    .msg.user {
+      align-self: flex-end; background: var(--accent-soft);
+      border: 1px solid var(--border-strong); border-bottom-right-radius: 4px;
+    }
+    .msg.assistant {
+      align-self: flex-start; background: rgba(255,255,255,0.03);
+      border: 1px solid var(--border); border-bottom-left-radius: 4px;
+    }
+    .msg-meta {
+      font-size: 10.5px; font-family: var(--mono); color: var(--muted);
+      margin-bottom: 5px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    }
+    .agent-tag {
+      font-size: 10px; padding: 1px 6px; border-radius: 6px;
+      background: rgba(124, 77, 255, 0.2); border: 1px solid rgba(124, 77, 255, 0.45);
+      color: #d1c4e9;
+    }
+
+    /* Tool Activity Row */
+    .tool-row {
+      margin-top: 8px; border: 1px solid var(--border); border-radius: 9px;
+      background: rgba(0,0,0,0.25); overflow: hidden; font-size: 11.5px; font-family: var(--mono);
+    }
+    .tool-row-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 5px 9px; cursor: pointer; color: var(--muted); gap: 8px;
+    }
+    .tool-row-head:hover { background: var(--accent-soft); color: var(--text); }
+    .tool-badge { padding: 1px 6px; border-radius: 5px; font-size: 10px; background: rgba(0,230,118,0.16); color: var(--green); }
+    .tool-badge.err { background: rgba(255,82,82,0.18); color: #ff8a80; }
+    .tool-badge.warn { background: rgba(255,179,0,0.2); color: var(--amber); }
+    .tool-row-body { display: none; padding: 7px 9px; border-top: 1px solid var(--border); white-space: pre-wrap; font-size: 11px; color: var(--text); }
+    .tool-row.open .tool-row-body { display: block; }
+
+    /* Confirmation Card inside chat */
+    .confirm-box {
+      margin-top: 9px; padding: 10px 12px; border-radius: 10px;
+      border: 1px solid var(--amber); background: rgba(255,179,0,0.08);
+      display: flex; flex-direction: column; gap: 8px; font-size: 12.5px;
+    }
+    .confirm-actions { display: flex; gap: 8px; }
+
+    /* Artifact Card inside chat */
+    .artifact-card {
+      margin-top: 9px; border: 1px solid var(--border-strong); border-radius: 12px;
+      background: rgba(0, 229, 255, 0.04); padding: 10px 12px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    .artifact-info { display: flex; flex-direction: column; gap: 2px; }
+    .artifact-title { font-weight: 600; font-size: 13px; color: var(--accent); }
+    .artifact-sub { font-size: 11px; font-family: var(--mono); color: var(--muted); }
+
+    /* Agent Selector Row */
+    .agent-bar {
+      display: flex; align-items: center; gap: 6px; overflow-x: auto; padding-bottom: 2px;
+    }
+    .agent-btn {
+      font-size: 11.5px; font-family: var(--mono); padding: 4px 10px;
+      border-radius: 999px; white-space: nowrap; color: var(--muted);
+    }
+    .agent-btn.active {
+      color: var(--accent); border-color: var(--accent); background: var(--accent-soft);
+    }
+
+    /* Quick chips */
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+    .chip {
+      font-size: 11.5px; padding: 4px 9px; border-radius: 999px;
+      color: var(--muted); border: 1px solid var(--border); background: transparent;
+    }
+    .chip:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+
+    /* Composer */
+    .composer {
+      display: flex; align-items: center; gap: 8px; padding: 7px;
+      border-radius: 14px; border: 1px solid var(--border-strong);
+      background: rgba(0,0,0,0.28);
+    }
+    .composer input[type="text"] {
+      flex: 1; background: transparent; border: none; outline: none;
+      color: var(--text); font-size: 13.5px; font-family: inherit;
+      padding: 6px 8px; min-width: 0;
+    }
+    .orb-btn {
+      width: 38px; height: 38px; border-radius: 50%; padding: 0;
+      justify-content: center; background: var(--accent-soft);
+      border-color: var(--accent); color: var(--accent); flex-shrink: 0;
+    }
+    .orb-btn.recording {
+      background: rgba(255,179,0,0.22); border-color: var(--amber);
+      color: var(--amber); animation: pulse 1s infinite;
+    }
+
+    /* Floating STOP Overlay */
+    .stop-overlay {
+      position: fixed; bottom: 22px; right: 22px; z-index: 60;
+      display: none; align-items: center; gap: 10px;
+      padding: 9px 15px; border-radius: 999px;
+      background: #2b0f12; border: 1px solid var(--danger);
+      box-shadow: 0 8px 28px rgba(255,82,82,0.35); color: #ffebee; font-size: 12.5px;
+    }
+    .stop-overlay.show { display: flex; }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.7);
+      backdrop-filter: blur(5px); z-index: 50; display: none;
+      align-items: center; justify-content: center; padding: 14px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 680px; max-height: 88vh; overflow-y: auto;
+      background: var(--panel-solid); border: 1px solid var(--border-strong);
+      border-radius: 18px; padding: 18px; box-shadow: 0 24px 60px rgba(0,0,0,0.6);
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .modal-head { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); padding-bottom: 9px; }
+    .tab-row { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 11.5px; color: var(--muted); }
+    .field input, .field select, .field textarea {
+      width: 100%; background: rgba(255,255,255,0.04); border: 1px solid var(--border);
+      border-radius: 9px; padding: 8px 10px; color: var(--text); font-family: inherit; font-size: 13px; outline: none;
+    }
+    .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent); }
+    .list-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border);
+      background: rgba(255,255,255,0.025); font-size: 12.5px;
+    }
+    .preview-frame {
+      width: 100%; height: 360px; border: 1px solid var(--border);
+      border-radius: 10px; background: #fff;
+    }
+    .toast {
+      position: fixed; top: 68px; left: 50%; transform: translateX(-50%);
+      background: var(--panel-solid); border: 1px solid var(--accent);
+      color: var(--text); padding: 7px 15px; border-radius: 999px;
+      font-size: 12.5px; z-index: 80; display: none; box-shadow: var(--shadow);
+    }
+    .toast.show { display: block; }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes spin-rev { to { transform: rotate(-360deg); } }
+    @keyframes pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.6; transform: scale(0.95); } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-dot"></div>
+      <div class="brand-name" id="brandName">IGRIS</div>
+      <span class="pill" id="apiModePill">DEMO + TOOLS</span>
+    </div>
+    <nav class="nav-actions">
+      <button id="wakeToggleBtn" title="Continuous Wake Word Listener">Wake: IGRIS</button>
+      <button id="themeBtn">Iron Man HUD</button>
+      <button id="centerBtn">Command Center</button>
+    </nav>
+  </header>
+
+  <div class="telemetry">
+    <span>TIME: <strong id="telClock">--:--</strong></span>
+    <span>AGENT: <strong id="telAgent">@auto</strong></span>
+    <span>MEMORY: <strong id="telMem">0</strong></span>
+    <span>TASKS: <strong id="telTasks">0</strong></span>
+    <span>ARTIFACTS: <strong id="telArt">0</strong></span>
+    <span>ROUTE: <strong id="telRoute">Local → Gemini → Groq</strong></span>
+  </div>
+
+  <main class="shell">
+    <!-- Left Status & Device Panel -->
+    <aside class="side-panel">
+      <section class="card reactor-wrap">
+        <div class="reactor" id="reactor">
+          <div class="ring r1"></div>
+          <div class="ring r2"></div>
+          <div class="ring r3"></div>
+          <svg class="blip-svg" viewBox="0 0 64 64" fill="none">
+            <line x1="32" y1="6" x2="32" y2="15" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round"/>
+            <circle id="blipAntenna" cx="32" cy="6" r="3.5" fill="var(--accent)"/>
+            <rect x="14" y="16" width="36" height="28" rx="12" fill="rgba(0,229,255,0.12)" stroke="var(--accent)" stroke-width="2.5"/>
+            <circle cx="25" cy="30" r="3.2" fill="var(--accent)"/>
+            <circle cx="39" cy="30" r="3.2" fill="var(--accent)"/>
+            <path d="M26 37 Q32 41 38 37" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" fill="none"/>
+            <path d="M8 26 Q10 30 8 34" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round"/>
+            <path d="M56 26 Q54 30 56 34" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round"/>
+            <g id="blipPrivacy" style="display:none;">
+              <rect x="18" y="24" width="12" height="10" rx="4" fill="#0a1424" stroke="var(--amber)" stroke-width="2"/>
+              <rect x="34" y="24" width="12" height="10" rx="4" fill="#0a1424" stroke="var(--amber)" stroke-width="2"/>
+            </g>
+          </svg>
+        </div>
+        <div class="status-label" id="statusLabel">STANDBY</div>
+        <div class="status-sub" id="statusSub">Multi-agent dispatch online. "Igris" bol kar ya command type karke start karo.</div>
+        <canvas id="waveCanvas" width="240" height="34"></canvas>
+      </section>
+
+      <section class="card">
+        <div class="mini-title"><span>Simulated Phone Controls</span><span id="batteryTxt">88%</span></div>
+        <div class="quick-grid">
+          <button class="toggle-chip" id="torchBtn"><span>Torch</span><span class="state" id="torchState">OFF</span></button>
+          <button class="toggle-chip" id="wifiBtn"><span>Wi-Fi</span><span class="state" id="wifiState">ON</span></button>
+          <button class="toggle-chip" id="btBtn"><span>Bluetooth</span><span class="state" id="btState">OFF</span></button>
+          <button class="toggle-chip" id="dndBtn"><span>DND</span><span class="state" id="dndState">OFF</span></button>
+        </div>
+        <div class="slider-row">
+          <span>Volume</span><input type="range" id="volRange" min="0" max="100" value="65"><span id="volVal" style="font-family:var(--mono);width:28px;text-align:right;">65</span>
+        </div>
+        <div class="slider-row">
+          <span>Bright</span><input type="range" id="brightRange" min="10" max="100" value="80"><span id="brightVal" style="font-family:var(--mono);width:28px;text-align:right;">80</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="mini-title"><span>Active Timers</span><span id="timerCount">0</span></div>
+        <div id="timersList" style="font-size:12px;color:var(--muted);">Koi timer active nahi hai.</div>
+      </section>
+    </aside>
+
+    <!-- Right Multi-Agent Chat Panel -->
+    <section class="card chat-card">
+      <div class="messages" id="messages"></div>
+
+      <div class="agent-bar" id="agentBar">
+        <button class="agent-btn active" data-agent="auto">@auto</button>
+        <button class="agent-btn" data-agent="phone">@phone</button>
+        <button class="agent-btn" data-agent="research">@research</button>
+        <button class="agent-btn" data-agent="scheduler">@scheduler</button>
+        <button class="agent-btn" data-agent="content">@content</button>
+      </div>
+
+      <div class="chips" id="quickChips">
+        <button class="chip" data-cmd="weather in Pune">weather Pune</button>
+        <button class="chip" data-cmd="calculate 125 * 48 + 15%">math calc</button>
+        <button class="chip" data-cmd="convert 10 km to miles">unit convert</button>
+        <button class="chip" data-cmd="wiki Nikola Tesla">wiki search</button>
+        <button class="chip" data-cmd="make me a tip calculator">build app</button>
+        <button class="chip" data-cmd="add task complete Python notes">add task</button>
+        <button class="chip" data-cmd="message Mom: on my way">confirm gate</button>
+        <button class="chip" data-cmd="torch on and volume 85 and timer 10s">compound</button>
+        <button class="chip" data-cmd="currency 100 usd to inr">USD→INR</button>
+        <button class="chip" data-cmd="password 16">password</button>
+        <button class="chip" data-cmd="define resilience">define</button>
+        <button class="chip" data-cmd="ohm v=230 r=46">ohm law</button>
+        <button class="chip" data-cmd="reel script Hanuman">reel script</button>
+        <button class="chip" data-cmd="teach: work mode => dnd on and brightness 75">teach rule</button>
+        <button class="chip" data-cmd="autopilot open Spotify and play lofi">autopilot</button>
+        <button class="chip" data-cmd="answer call">answer call</button>
+        <button class="chip" data-cmd="help">all commands</button>
+      </div>
+
+      <div class="composer">
+        <button class="orb-btn" id="micBtn" title="Push to Talk">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+            <line x1="12" y1="19" x2="12" y2="23"/>
+            <line x1="8" y1="23" x2="16" y2="23"/>
+          </svg>
+        </button>
+        <input type="text" id="chatInput" placeholder='Bol ya type karo: "@research wiki Tesla" · "make me a tip calculator" · "Igris, torch on"...' autocomplete="off">
+        <button id="sendBtn" class="primary">Send</button>
+      </div>
+    </section>
+  </main>
+
+  <div class="stop-overlay" id="stopOverlay">
+    <span id="stopText">Running task...</span>
+    <button class="danger" id="stopBtn" style="padding:4px 10px;">STOP</button>
+  </div>
+
+  <!-- Command Center Modal -->
+  <div class="modal-backdrop" id="modalBackdrop">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="modalTitle">Command Center</h3>
+        <button id="modalClose">Close</button>
+      </div>
+      <div class="tab-row" id="modalTabs">
+        <button data-tab="tasks" class="active">Tasks</button>
+        <button data-tab="memory">Memory</button>
+        <button data-tab="routines">Routines</button>
+        <button data-tab="learned">Learned</button>
+        <button data-tab="artifacts">Artifacts</button>
+        <button data-tab="settings">Settings</button>
+      </div>
+      <div id="modalBody" style="display:flex;flex-direction:column;gap:11px;"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const storage = {
+      get(k, fb) { try { const r = localStorage.getItem(k); return r ? JSON.parse(r) : fb; } catch { return fb; } },
+      set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+    };
+
+    const state = {
+      assistantName: storage.get("igris_name", "IGRIS"),
+      wakeWord: storage.get("igris_wake", "igris"),
+      theme: storage.get("igris_theme", "ironman"),
+      activeAgent: "auto",
+      geminiKey: storage.get("igris_gemini_key", ""),
+      groqKey: storage.get("igris_groq_key", ""),
+      ttsEnabled: storage.get("igris_tts", true),
+      wakeEnabled: false,
+      waveMode: "idle",
+      device: { torch: false, wifi: true, bt: false, dnd: false, volume: 65, brightness: 80 },
+      memory: storage.get("igris_memory", [
+        { id: "m1", text: "User prefers Hinglish replies." },
+        { id: "m2", text: "Phone: Nothing Phone (3a) · PC: Windows with VS Code." }
+      ]),
+      tasks: storage.get("igris_tasks", [
+        { id: "tk1", text: "Test Igris wake word on PC starter", done: false }
+      ]),
+      learned: storage.get("igris_learned", [
+        { id: "l1", phrase: "gaming mode", action: "dnd on and brightness 100 and volume 90", hits: 2 },
+        { id: "l2", phrase: "night chill", action: "dnd on and brightness 20 and volume 45", hits: 1 }
+      ]),
+      unmatchedCounts: {},
+      routines: storage.get("igris_routines", [
+        { id: "r1", name: "movie night", steps: "dnd on and brightness 25 and volume 75" },
+        { id: "r2", name: "study mode", steps: "dnd on and torch off and volume 20" }
+      ]),
+      artifacts: storage.get("igris_artifacts", []),
+      timers: [],
+      runningTask: null,
+      activeTab: "tasks"
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    // Live Clock
+    function updateClock() {
+      $("telClock").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    }
+    setInterval(updateClock, 1000);
+    updateClock();
+
+    // Animated Waveform Canvas
+    const waveCanvas = $("waveCanvas");
+    const wCtx = waveCanvas.getContext("2d");
+    let wavePhase = 0;
+    function drawWave() {
+      const w = waveCanvas.width, h = waveCanvas.height;
+      wCtx.clearRect(0, 0, w, h);
+      const amp = state.waveMode === "listening" ? 11 : state.waveMode === "thinking" ? 8 : 2.5;
+      const speed = state.waveMode === "listening" ? 0.16 : state.waveMode === "thinking" ? 0.24 : 0.04;
+      const color = state.waveMode === "listening" ? "#ffb300" : state.waveMode === "thinking" ? "#00e676" : (state.theme === "modern" ? "#7c9cff" : "#00e5ff");
+      wCtx.strokeStyle = color;
+      wCtx.lineWidth = 2;
+      wCtx.beginPath();
+      for (let x = 0; x < w; x++) {
+        const env = Math.sin((x / w) * Math.PI);
+        const y = h / 2 + Math.sin(x * 0.08 + wavePhase) * amp * env;
+        if (x === 0) wCtx.moveTo(x, y); else wCtx.lineTo(x, y);
+      }
+      wCtx.stroke();
+      wavePhase += speed;
+      requestAnimationFrame(drawWave);
+    }
+    drawWave();
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+    }
+
+    function setStatus(mode, subText) {
+      state.waveMode = mode;
+      const r = $("reactor"), lbl = $("statusLabel"), ant = $("blipAntenna"), priv = $("blipPrivacy");
+      r.classList.remove("listening", "thinking");
+      priv.style.display = "none";
+      if (mode === "listening") { r.classList.add("listening"); lbl.textContent = "LISTENING"; ant.setAttribute("fill", "var(--amber)"); }
+      else if (mode === "thinking") { r.classList.add("thinking"); lbl.textContent = "EXECUTING"; ant.setAttribute("fill", "var(--green)"); }
+      else if (mode === "privacy") { lbl.textContent = "KEY PROTECTED"; ant.setAttribute("fill", "var(--amber)"); priv.style.display = "inline"; }
+      else { lbl.textContent = "STANDBY"; ant.setAttribute("fill", "var(--accent)"); }
+      if (subText) $("statusSub").textContent = subText;
+    }
+
+    function applyTheme() {
+      document.body.classList.toggle("theme-modern", state.theme === "modern");
+      $("themeBtn").textContent = state.theme === "modern" ? "Modern UI" : "Iron Man HUD";
+      storage.set("igris_theme", state.theme);
+    }
+
+    function updateChrome() {
+      $("brandName").textContent = state.assistantName;
+      $("telAgent").textContent = "@" + state.activeAgent;
+      $("telMem").textContent = state.memory.length;
+      $("telTasks").textContent = state.tasks.filter((t) => !t.done).length;
+      $("telArt").textContent = state.artifacts.length;
+
+      const providers = [];
+      if (state.geminiKey.trim().length > 6) providers.push("Gemini");
+      if (state.groqKey.trim().length > 6) providers.push("Groq");
+      $("apiModePill").textContent = providers.length ? providers.join("+").toUpperCase() + " LIVE" : "DEMO + TOOLS";
+      $("telRoute").textContent = providers.length ? `Local → ${providers.join(" → ")}` : "Local Tools → Demo";
+
+      const wb = $("wakeToggleBtn");
+      wb.textContent = state.wakeEnabled ? `Listening: "${state.wakeWord}"` : `Wake: ${state.wakeWord.toUpperCase()}`;
+      wb.classList.toggle("active", state.wakeEnabled);
+
+      const chip = (b, s, on) => { $(b).classList.toggle("on", on); $(s).textContent = on ? "ON" : "OFF"; };
+      chip("torchBtn", "torchState", state.device.torch);
+      chip("wifiBtn", "wifiState", state.device.wifi);
+      chip("btBtn", "btState", state.device.bt);
+      chip("dndBtn", "dndState", state.device.dnd);
+      $("volRange").value = state.device.volume; $("volVal").textContent = state.device.volume;
+      $("brightRange").value = state.device.brightness; $("brightVal").textContent = state.device.brightness;
+    }
+
+    function speak(text) {
+      if (!state.ttsEnabled || !("speechSynthesis" in window)) return;
+      try {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(String(text).replace(/[*_`#]/g, "").slice(0, 260));
+        u.rate = 1.05;
+        window.speechSynthesis.speak(u);
+      } catch {}
+    }
+
+    function stripWakeWord(text) {
+      const ww = (state.wakeWord || "igris").trim().toLowerCase();
+      const variants = [ww, "igrees", "egres", "eagres", "igras"].map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+      const re = new RegExp("^(?:hey\\s+|ok\\s+|hello\\s+)?(?:" + variants.join("|") + ")[,\\s:;-]*", "i");
+      return { matched: re.test(text.trim()), clean: text.trim().replace(re, "").trim() };
+    }
+
+    // Chat Message Builder (supports Tool Logs, Confirmation Cards, and Artifact Cards)
+    function addMessage(role, text, opts = {}) {
+      const { toolLogs = [], agent = null, confirm = null, artifact = null } = opts;
+      const wrap = document.createElement("div");
+      wrap.className = "msg " + role;
+
+      const meta = document.createElement("div");
+      meta.className = "msg-meta";
+      const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      meta.innerHTML = `<span>${role === "user" ? "YOU" : state.assistantName} · ${time}</span>`;
+      if (agent && role === "assistant") {
+        const tag = document.createElement("span");
+        tag.className = "agent-tag";
+        tag.textContent = "@" + agent;
+        meta.appendChild(tag);
+      }
+      wrap.appendChild(meta);
+
+      const body = document.createElement("div");
+      body.style.whiteSpace = "pre-wrap";
+      body.textContent = text;
+      wrap.appendChild(body);
+
+      if (confirm) {
+        const cbox = document.createElement("div");
+        cbox.className = "confirm-box";
+        cbox.innerHTML = `<div><strong>Confirmation Required:</strong> ${confirm.summary}</div>`;
+        const acts = document.createElement("div");
+        acts.className = "confirm-actions";
+        const yes = document.createElement("button");
+        yes.className = "primary"; yes.textContent = "Approve & Send";
+        const no = document.createElement("button");
+        no.className = "danger"; no.textContent = "Cancel";
+        yes.addEventListener("click", () => {
+          acts.remove();
+          cbox.innerHTML = `<span style="color:var(--green);">Approved: ${confirm.doneText}</span>`;
+          addMessage("assistant", confirm.doneText, {
+            agent: "phone",
+            toolLogs: [{ tool: confirm.tool, input: confirm.payload, result: "confirmed_sent", ok: true, ms: 18 }]
+          });
+          speak(confirm.doneText);
+        });
+        no.addEventListener("click", () => {
+          acts.remove();
+          cbox.innerHTML = `<span style="color:var(--muted);">Cancelled by user.</span>`;
+        });
+        acts.appendChild(yes); acts.appendChild(no);
+        cbox.appendChild(acts);
+        wrap.appendChild(cbox);
+      }
+
+      if (artifact) {
+        const acard = document.createElement("div");
+        acard.className = "artifact-card";
+        acard.innerHTML = `<div class="artifact-info"><div class="artifact-title">${artifact.title}</div><div class="artifact-sub">${artifact.type.toUpperCase()} · Saved to Artifacts</div></div>`;
+        const btns = document.createElement("div");
+        btns.style.cssText = "display:flex;gap:6px;";
+        const prev = document.createElement("button");
+        prev.className = "primary"; prev.textContent = "Preview";
+        prev.addEventListener("click", () => openArtifactPreview(artifact));
+        const copy = document.createElement("button");
+        copy.textContent = "Copy";
+        copy.addEventListener("click", () => copyText(artifact.content));
+        btns.appendChild(prev); btns.appendChild(copy);
+        acard.appendChild(btns);
+        wrap.appendChild(acard);
+      }
+
+      toolLogs.forEach((log) => {
+        const row = document.createElement("div");
+        row.className = "tool-row";
+        const head = document.createElement("div");
+        head.className = "tool-row-head";
+        const cls = log.ok ? (log.warn ? "warn" : "") : "err";
+        const lbl = log.ok ? (log.warn ? "WARN" : "OK") : "ERR";
+        head.innerHTML = `<span>▸ ${log.tool}</span><span><span class="tool-badge ${cls}">${lbl}</span> ${log.ms}ms</span>`;
+        const detail = document.createElement("div");
+        detail.className = "tool-row-body";
+        detail.textContent = `Input: ${JSON.stringify(log.input)}\nResult: ${log.result}`;
+        head.addEventListener("click", () => row.classList.toggle("open"));
+        row.appendChild(head); row.appendChild(detail);
+        wrap.appendChild(row);
+      });
+
+      const container = $("messages");
+      container.appendChild(wrap);
+      container.scrollTop = container.scrollHeight;
+    }
+
+    function copyText(txt) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(() => showToast("Copied!")).catch(() => fallbackCopy(txt));
+      } else fallbackCopy(txt);
+    }
+    function fallbackCopy(txt) {
+      const ta = document.createElement("textarea");
+      ta.value = txt; document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); showToast("Copied!"); } catch {}
+      ta.remove();
+    }
+
+    // Timers
+    function renderTimers() {
+      $("timerCount").textContent = state.timers.length;
+      const el = $("timersList");
+      if (!state.timers.length) { el.textContent = "Koi timer active nahi hai."; return; }
+      el.innerHTML = "";
+      state.timers.forEach((t) => {
+        const row = document.createElement("div");
+        row.className = "list-item"; row.style.marginBottom = "6px";
+        row.innerHTML = `<span>${t.label}</span><span style="font-family:var(--mono);color:var(--accent);">${t.remaining}s</span>`;
+        el.appendChild(row);
+      });
+    }
+    setInterval(() => {
+      if (!state.timers.length) return;
+      state.timers = state.timers.filter((t) => {
+        t.remaining -= 1;
+        if (t.remaining <= 0) {
+          showToast(`Timer done: ${t.label}`);
+          addMessage("assistant", `Timer complete ho gaya: ${t.label}.`, {
+            agent: "scheduler",
+            toolLogs: [{ tool: "scheduler.timer_done", input: { label: t.label }, result: "completed", ok: true, ms: 1 }]
+          });
+          speak(`Timer done: ${t.label}`);
+          return false;
+        }
+        return true;
+      });
+      renderTimers();
+    }, 1000);
+
+    // Safe Math Evaluator (no eval)
+    function safeCalc(expr) {
+      const cleaned = expr.replace(/%/g, "*0.01").replace(/[^0-9+\-*/().\s]/g, "");
+      if (!cleaned.trim()) return null;
+      try {
+        const val = Function('"use strict"; return (' + cleaned + ')')();
+        if (typeof val !== "number" || !isFinite(val)) return null;
+        return Math.round(val * 10000) / 10000;
+      } catch { return null; }
+    }
+
+    // Unit Converter
+    function convertUnits(val, from, to) {
+      const f = from.toLowerCase(), t = to.toLowerCase();
+      const map = {
+        "km->miles": val * 0.621371, "miles->km": val / 0.621371,
+        "m->ft": val * 3.28084, "ft->m": val / 3.28084,
+        "kg->lbs": val * 2.20462, "lbs->kg": val / 2.20462,
+        "c->f": (val * 9) / 5 + 32, "f->c": ((val - 32) * 5) / 9
+      };
+      const key = `${f}->${t}`;
+      return key in map ? Math.round(map[key] * 100) / 100 : null;
+    }
+
+    // Built-in Working Artifact Templates (Instant Demo + Offline)
+    function buildTipCalculatorHTML() {
+      return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{font-family:Inter,sans-serif;background:#0a1424;color:#e8f8ff;padding:24px;display:grid;place-items:center;min-height:90vh;margin:0}
+.box{width:100%;max-width:340px;background:#11223b;border:1px solid #00e5ff66;border-radius:16px;padding:20px}
+h2{margin:0 0 14px;color:#00e5ff}label{display:block;font-size:12px;margin:10px 0 4px;color:#8cb2c9}
+input{width:100%;padding:9px;border-radius:8px;border:1px solid #00e5ff44;background:#07111e;color:#fff;font-size:15px;box-sizing:border-box}
+.out{margin-top:16px;padding:12px;border-radius:10px;background:#00e5ff18;font-size:15px;line-height:1.6}</style></head>
+<body><div class="box"><h2>Tip Calculator</h2>
+<label>Bill Amount (₹)</label><input id="bill" type="number" value="1200">
+<label>Tip (%)</label><input id="tip" type="number" value="10">
+<label>People</label><input id="ppl" type="number" value="2" min="1">
+<div class="out" id="out"></div></div>
+<script>function c(){const b=+bill.value||0,t=+tip.value||0,p=Math.max(1,+ppl.value||1);
+const tipA=b*t/100,tot=b+tipA;out.innerHTML='Tip: ₹'+tipA.toFixed(2)+'<br>Total: ₹'+tot.toFixed(2)+'<br><strong>Per Person: ₹'+(tot/p).toFixed(2)+'</strong>'}
+['bill','tip','ppl'].forEach(i=>document.getElementById(i).oninput=c);c();<\/script></body></html>`;
+    }
+
+    function buildStudyTimerHTML() {
+      return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{font-family:Inter,sans-serif;background:#0b1220;color:#fff;display:grid;place-items:center;height:90vh;margin:0;text-align:center}
+#t{font-size:56px;font-weight:700;color:#00e5ff;margin:12px 0}button{padding:10px 18px;margin:4px;border-radius:10px;border:none;background:#00e5ff;color:#05101a;font-weight:700;cursor:pointer}
+</style></head><body><div><h2>Pomodoro Focus</h2><div id="t">25:00</div>
+<button onclick="go()">Start</button><button onclick="stop()">Pause</button><button onclick="rst()">Reset</button></div>
+<script>let s=1500,iv=null;function r(){t.textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')}
+function go(){if(iv)return;iv=setInterval(()=>{if(s>0){s--;r()}else stop()},1000)}
+function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/script></body></html>`;
+    }
+
+    // SINGLE DISPATCH CHOKEPOINT
+    const TOOL_REGISTRY = {
+      set_toggle({ key, value }) {
+        state.device[key] = Boolean(value); updateChrome();
+        return { ok: true, result: `${key.toUpperCase()} → ${value ? "ON" : "OFF"}` };
+      },
+      set_level({ key, value }) {
+        const v = Math.max(0, Math.min(100, Number(value)));
+        state.device[key] = v; updateChrome();
+        return { ok: true, result: `${key} → ${v}%` };
+      },
+      set_theme({ theme }) {
+        state.theme = theme === "modern" ? "modern" : "ironman"; applyTheme();
+        return { ok: true, result: `Theme → ${state.theme}` };
+      },
+      add_timer({ seconds, label }) {
+        const s = Math.max(1, Math.min(3600, Number(seconds)));
+        state.timers.push({ id: "t" + Date.now(), label: label || `${s}s timer`, remaining: s });
+        renderTimers();
+        return { ok: true, result: `Timer set for ${s}s` };
+      },
+      remember({ text }) {
+        state.memory.unshift({ id: "m" + Date.now(), text });
+        storage.set("igris_memory", state.memory); updateChrome();
+        return { ok: true, result: `Saved fact: "${text}"` };
+      },
+      add_task({ text }) {
+        state.tasks.unshift({ id: "tk" + Date.now(), text, done: false });
+        storage.set("igris_tasks", state.tasks); updateChrome();
+        return { ok: true, result: `Task added: "${text}"` };
+      },
+      create_artifact({ title, type, content }) {
+        const art = { id: "a" + Date.now(), title, type, content };
+        state.artifacts.unshift(art);
+        storage.set("igris_artifacts", state.artifacts); updateChrome();
+        return { ok: true, result: `Artifact "${title}" created`, artifact: art };
+      }
+    };
+
+    function dispatch(name, input) {
+      const t0 = performance.now();
+      const fn = TOOL_REGISTRY[name];
+      const out = fn ? fn(input) : { ok: false, result: "Unknown tool" };
+      return { tool: name, input, ...out, ms: Math.max(1, Math.round(performance.now() - t0)) };
+    }
+
+    // Live Public Research Tools (Open-Meteo + Wikipedia)
+    async function fetchWeather(city) {
+      const t0 = performance.now();
+      try {
+        const gRes = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1`);
+        const gData = await gRes.json();
+        const place = gData.results?.[0];
+        if (!place) return { ok: false, text: `City "${city}" nahi mila.`, log: { tool: "research.weather", input: { city }, result: "not_found", ok: false, ms: Math.round(performance.now() - t0) } };
+        const wRes = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current_weather=true`);
+        const wData = await wRes.json();
+        const cw = wData.current_weather;
+        const txt = `${place.name}, ${place.country}: ${cw.temperature}°C, Wind ${cw.windspeed} km/h.`;
+        return { ok: true, text: txt, log: { tool: "research.weather", input: { city: place.name }, result: `${cw.temperature}°C`, ok: true, ms: Math.round(performance.now() - t0) } };
+      } catch (e) {
+        return { ok: false, text: `Weather API unreachable (${e.message}).`, log: { tool: "research.weather", input: { city }, result: e.message, ok: false, ms: Math.round(performance.now() - t0) } };
+      }
+    }
+
+    async function fetchWiki(topic) {
+      const t0 = performance.now();
+      try {
+        const res = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(topic)}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const d = await res.json();
+        return { ok: true, text: `${d.title}: ${d.extract}`, log: { tool: "research.wikipedia", input: { topic }, result: "summary_ok", ok: true, ms: Math.round(performance.now() - t0) } };
+      } catch (e) {
+        return { ok: false, text: `Wikipedia lookup failed (${e.message}).`, log: { tool: "research.wikipedia", input: { topic }, result: e.message, ok: false, ms: Math.round(performance.now() - t0) } };
+      }
+    }
+
+    // Multi-Provider AI Fallback Ladder (Gemini -> Groq)
+    async function callAI(prompt, agent) {
+      const mem = state.memory.map((m) => "- " + m.text).join("\n");
+      const sys = `You are ${state.assistantName} (acting as @${agent} agent). Reply concisely in Hinglish. User memory:\n${mem}`;
+      const errors = [];
+
+      if (state.geminiKey.trim().length > 6) {
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(state.geminiKey)}`;
+          const r = await fetch(url, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ system_instruction: { parts: [{ text: sys }] }, contents: [{ role: "user", parts: [{ text: prompt }] }] })
+          });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const d = await r.json();
+          const text = d.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (text) return { text, provider: "gemini" };
+        } catch (e) { errors.push(`Gemini: ${e.message}`); }
+      }
+
+      if (state.groqKey.trim().length > 6) {
+        try {
+          const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Authorization": `Bearer ${state.groqKey}` },
+            body: JSON.stringify({ model: "llama-3.3-70b-versatile", messages: [{ role: "system", content: sys }, { role: "user", content: prompt }] })
+          });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const d = await r.json();
+          const text = d.choices?.[0]?.message?.content;
+          if (text) return { text, provider: "groq" };
+        } catch (e) { errors.push(`Groq: ${e.message}`); }
+      }
+      throw new Error(errors.length ? errors.join(" | ") : "No API keys configured");
+    }
+
+    // Core Router
+    function runCompoundLocal(raw) {
+      const parts = raw.split(/\s+and\s+|\s*,\s*/i).filter(Boolean);
+      const logs = [], replies = [];
+      parts.forEach((p) => {
+        const t = p.toLowerCase().trim();
+        if (/\b(torch|flashlight)\s+on\b/.test(t)) { logs.push(dispatch("set_toggle", { key: "torch", value: true })); replies.push("Torch ON"); }
+        else if (/\b(torch|flashlight)\s+off\b/.test(t)) { logs.push(dispatch("set_toggle", { key: "torch", value: false })); replies.push("Torch OFF"); }
+        else if (/\bwifi\s+on\b/.test(t)) { logs.push(dispatch("set_toggle", { key: "wifi", value: true })); replies.push("Wi-Fi ON"); }
+        else if (/\bwifi\s+off\b/.test(t)) { logs.push(dispatch("set_toggle", { key: "wifi", value: false })); replies.push("Wi-Fi OFF"); }
+        else if (/\b(bt|bluetooth)\s+on\b/.test(t)) { logs.push(dispatch("set_toggle", { key: "bt", value: true })); replies.push("Bluetooth ON"); }
+        else if (/\b(bt|bluetooth)\s+off\b/.test(t)) { logs.push(dispatch("set_toggle", { key: "bt", value: false })); replies.push("Bluetooth OFF"); }
+        else if (/\bdnd\s+on\b/.test(t)) { logs.push(dispatch("set_toggle", { key: "dnd", value: true })); replies.push("DND ON"); }
+        else if (/\bdnd\s+off\b/.test(t)) { logs.push(dispatch("set_toggle", { key: "dnd", value: false })); replies.push("DND OFF"); }
+        const vm = t.match(/\bvolume\s+(?:to\s+)?(\d{1,3})\b/);
+        if (vm) { logs.push(dispatch("set_level", { key: "volume", value: Number(vm[1]) })); replies.push(`Volume ${vm[1]}%`); }
+        const bm = t.match(/\bbright(?:ness)?\s+(?:to\s+)?(\d{1,3})\b/);
+        if (bm) { logs.push(dispatch("set_level", { key: "brightness", value: Number(bm[1]) })); replies.push(`Brightness ${bm[1]}%`); }
+        const tm = t.match(/timer\s+(?:for\s+)?(\d+)\s*(s|sec|seconds|m|min|minutes)?/);
+        if (tm) {
+          const secs = Number(tm[1]) * (tm[2] && tm[2].startsWith("m") ? 60 : 1);
+          logs.push(dispatch("add_timer", { seconds: secs, label: `${tm[1]}${tm[2] || "s"}` }));
+          replies.push(`Timer ${secs}s`);
+        }
+      });
+      return { matched: logs.length > 0, logs, replies };
+    }
+
+    // =========================================================================
+    // IGRIS v3 POWER TOOLS: Currency, Dictionary, Password, Text, Ohm's Law, Reel Script
+    // =========================================================================
+    async function fetchCurrency(amount, from, to) {
+      const t0 = performance.now();
+      const f = from.toUpperCase(), t = to.toUpperCase();
+      try {
+        const res = await fetch(`https://api.frankfurter.app/latest?amount=${amount}&from=${f}&to=${t}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const d = await res.json();
+        const val = d.rates?.[t];
+        if (val === undefined) throw new Error(`Rate ${t} missing`);
+        return { ok: true, text: `${amount} ${f} = ${Number(val).toFixed(2)} ${t} (date: ${d.date})`, log: { tool: "research.currency", input: { amount, from: f, to: t }, result: String(val), ok: true, ms: Math.round(performance.now() - t0) } };
+      } catch (e) {
+        return { ok: false, text: `Currency lookup failed (${e.message}).`, log: { tool: "research.currency", input: { amount, from: f, to: t }, result: e.message, ok: false, ms: Math.round(performance.now() - t0) } };
+      }
+    }
+
+    async function fetchDefine(word) {
+      const t0 = performance.now();
+      try {
+        const res = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`);
+        if (!res.ok) throw new Error(`Not found (${res.status})`);
+        const d = await res.json();
+        const entry = d[0];
+        const m = entry?.meanings?.[0];
+        const def = m?.definitions?.[0]?.definition || "No definition found.";
+        return { ok: true, text: `${entry.word} (${m?.partOfSpeech || ""}): ${def}`, log: { tool: "research.dictionary", input: { word }, result: "ok", ok: true, ms: Math.round(performance.now() - t0) } };
+      } catch (e) {
+        return { ok: false, text: `Definition failed (${e.message}).`, log: { tool: "research.dictionary", input: { word }, result: e.message, ok: false, ms: Math.round(performance.now() - t0) } };
+      }
+    }
+
+    function genPassword(len = 16) {
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*";
+      const arr = new Uint32Array(Math.max(8, Math.min(64, len)));
+      crypto.getRandomValues(arr);
+      return Array.from(arr, (x) => chars[x % chars.length]).join("");
+    }
+
+    function solveOhm(text) {
+      const getVal = (k) => { const m = text.match(new RegExp("\\b" + k + "\\s*=\\s*([0-9.]+)", "i")); return m ? parseFloat(m[1]) : null; };
+      let v = getVal("v"), i = getVal("i"), r = getVal("r"), p = getVal("p");
+      if (v !== null && r !== null && r > 0) { i = v / r; p = v * i; }
+      else if (v !== null && i !== null && i > 0) { r = v / i; p = v * i; }
+      else if (i !== null && r !== null) { v = i * r; p = v * i; }
+      else if (p !== null && v !== null && v > 0) { i = p / v; r = v / i; }
+      else return null;
+      return `V = ${v.toFixed(2)} V | I = ${i.toFixed(3)} A | R = ${r.toFixed(2)} Ω | P = ${p.toFixed(2)} W`;
+    }
+
+    function buildReelScriptArtifact(topic) {
+      const clean = topic.trim() || "Untold Story";
+      const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{font-family:Inter,sans-serif;background:#0a1424;color:#e8f8ff;padding:24px;line-height:1.6}
+.card{max-width:560px;margin:0 auto;background:#102038;border:1px solid #00e5ff55;border-radius:14px;padding:20px}
+h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px solid #ffb300;background:#ffffff08;border-radius:6px}
+.tag{font-size:11px;font-family:monospace;color:#ffb300;text-transform:uppercase}</style></head>
+<body><div class="card"><h2>${clean} — 45s Vertical Reel Script</h2>
+<div class="sec"><div class="tag">0–3s Hook</div>"Kya aapko pata hai ${clean} ke piche ka asli sach?" (Close-up dramatic visual + bass hit)</div>
+<div class="sec"><div class="tag">3–15s Setup</div>Story ka context set karo — 2 chhote sentences mein conflict dikhao.</div>
+<div class="sec"><div class="tag">15–35s Main Scene</div>3 fast visual beats with bold captions aur smooth camera zoom.</div>
+<div class="sec"><div class="tag">35–45s Twist & CTA</div>"Aise hi untold stories ke liye follow karo!"</div></div></body></html>`;
+      return { title: `Reel Script: ${clean}`, type: "html", content: html };
+    }
+
+    function buildHelpText() {
+      return [
+        "IGRIS OS v4 — Saare Available Commands:",
+        "• Phone/HUD: torch on/off, wifi on/off, bt on/off, dnd on/off, volume 80, brightness 40, iron man mode, modern mode",
+        "• Compound: torch on and volume 85 and timer 15s",
+        "• Research (Live): weather in Pune | wiki Nikola Tesla | currency 100 usd to inr | define resilience",
+        "• Study / Engg: calculate 125*48+15% | convert 10 km to miles | ohm v=230 r=46",
+        "• Builder / Creator: make me a tip calculator | pomodoro timer | reel script Hanuman",
+        "• Security & Text: password 16 | word count: your text | upper: hello | b64: hello",
+        "• Productivity: add task ... | remember ... | run movie night | message Mom: on my way",
+        "• Launchers: yt python tutorial | google tauri rust | maps Pune to Nashik",
+      ].join("\n");
+    }
+
+    // =========================================================================
+    // IGRIS v4: SELF-LEARNING ENGINE + AUTOPILOT SCREEN SIMULATOR
+    // =========================================================================
+    function learnPhrase(phrase, action) {
+      const cleanP = phrase.trim().toLowerCase();
+      const cleanA = action.trim();
+      const existing = state.learned.find((l) => l.phrase === cleanP);
+      if (existing) { existing.action = cleanA; existing.hits += 1; }
+      else { state.learned.unshift({ id: "l" + Date.now(), phrase: cleanP, action: cleanA, hits: 1 }); }
+      storage.set("igris_learned", state.learned);
+      updateChrome();
+      return { tool: "memory.learn_phrase", input: { phrase: cleanP, action: cleanA }, result: "saved_to_procedural_memory", ok: true, ms: 2 };
+    }
+
+    async function runAutopilotGoal(goal, isCancelled, onStep) {
+      const steps = [
+        { phase: "OBSERVE", msg: `Reading current screen context for: "${goal}"` },
+        { phase: "PLAN", msg: `Breaking goal into safe sequential UI actions...` },
+        { phase: "ACT", msg: `Launching target app / focusing search bar` },
+        { phase: "ACT", msg: `Executing command steps for "${goal}"` },
+        { phase: "VERIFY", msg: `Checking updated screen state to confirm completion` },
+      ];
+      const logs = [];
+      for (let i = 0; i < steps.length; i++) {
+        if (isCancelled()) return { stopped: true, logs };
+        const st = steps[i];
+        $("stopText").textContent = `Autopilot [${i + 1}/${steps.length}] ${st.phase}...`;
+        onStep(st, i + 1, steps.length);
+        logs.push({ tool: `operator.${st.phase.toLowerCase()}`, input: { step: i + 1, goal: goal.slice(0, 40) }, result: st.msg, ok: true, ms: 340 });
+        await new Promise((r) => setTimeout(r, 420));
+      }
+      return { stopped: false, logs };
+    }
+
+    async function handleSend(textOverride) {
+      const input = $("chatInput");
+      let raw = (textOverride ?? input.value).trim();
+      if (!raw) return;
+      input.value = "";
+      addMessage("user", raw);
+
+      const ww = stripWakeWord(raw);
+      if (ww.matched && !ww.clean) {
+        const g = `Haan, ${state.assistantName} active hai. Bolo kya task karna hai?`;
+        addMessage("assistant", g, { agent: "auto", toolLogs: [{ tool: "wake.triggered", input: { word: state.wakeWord }, result: "active", ok: true, ms: 1 }] });
+        speak(g); return;
+      }
+      if (ww.matched) raw = ww.clean;
+
+      // Inline @agent override
+      let agent = state.activeAgent;
+      const am = raw.match(/^@(auto|phone|research|scheduler|content)\s+(.+)$/i);
+      if (am) { agent = am[1].toLowerCase(); raw = am[2].trim(); }
+
+      setStatus("thinking", `Routing to @${agent}...`);
+      $("stopOverlay").classList.add("show");
+      let cancelled = false;
+      state.runningTask = () => { cancelled = true; };
+      const done = () => { state.runningTask = null; $("stopOverlay").classList.remove("show"); setStatus("idle", "Ready."); };
+      const stop = () => { state.runningTask = null; $("stopOverlay").classList.remove("show"); addMessage("assistant", "Task stopped."); setStatus("idle", "Stopped."); };
+
+      const low = raw.toLowerCase();
+
+      // 0.1) Self-Learning: teach: <phrase> => <action>
+      const teachMatch = raw.match(/^(?:teach|learn)[:\s]+(.+?)\s*(?:=>|->|=)\s*(.+)$/i);
+      if (teachMatch) {
+        const log = learnPhrase(teachMatch[1], teachMatch[2]);
+        addMessage("assistant", `Seekh liya! Ab jab bhi "${teachMatch[1].trim()}" bologe, main turant "${teachMatch[2].trim()}" chala doonga (bina AI ke).`, {
+          agent: "auto", toolLogs: [log]
+        });
+        speak(`Seekh liya: ${teachMatch[1].trim()}`);
+        return done();
+      }
+
+      // 0.2) Check Learned Phrasings (Procedural Memory)
+      const learnedHit = state.learned.find((l) => l.phrase === low);
+      if (learnedHit) {
+        learnedHit.hits += 1;
+        storage.set("igris_learned", state.learned);
+        const res = runCompoundLocal(learnedHit.action);
+        addMessage("assistant", `Learned rule "${learnedHit.phrase}" executed (${learnedHit.hits}x used): ${res.replies.join(" · ") || learnedHit.action}`, {
+          agent: "phone",
+          toolLogs: [{ tool: "memory.procedural_hit", input: { phrase: learnedHit.phrase }, result: learnedHit.action, ok: true, ms: 1 }, ...res.logs]
+        });
+        return done();
+      }
+
+      // 0.3) Visual Screen Autopilot (OperatorCore simulator)
+      const autoMatch = raw.match(/^(?:autopilot|control\s+screen|auto)[:\s]+(.+)$/i);
+      if (autoMatch) {
+        const goal = autoMatch[1].trim();
+        addMessage("assistant", `Autopilot armed for "${goal}". STOP button se kabhi bhi rok sakte ho (real Android Accessibility control ke liye native APK zaroori hai).`, { agent: "phone" });
+        const out = await runAutopilotGoal(goal, () => cancelled, () => {});
+        if (out.stopped) return stop();
+        addMessage("assistant", `Autopilot simulation complete for "${goal}" — 5/5 steps verified.`, {
+          agent: "phone", toolLogs: out.logs
+        });
+        speak(`Autopilot complete for ${goal}`);
+        return done();
+      }
+
+      // 0.4) Call Attend / Reject (real native TelecomManager on Android APK, simulated in browser)
+      if (/\b(answer|attend|pick\s*up|accept)\s+(?:the\s+)?call\b|\bcall\s+(?:uthao|attend|receive)\b/i.test(raw)) {
+        let resMsg = "Simulated: Incoming call answered! (Real phone par native APK ka TelecomManager + Accessibility chalta hai).";
+        let ok = true;
+        if (window.IgrisNative && typeof window.IgrisNative.answerCall === "function") {
+          const nativeRes = window.IgrisNative.answerCall();
+          ok = String(nativeRes).startsWith("OK:");
+          resMsg = nativeRes;
+        }
+        addMessage("assistant", resMsg, {
+          agent: "phone",
+          toolLogs: [{ tool: "phone.answer_call", input: { native: Boolean(window.IgrisNative) }, result: resMsg, ok, ms: 12 }]
+        });
+        speak(ok ? "Call attend kar diya." : "Call attend nahi ho paaya.");
+        return done();
+      }
+      if (/\b(reject|decline|cut|end)\s+(?:the\s+)?call\b|\bcall\s+(?:kaat|cut|band)\b/i.test(raw)) {
+        let resMsg = "Simulated: Call rejected/ended!";
+        let ok = true;
+        if (window.IgrisNative && typeof window.IgrisNative.rejectCall === "function") {
+          const nativeRes = window.IgrisNative.rejectCall();
+          ok = String(nativeRes).startsWith("OK:");
+          resMsg = nativeRes;
+        }
+        addMessage("assistant", resMsg, {
+          agent: "phone",
+          toolLogs: [{ tool: "phone.reject_call", input: { native: Boolean(window.IgrisNative) }, result: resMsg, ok, ms: 12 }]
+        });
+        speak(ok ? "Call cut kar diya." : "Call cut nahi ho paaya.");
+        return done();
+      }
+
+      // 1) Confirmation-gated messaging
+      const msgMatch = raw.match(/^(?:message|text|whatsapp)\s+([^:]+):\s*(.+)$/i);
+      if (msgMatch) {
+        const who = msgMatch[1].trim(), body = msgMatch[2].trim();
+        addMessage("assistant", `Message ready for ${who}. Bhejne se pehle confirm karo:`, {
+          agent: "phone",
+          confirm: {
+            summary: `Send to ${who}: "${body}"`,
+            tool: "phone.send_message",
+            payload: { recipient: who, text: body },
+            doneText: `Message sent (simulated) to ${who}: "${body}"`
+          }
+        });
+        return done();
+      }
+
+      // 2) Theme switch
+      if (/iron\s*man\s*mode/.test(low)) {
+        const l = dispatch("set_theme", { theme: "ironman" });
+        addMessage("assistant", "Iron Man HUD active.", { agent: "phone", toolLogs: [l] });
+        return done();
+      }
+      if (/modern\s*mode/.test(low)) {
+        const l = dispatch("set_theme", { theme: "modern" });
+        addMessage("assistant", "Modern minimal UI active.", { agent: "phone", toolLogs: [l] });
+        return done();
+      }
+
+      // 3) Routine execution
+      const rMatch = low.match(/^(?:run|start)\s+(.+)$/);
+      if (rMatch) {
+        const found = state.routines.find((r) => r.name.toLowerCase() === rMatch[1].trim());
+        if (found) {
+          const res = runCompoundLocal(found.steps);
+          addMessage("assistant", `Routine "${found.name}" complete: ${res.replies.join(" · ")}.`, { agent: "scheduler", toolLogs: res.logs });
+          speak(`Routine ${found.name} complete.`);
+          return done();
+        }
+      }
+
+      // 4) Tasks & Memory
+      const tMatch = raw.match(/^add\s+task\s+(.+)$/i);
+      if (tMatch) {
+        const l = dispatch("add_task", { text: tMatch[1].trim() });
+        addMessage("assistant", `Task add kar diya: "${tMatch[1].trim()}"`, { agent: "scheduler", toolLogs: [l] });
+        return done();
+      }
+      const mMatch = raw.match(/^(?:remember(?:\s+that)?|yaad\s+rakh(?:na)?)\s+(.+)$/i);
+      if (mMatch) {
+        const l = dispatch("remember", { text: mMatch[1].trim() });
+        addMessage("assistant", `Memory mein save kar diya: "${mMatch[1].trim()}"`, { agent: "auto", toolLogs: [l] });
+        return done();
+      }
+
+      // 5) Safe Calculator & Unit Converter
+      const calcMatch = raw.match(/^(?:calc(?:ulate)?|math)\s+(.+)$/i);
+      if (calcMatch) {
+        const ans = safeCalc(calcMatch[1]);
+        addMessage("assistant", ans !== null ? `${calcMatch[1]} = ${ans}` : "Invalid math expression.", {
+          agent: "auto",
+          toolLogs: [{ tool: "tools.calculator", input: { expr: calcMatch[1] }, result: String(ans), ok: ans !== null, ms: 1 }]
+        });
+        return done();
+      }
+      const convMatch = raw.match(/^convert\s+([0-9.]+)\s*(\w+)\s+(?:to|in)\s+(\w+)$/i);
+      if (convMatch) {
+        const val = parseFloat(convMatch[1]), from = convMatch[2], to = convMatch[3];
+        const out = convertUnits(val, from, to);
+        addMessage("assistant", out !== null ? `${val} ${from} = ${out} ${to}` : `Conversion ${from} → ${to} supported nahi hai (try km/miles, m/ft, kg/lbs, c/f).`, {
+          agent: "auto",
+          toolLogs: [{ tool: "tools.unit_converter", input: { val, from, to }, result: String(out), ok: out !== null, ms: 1 }]
+        });
+        return done();
+      }
+
+      // 6) Artifact Builders (Live interactive HTML apps!)
+      if (/tip\s+calculator/.test(low)) {
+        const log = dispatch("create_artifact", { title: "Tip Calculator App", type: "html", content: buildTipCalculatorHTML() });
+        addMessage("assistant", "Working Tip Calculator app bana diya! Preview button dabao.", { agent: "content", toolLogs: [log], artifact: log.artifact });
+        return done();
+      }
+      if (/pomodoro|study\s+timer/.test(low)) {
+        const log = dispatch("create_artifact", { title: "Pomodoro Focus Timer", type: "html", content: buildStudyTimerHTML() });
+        addMessage("assistant", "Pomodoro timer app ready hai! Preview button se run karo.", { agent: "content", toolLogs: [log], artifact: log.artifact });
+        return done();
+      }
+
+      // 7) Live Weather Lookup
+      const wMatch = raw.match(/^weather\s+(?:in\s+)?(.+)$/i);
+      if (wMatch) {
+        const res = await fetchWeather(wMatch[1].trim());
+        if (cancelled) return stop();
+        addMessage("assistant", res.text, { agent: "research", toolLogs: [res.log] });
+        speak(res.text);
+        return done();
+      }
+
+      // 8) Live Wikipedia Summary
+      const wikiMatch = raw.match(/^(?:wiki(?:pedia)?|search)\s+(?:for\s+)?(.+)$/i);
+      if (wikiMatch) {
+        const res = await fetchWiki(wikiMatch[1].trim());
+        if (cancelled) return stop();
+        addMessage("assistant", res.text, { agent: "research", toolLogs: [res.log] });
+        return done();
+      }
+
+      // 9) Fast Compound Phone Controls
+      const local = runCompoundLocal(raw);
+      if (local.matched) {
+        const reply = local.replies.join(" · ");
+        addMessage("assistant", reply, { agent: "phone", toolLogs: local.logs });
+        speak(reply);
+        return done();
+      }
+
+      // 9.1) Help Menu
+      if (/^(help|commands|menu|\?)$/i.test(raw)) {
+        addMessage("assistant", buildHelpText(), {
+          agent: "auto",
+          toolLogs: [{ tool: "system.help", input: {}, result: "listed_all", ok: true, ms: 1 }]
+        });
+        return done();
+      }
+
+      // 9.2) Live Currency Converter
+      const curMatch = raw.match(/^(?:currency|fx|convert)\s+([0-9.]+)\s*(usd|inr|eur|gbp|jpy|aud|cad)\s+(?:to|in)\s+(usd|inr|eur|gbp|jpy|aud|cad)$/i);
+      if (curMatch) {
+        const res = await fetchCurrency(parseFloat(curMatch[1]), curMatch[2], curMatch[3]);
+        if (cancelled) return stop();
+        addMessage("assistant", res.text, { agent: "research", toolLogs: [res.log] });
+        return done();
+      }
+
+      // 9.3) Live Dictionary Lookup
+      const defMatch = raw.match(/^(?:define|meaning|dict)\s+([a-zA-Z-]+)$/i);
+      if (defMatch) {
+        const res = await fetchDefine(defMatch[1]);
+        if (cancelled) return stop();
+        addMessage("assistant", res.text, { agent: "research", toolLogs: [res.log] });
+        return done();
+      }
+
+      // 9.4) Secure Password Generator
+      const pwMatch = raw.match(/^(?:password|pass|pwd)(?:\s+(\d+))?$/i);
+      if (pwMatch) {
+        const pw = genPassword(pwMatch[1] ? Number(pwMatch[1]) : 16);
+        addMessage("assistant", `Generated Password (${pw.length} chars): ${pw}`, {
+          agent: "auto",
+          toolLogs: [{ tool: "security.password_gen", input: { length: pw.length }, result: "generated", ok: true, ms: 1 }]
+        });
+        return done();
+      }
+
+      // 9.5) Electrical Engineering Ohm's Law Solver
+      if (/^ohm\b/i.test(raw)) {
+        const solved = solveOhm(raw);
+        addMessage("assistant", solved || "Format: ohm v=230 r=46 (koi bhi 2 values: v, i, r, p).", {
+          agent: "auto",
+          toolLogs: [{ tool: "engg.ohms_law", input: { expr: raw }, result: solved ? "solved" : "invalid", ok: Boolean(solved), ms: 1 }]
+        });
+        return done();
+      }
+
+      // 9.6) Creator Reel Script Artifact
+      const reelMatch = raw.match(/^(?:reel\s*script|script)\s+(.+)$/i);
+      if (reelMatch) {
+        const art = buildReelScriptArtifact(reelMatch[1]);
+        const log = dispatch("create_artifact", art);
+        addMessage("assistant", `45s Vertical Reel Script tayyar hai: "${reelMatch[1].trim()}"`, { agent: "content", toolLogs: [log], artifact: log.artifact });
+        return done();
+      }
+
+      // 9.7) Text Utilities (word count, upper, base64)
+      const wcMatch = raw.match(/^word\s*count[:\s]+(.+)$/i);
+      if (wcMatch) {
+        const txt = wcMatch[1].trim();
+        const words = txt ? txt.split(/\s+/).length : 0;
+        addMessage("assistant", `Words: ${words} | Characters: ${txt.length}`, {
+          agent: "content",
+          toolLogs: [{ tool: "text.word_count", input: { len: txt.length }, result: `${words} words`, ok: true, ms: 1 }]
+        });
+        return done();
+      }
+      const b64Match = raw.match(/^b64[:\s]+(.+)$/i);
+      if (b64Match) {
+        const enc = btoa(unescape(encodeURIComponent(b64Match[1])));
+        addMessage("assistant", `Base64: ${enc}`, { agent: "auto", toolLogs: [{ tool: "text.base64", input: {}, result: "encoded", ok: true, ms: 1 }] });
+        return done();
+      }
+
+      // 9.8) Safe Launcher Links (YouTube, Google, Maps)
+      const ytMatch = raw.match(/^(?:yt|youtube)\s+(.+)$/i);
+      if (ytMatch) {
+        const q = ytMatch[1].trim();
+        const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
+        addMessage("assistant", `YouTube search ready: ${url}`, {
+          agent: "phone",
+          toolLogs: [{ tool: "launcher.youtube", input: { q }, result: url, ok: true, ms: 1 }]
+        });
+        return done();
+      }
+      const mapMatch = raw.match(/^maps\s+(.+)$/i);
+      if (mapMatch) {
+        const q = mapMatch[1].trim();
+        const url = `https://www.google.com/maps/search/${encodeURIComponent(q)}`;
+        addMessage("assistant", `Google Maps link ready: ${url}`, {
+          agent: "phone",
+          toolLogs: [{ tool: "launcher.maps", input: { q }, result: url, ok: true, ms: 1 }]
+        });
+        return done();
+      }
+
+      // 10) Live AI Provider Fallback Ladder
+      if (state.geminiKey.trim().length > 6 || state.groqKey.trim().length > 6) {
+        const t0 = performance.now();
+        try {
+          const ai = await callAI(raw, agent);
+          if (cancelled) return stop();
+          addMessage("assistant", ai.text, {
+            agent,
+            toolLogs: [{ tool: `llm.${ai.provider}`, input: { agent, query: raw.slice(0, 50) }, result: "completed", ok: true, ms: Math.round(performance.now() - t0) }]
+          });
+          speak(ai.text);
+        } catch (e) {
+          if (cancelled) return stop();
+          addMessage("assistant", `AI fallback failed (${e.message}). Command Center → Settings mein keys check karo.`, {
+            agent,
+            toolLogs: [{ tool: "llm.router", input: { agent }, result: e.message, ok: false, ms: Math.round(performance.now() - t0) }]
+          });
+        }
+        return done();
+      }
+
+      // 11) Demo guidance
+      addMessage("assistant", `Ye try karo:\n• "weather in Pune" (live API)\n• "wiki Nikola Tesla" (live summary)\n• "calculate 125 * 48 + 15%"\n• "convert 10 km to miles"\n• "make me a tip calculator" (real runnable app!)\n• "message Mom: on my way" (confirmation gate)\n• Ya Command Center → Settings mein Gemini/Groq keys daal do.`, {
+        agent: "auto",
+        toolLogs: [{ tool: "router.demo", input: { agent }, result: "no_api_key", ok: true, warn: true, ms: 2 }]
+      });
+      done();
+    }
+
+    // Voice Input + Continuous "Igris" Wake-Word
+    let recognition = null, wakeRec = null, awaitCmd = false;
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SR) {
+      recognition = new SR(); recognition.lang = "en-IN";
+      recognition.onstart = () => { $("micBtn").classList.add("recording"); setStatus("listening", "Sun raha hoon..."); };
+      recognition.onresult = (e) => handleSend(e.results[0][0].transcript);
+      recognition.onerror = () => { showToast("Mic unavailable/denied."); setStatus("idle", "Ready."); };
+      recognition.onend = () => { $("micBtn").classList.remove("recording"); if (!state.runningTask) setStatus("idle", "Ready."); };
+    }
+    function stopWake() {
+      state.wakeEnabled = false; awaitCmd = false;
+      if (wakeRec) { try { wakeRec.onend = null; wakeRec.stop(); } catch {} wakeRec = null; }
+      setStatus("idle", "Wake listener off."); updateChrome();
+    }
+    function startWake() {
+      if (!SR) return showToast("Browser SpeechRecognition unavailable.");
+      state.wakeEnabled = true; updateChrome();
+      wakeRec = new SR(); wakeRec.lang = "en-IN"; wakeRec.continuous = true;
+      wakeRec.onstart = () => setStatus("listening", `"${state.wakeWord}" bolne par chalu hoga...`);
+      wakeRec.onresult = (e) => {
+        const spoken = (e.results[e.results.length - 1][0].transcript || "").trim();
+        const ww = stripWakeWord(spoken);
+        if (ww.matched) {
+          if (ww.clean) { awaitCmd = false; handleSend(`${state.wakeWord}, ${ww.clean}`); }
+          else { awaitCmd = true; showToast(`${state.assistantName} active! Command bolo...`); speak("Haan, sun raha hoon"); }
+        } else if (awaitCmd && spoken.length > 1) { awaitCmd = false; handleSend(spoken); }
+      };
+      wakeRec.onerror = () => { showToast("Wake mic blocked."); stopWake(); };
+      wakeRec.onend = () => { if (state.wakeEnabled) { try { wakeRec.start(); } catch {} } };
+      try { wakeRec.start(); } catch { stopWake(); }
+    }
+
+    // Artifact Preview Modal
+    function openArtifactPreview(art) {
+      $("modalTitle").textContent = art.title;
+      $("modalTabs").style.display = "none";
+      const body = $("modalBody");
+      body.innerHTML = `<iframe class="preview-frame" sandbox="allow-scripts" srcdoc="${art.content.replace(/"/g, "&quot;")}"></iframe>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button id="backArtBtn">Back to Artifacts</button>
+          <button class="primary" id="copyArtBtn">Copy Source</button>
+        </div>`;
+      body.querySelector("#backArtBtn").addEventListener("click", () => openCenter("artifacts"));
+      body.querySelector("#copyArtBtn").addEventListener("click", () => copyText(art.content));
+      $("modalBackdrop").classList.add("open");
+    }
+
+    // Command Center Modal (5 Tabs)
+    function openCenter(tab = "tasks") {
+      state.activeTab = tab;
+      $("modalTitle").textContent = "IGRIS Command Center";
+      $("modalTabs").style.display = "flex";
+      document.querySelectorAll("#modalTabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+      setStatus(tab === "settings" ? "privacy" : "idle", tab === "settings" ? "Blip eyes covered for API keys." : "Ready.");
+      const body = $("modalBody");
+      body.innerHTML = "";
+
+      if (tab === "tasks") {
+        const f = document.createElement("div"); f.style.cssText = "display:flex;gap:8px;";
+        f.innerHTML = `<input id="ntIn" placeholder="Naya task..." style="flex:1;background:rgba(255,255,255,0.04);border:1px solid var(--border);border-radius:9px;padding:8px;color:var(--text);"> <button class="primary" id="ntAdd">Add</button>`;
+        body.appendChild(f);
+        f.querySelector("#ntAdd").addEventListener("click", () => {
+          const v = f.querySelector("#ntIn").value.trim(); if (!v) return;
+          dispatch("add_task", { text: v }); openCenter("tasks");
+        });
+        state.tasks.forEach((tk) => {
+          const item = document.createElement("div"); item.className = "list-item";
+          item.innerHTML = `<label style="display:flex;gap:8px;align-items:center;cursor:pointer;${tk.done ? "text-decoration:line-through;color:var(--muted);" : ""}"><input type="checkbox" ${tk.done ? "checked" : ""}> ${tk.text}</label>`;
+          item.querySelector("input").addEventListener("change", (e) => { tk.done = e.target.checked; storage.set("igris_tasks", state.tasks); updateChrome(); openCenter("tasks"); });
+          const del = document.createElement("button"); del.className = "danger"; del.textContent = "Del"; del.style.padding = "3px 8px";
+          del.addEventListener("click", () => { state.tasks = state.tasks.filter((x) => x.id !== tk.id); storage.set("igris_tasks", state.tasks); updateChrome(); openCenter("tasks"); });
+          item.appendChild(del); body.appendChild(item);
+        });
+      } else if (tab === "memory") {
+        const f = document.createElement("div"); f.style.cssText = "display:flex;gap:8px;";
+        f.innerHTML = `<input id="nmIn" placeholder="Fact save karo..." style="flex:1;background:rgba(255,255,255,0.04);border:1px solid var(--border);border-radius:9px;padding:8px;color:var(--text);"> <button class="primary" id="nmAdd">Save</button>`;
+        body.appendChild(f);
+        f.querySelector("#nmAdd").addEventListener("click", () => {
+          const v = f.querySelector("#nmIn").value.trim(); if (!v) return;
+          dispatch("remember", { text: v }); openCenter("memory");
+        });
+        state.memory.forEach((m) => {
+          const item = document.createElement("div"); item.className = "list-item";
+          item.innerHTML = `<span>${m.text}</span>`;
+          const del = document.createElement("button"); del.className = "danger"; del.textContent = "Del"; del.style.padding = "3px 8px";
+          del.addEventListener("click", () => { state.memory = state.memory.filter((x) => x.id !== m.id); storage.set("igris_memory", state.memory); updateChrome(); openCenter("memory"); });
+          item.appendChild(del); body.appendChild(item);
+        });
+      } else if (tab === "routines") {
+        state.routines.forEach((r) => {
+          const item = document.createElement("div"); item.className = "list-item";
+          item.innerHTML = `<div><strong>${r.name}</strong><div style="font-size:11px;color:var(--muted);font-family:var(--mono);">${r.steps}</div></div>`;
+          const run = document.createElement("button"); run.className = "primary"; run.textContent = "Run";
+          run.addEventListener("click", () => { closeModal(); handleSend("run " + r.name); });
+          item.appendChild(run); body.appendChild(item);
+        });
+        const f = document.createElement("div");
+        f.style.cssText = "border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:8px;";
+        f.innerHTML = `<div class="field"><label>Name</label><input id="nrName" placeholder="e.g. bedtime"></div><div class="field"><label>Steps ('and' se separate)</label><input id="nrSteps" placeholder="dnd on and brightness 15"></div><button class="primary" id="nrSave">Save Routine</button>`;
+        body.appendChild(f);
+        f.querySelector("#nrSave").addEventListener("click", () => {
+          const n = f.querySelector("#nrName").value.trim().toLowerCase(), s = f.querySelector("#nrSteps").value.trim();
+          if (!n || !s) return;
+          state.routines.push({ id: "r" + Date.now(), name: n, steps: s });
+          storage.set("igris_routines", state.routines); showToast(`Routine "${n}" saved`); openCenter("routines");
+        });
+      } else if (tab === "learned") {
+        const f = document.createElement("div");
+        f.style.cssText = "display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--border);padding-bottom:10px;";
+        f.innerHTML = `<div class="field"><label>Jab main bolun (phrase)</label><input id="nlPhrase" placeholder="e.g. exam prep"></div>
+          <div class="field"><label>Toh IGRIS kya kare (actions)</label><input id="nlAct" placeholder="e.g. dnd on and brightness 50"></div>
+          <button class="primary" id="nlSave">Teach New Rule</button>`;
+        body.appendChild(f);
+        f.querySelector("#nlSave").addEventListener("click", () => {
+          const p = f.querySelector("#nlPhrase").value.trim(), a = f.querySelector("#nlAct").value.trim();
+          if (!p || !a) return;
+          learnPhrase(p, a); openCenter("learned");
+        });
+        state.learned.forEach((l) => {
+          const item = document.createElement("div"); item.className = "list-item";
+          item.innerHTML = `<div><strong>"${l.phrase}"</strong> <span style="font-size:10.5px;color:var(--accent);font-family:var(--mono);">(${l.hits}x)</span><div style="font-size:11px;color:var(--muted);font-family:var(--mono);">→ ${l.action}</div></div>`;
+          const btns = document.createElement("div"); btns.style.cssText = "display:flex;gap:6px;";
+          const run = document.createElement("button"); run.className = "primary"; run.textContent = "Run"; run.style.padding = "4px 8px";
+          run.addEventListener("click", () => { closeModal(); handleSend(l.phrase); });
+          const del = document.createElement("button"); del.className = "danger"; del.textContent = "Del"; del.style.padding = "4px 8px";
+          del.addEventListener("click", () => { state.learned = state.learned.filter((x) => x.id !== l.id); storage.set("igris_learned", state.learned); updateChrome(); openCenter("learned"); });
+          btns.appendChild(run); btns.appendChild(del); item.appendChild(btns); body.appendChild(item);
+        });
+      } else if (tab === "artifacts") {
+        if (!state.artifacts.length) body.innerHTML = `<div style="font-size:13px;color:var(--muted);">Abhi koi artifact nahi hai. Try: "make me a tip calculator" ya "make me a pomodoro timer".</div>`;
+        state.artifacts.forEach((art) => {
+          const item = document.createElement("div"); item.className = "list-item";
+          item.innerHTML = `<div><strong>${art.title}</strong><div style="font-size:11px;color:var(--muted);font-family:var(--mono);">${art.type.toUpperCase()}</div></div>`;
+          const btns = document.createElement("div"); btns.style.cssText = "display:flex;gap:6px;";
+          const p = document.createElement("button"); p.className = "primary"; p.textContent = "Preview";
+          p.addEventListener("click", () => openArtifactPreview(art));
+          btns.appendChild(p); item.appendChild(btns); body.appendChild(item);
+        });
+      } else if (tab === "settings") {
+        body.innerHTML = `
+          <div class="field"><label>Assistant Name</label><input id="sName" value="${state.assistantName}"></div>
+          <div class="field"><label>Wake Word</label><input id="sWake" value="${state.wakeWord}"></div>
+          <div class="field"><label>Gemini API Key (Primary, free tier)</label><input id="sGem" type="password" value="${state.geminiKey}" placeholder="AIza..."></div>
+          <div class="field"><label>Groq API Key (Auto Fallback)</label><input id="sGroq" type="password" value="${state.groqKey}" placeholder="gsk_..."></div>
+          <label style="display:flex;gap:8px;align-items:center;font-size:13px;"><input type="checkbox" id="sTts" ${state.ttsEnabled ? "checked" : ""}> Spoken Replies (TTS)</label>
+          <button class="primary" id="sSave">Save Configuration</button>
+          <div style="display:flex;gap:8px;border-top:1px solid var(--border);padding-top:10px;">
+            <button id="expBtn" style="flex:1;justify-content:center;">Export Backup JSON</button>
+            <button id="clrChatBtn" class="danger" style="flex:1;justify-content:center;">Clear Chat</button>
+          </div>
+        `;
+        body.querySelector("#expBtn").addEventListener("click", () => {
+          const payload = JSON.stringify({ memory: state.memory, tasks: state.tasks, routines: state.routines, artifacts: state.artifacts }, null, 2);
+          copyText(payload);
+          showToast("Backup JSON clipboard mein copy ho gaya!");
+        });
+        body.querySelector("#clrChatBtn").addEventListener("click", () => {
+          $("messages").innerHTML = "";
+          closeModal();
+          showToast("Chat cleared.");
+        });
+        body.querySelector("#sSave").addEventListener("click", () => {
+          state.assistantName = body.querySelector("#sName").value.trim() || "IGRIS";
+          state.wakeWord = (body.querySelector("#sWake").value.trim() || "igris").toLowerCase();
+          state.geminiKey = body.querySelector("#sGem").value.trim();
+          state.groqKey = body.querySelector("#sGroq").value.trim();
+          state.ttsEnabled = body.querySelector("#sTts").checked;
+          storage.set("igris_name", state.assistantName);
+          storage.set("igris_wake", state.wakeWord);
+          storage.set("igris_gemini_key", state.geminiKey);
+          storage.set("igris_groq_key", state.groqKey);
+          storage.set("igris_tts", state.ttsEnabled);
+          updateChrome(); closeModal(); showToast("Settings saved!");
+        });
+      }
+      $("modalBackdrop").classList.add("open");
+    }
+
+    function closeModal() { $("modalBackdrop").classList.remove("open"); setStatus("idle", "Ready."); }
+
+    // Wire Listeners
+    $("wakeToggleBtn").addEventListener("click", () => state.wakeEnabled ? stopWake() : startWake());
+    $("themeBtn").addEventListener("click", () => { state.theme = state.theme === "ironman" ? "modern" : "ironman"; applyTheme(); });
+    $("centerBtn").addEventListener("click", () => openCenter("tasks"));
+    $("modalClose").addEventListener("click", closeModal);
+    $("modalBackdrop").addEventListener("click", (e) => { if (e.target === $("modalBackdrop")) closeModal(); });
+    document.querySelectorAll("#modalTabs button").forEach((b) => b.addEventListener("click", () => openCenter(b.dataset.tab)));
+
+    document.querySelectorAll("#agentBar .agent-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.activeAgent = b.dataset.agent;
+        document.querySelectorAll("#agentBar .agent-btn").forEach((x) => x.classList.toggle("active", x === b));
+        updateChrome();
+      });
+    });
+
+    document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => handleSend(c.dataset.cmd)));
+    $("sendBtn").addEventListener("click", () => handleSend());
+    $("chatInput").addEventListener("keydown", (e) => { if (e.key === "Enter") handleSend(); });
+    $("stopBtn").addEventListener("click", () => { if (state.runningTask) state.runningTask(); });
+    $("micBtn").addEventListener("click", () => { if (!recognition) return showToast("SpeechRecognition unavailable."); try { recognition.start(); } catch {} });
+
+    $("torchBtn").addEventListener("click", () => dispatch("set_toggle", { key: "torch", value: !state.device.torch }));
+    $("wifiBtn").addEventListener("click", () => dispatch("set_toggle", { key: "wifi", value: !state.device.wifi }));
+    $("btBtn").addEventListener("click", () => dispatch("set_toggle", { key: "bt", value: !state.device.bt }));
+    $("dndBtn").addEventListener("click", () => dispatch("set_toggle", { key: "dnd", value: !state.device.dnd }));
+    $("volRange").addEventListener("input", (e) => dispatch("set_level", { key: "volume", value: e.target.value }));
+    $("brightRange").addEventListener("input", (e) => dispatch("set_level", { key: "brightness", value: e.target.value }));
+
+    // Boot
+    applyTheme();
+    updateChrome();
+    addMessage("assistant", `IGRIS OS v4 online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
+      agent: "auto",
+      toolLogs: [{ tool: "system.boot_v2", input: { wake: state.wakeWord }, result: "all_modules_ready", ok: true, ms: 5 }]
+    });
+  </script>
+</body>
+</html>

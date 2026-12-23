@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">IGRIS</string>
+    <string name="accessibility_desc">IGRIS voice assistant app control service (reads screen and performs actions you approve).</string>
+</resources>
