@@ -15,6 +15,10 @@ android {
         versionName = "1.0.0"
     }
 
+    androidResources {
+        noCompress += listOf("mp3", "wav")
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false

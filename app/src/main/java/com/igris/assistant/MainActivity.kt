@@ -7,7 +7,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraManager
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
+import android.widget.Toast
+import java.io.File
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -50,6 +53,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             addJavascriptInterface(IgrisBridge(this@MainActivity), "IgrisNative")
             loadUrl("file:///android_asset/index.html")
         }
+        volumeControlStream = AudioManager.STREAM_MUSIC
         setContentView(webView)
     }
 
@@ -79,13 +83,32 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tts?.stop()
     }
 
+    private fun getCachedAudioFile(safeName: String): File {
+        val dir = File(cacheDir, "igris_audio")
+        if (!dir.exists()) dir.mkdirs()
+        val out = File(dir, safeName)
+        if (!out.exists() || out.length() == 0L) {
+            assets.open("audio/$safeName").use { input ->
+                out.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+        return out
+    }
+
     fun playAssetAudioNative(fileName: String, volume: Float, isIntro: Boolean): Boolean {
+        val safeName = fileName.substringAfterLast("/")
+        val vol = volume.coerceIn(0.4f, 1.0f)
         return try {
-            val safeName = fileName.substringAfterLast("/")
-            val afd = assets.openFd("audio/$safeName")
-            val vol = volume.coerceIn(0.15f, 1.0f)
+            val audioFile = getCachedAudioFile(safeName)
             runOnUiThread {
                 try {
+                    val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    if (curVol == 0) {
+                        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                        am.setStreamVolume(AudioManager.STREAM_MUSIC, (maxVol * 0.7).toInt().coerceAtLeast(1), 0)
+                        Toast.makeText(this, "IGRIS turned Media volume UP", Toast.LENGTH_SHORT).show()
+                    }
                     if (isIntro) {
                         if (introPlayer?.isPlaying == true) {
                             introPlayer?.stop()
@@ -98,14 +121,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             setAudioAttributes(
                                 AudioAttributes.Builder()
                                     .setUsage(AudioAttributes.USAGE_MEDIA)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                                     .build()
                             )
-                            setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                            setDataSource(audioFile.absolutePath)
                             setVolume(vol, vol)
                             setOnCompletionListener {
                                 it.release()
                                 if (introPlayer === it) introPlayer = null
+                            }
+                            setOnErrorListener { mp, what, extra ->
+                                mp.release()
+                                if (introPlayer === mp) introPlayer = null
+                                Toast.makeText(this@MainActivity, "Intro audio err: $what/$extra", Toast.LENGTH_SHORT).show()
+                                true
                             }
                             prepare()
                             start()
@@ -119,23 +148,31 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                                     .build()
                             )
-                            setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                            setDataSource(audioFile.absolutePath)
                             setVolume(vol, vol)
                             setOnCompletionListener {
                                 it.release()
                                 if (sfxPlayer === it) sfxPlayer = null
                             }
+                            setOnErrorListener { mp, what, extra ->
+                                mp.release()
+                                if (sfxPlayer === mp) sfxPlayer = null
+                                Toast.makeText(this@MainActivity, "SFX audio err: $what/$extra", Toast.LENGTH_SHORT).show()
+                                true
+                            }
                             prepare()
                             start()
                         }
                     }
-                    afd.close()
-                } catch (_: Exception) {
-                    try { afd.close() } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    Toast.makeText(this@MainActivity, "Audio play fail: ${e.message}", Toast.LENGTH_SHORT).show()
                 }
             }
             true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            runOnUiThread {
+                Toast.makeText(this@MainActivity, "Audio asset missing: $safeName (${e.message})", Toast.LENGTH_SHORT).show()
+            }
             false
         }
     }
