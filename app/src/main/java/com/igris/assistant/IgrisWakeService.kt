@@ -23,7 +23,7 @@ class IgrisWakeService : Service() {
     companion object {
         const val CHANNEL_ID = "igris_wake_channel"
         const val ACTION_STOP = "com.igris.assistant.STOP_WAKE"
-        private val WAKE_WORDS = listOf("igris", "igrees", "egres", "egris", "iris", "igress", "aigris", "i guess")
+        private val WAKE_REGEX = Regex("(?<![a-z])(arise|arice|arize|a rise|igris|igrees|egres|egris|igress|aigris|hi gris)(?![a-z])")
     }
 
     private var recognizer: SpeechRecognizer? = null
@@ -83,10 +83,14 @@ class IgrisWakeService : Service() {
                     override fun onResults(results: Bundle?) {
                         val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull()?.lowercase(Locale.ROOT) ?: ""
-                        if (best.isNotBlank() && WAKE_WORDS.any { best.contains(it) }) {
+                        val woke = best.isNotBlank() && WAKE_REGEX.containsMatchIn(best)
+                        if (woke) {
                             wakeAndLaunchIgris()
                         }
-                        if (running) handler.postDelayed({ startListenOnce() }, 1200L)
+                        if (running) {
+                            // Give MainActivity's voice popup 8s without mic collision!
+                            handler.postDelayed({ startListenOnce() }, if (woke) 8000L else 1200L)
+                        }
                     }
                     override fun onPartialResults(partialResults: Bundle?) {}
                     override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -146,7 +150,7 @@ class IgrisWakeService : Service() {
             Notification.Builder(this)
         }
         return builder
-            .setContentTitle("IGRIS listening for \"Igris\"")
+            .setContentTitle("IGRIS listening for \"arise\"")
             .setContentText("Hands-free active · Tap STOP to save battery")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openPi)
