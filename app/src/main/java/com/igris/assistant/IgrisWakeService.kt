@@ -47,6 +47,7 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
     private var running = false
     private var isSpeaking = false
     private var awaitingCommandUntil = 0L
+    private var handoffUntil = 0L
     private var lastTriggerMs = 0L
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -116,7 +117,7 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
         val waitMs = (text.length * 95L).coerceIn(3200L, 6500L) + 800L
         handler.postDelayed({
             isSpeaking = false
-            try { speechService?.setPause(false) } catch (_: Exception) {}
+            if (System.currentTimeMillis() >= handoffUntil) { try { speechService?.setPause(false) } catch (_: Exception) {} }
         }, waitMs)
     }
 
@@ -277,7 +278,10 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
                 updateNotif("Wake heard! Listening for command...")
                 val reply = WAKE_REPLIES[Random.nextInt(WAKE_REPLIES.size)]
                 speakFromService(reply)
-                handler.postDelayed({ wakeAndLaunchIgris("igris") }, 1100L)
+                try { speechService?.setPause(true) } catch (_: Exception) {}
+                handoffUntil = System.currentTimeMillis() + 12000L
+                handler.postDelayed({ wakeAndLaunchIgris("igris") }, 900L)
+                handler.postDelayed({ try { speechService?.setPause(false) } catch (_: Exception) {} }, 12000L)
             } else if (isFinal) {
                 lastTriggerMs = now
                 awaitingCommandUntil = 0L

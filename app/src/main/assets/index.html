@@ -2643,9 +2643,17 @@ body:not(.igris-off){transition:filter .8s ease}`;
           if (st === "done") {
             const cmd = String(text || "").trim();
             if (cmd) {
-              if (typeof runCommand === "function") runCommand(cmd);
-              else if (typeof handleSubmit === "function") handleSubmit(cmd);
-              else if (typeof window.onNativeWakeHeard === "function") window.onNativeWakeHeard(cmd);
+              const inp = document.querySelector("#userInput, #cmdInput, #chatInput, #input, textarea, input[type='text']");
+              const btn = document.querySelector("#sendBtn, #submitBtn, button[type='submit']");
+              if (typeof executeSingleCommand === "function") {
+                executeSingleCommand(cmd);
+              } else if (inp && btn) {
+                inp.value = cmd;
+                inp.dispatchEvent(new Event("input", { bubbles: true }));
+                btn.click();
+              } else if (typeof window.onNativeWakeHeard === "function") {
+                window.onNativeWakeHeard(cmd);
+              }
             }
           }
         }
