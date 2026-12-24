@@ -945,6 +945,18 @@
   <div class="toast" id="toast"></div>
 
   <script>
+    window.addEventListener("error", function (ev) {
+      try {
+        var bar = document.getElementById("igrisErrBar");
+        if (!bar) {
+          bar = document.createElement("div");
+          bar.id = "igrisErrBar";
+          bar.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:9999;background:#b91c1c;color:#fff;font:12px monospace;padding:8px 10px;word-break:break-word;";
+          document.body.appendChild(bar);
+        }
+        bar.textContent = "JS ERR: " + ev.message + " (line " + ev.lineno + ")";
+      } catch (_) {}
+    });
     const storage = {
       get(k, fb) { try { const r = localStorage.getItem(k); return r ? JSON.parse(r) : fb; } catch { return fb; } },
       set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
@@ -1669,6 +1681,9 @@
           if (window.IgrisNative.playAssetAudio(fname, vol, false)) return;
         } catch {}
       }
+      if (window.IgrisNative && typeof window.IgrisNative.testBeep === "function") {
+        try { window.IgrisNative.testBeep(); return; } catch {}
+      }
       // 2) Browser/Canvas fallback: skip broken missing local mp3 immediately
       if (brokenAudioSrc[src]) { playSynthSfx(kind); return; }
       try {
@@ -1927,13 +1942,38 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
     // SINGLE DISPATCH CHOKEPOINT
     const TOOL_REGISTRY = {
       set_toggle({ key, value }) {
-        state.device[key] = Boolean(value); updateChrome();
-        return { ok: true, result: `${key.toUpperCase()} → ${value ? "ON" : "OFF"}` };
+        const on = Boolean(value);
+        state.device[key] = on;
+        updateChrome();
+        let msg = `${key.toUpperCase()} → ${on ? "ON" : "OFF"}`;
+        try {
+          if (key === "torch" && window.IgrisNative && typeof window.IgrisNative.setTorch === "function") {
+            msg = window.IgrisNative.setTorch(on);
+            showToast(msg);
+          } else if ((key === "wifi" || key === "bt" || key === "dnd") && window.IgrisNative && typeof window.IgrisNative.openSetting === "function") {
+            msg = window.IgrisNative.openSetting(key);
+            showToast(msg);
+          } else {
+            showToast(msg);
+          }
+        } catch (e) {
+          msg = "ERR: " + (e && e.message ? e.message : String(e));
+          showToast(msg);
+        }
+        try { playSfx(on ? "ok" : "tap"); } catch {}
+        return { ok: !String(msg).startsWith("ERR"), result: msg };
       },
       set_level({ key, value }) {
         const v = Math.max(0, Math.min(100, Number(value)));
-        state.device[key] = v; updateChrome();
-        return { ok: true, result: `${key} → ${v}%` };
+        state.device[key] = v;
+        updateChrome();
+        let msg = `${key} → ${v}%`;
+        try {
+          if (key === "volume" && window.IgrisNative && typeof window.IgrisNative.setVolume === "function") {
+            msg = window.IgrisNative.setVolume(v);
+          }
+        } catch {}
+        return { ok: true, result: msg };
       },
       set_theme({ theme }) {
         state.theme = theme === "modern" ? "modern" : "ironman"; applyTheme();
@@ -3019,7 +3059,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     // Boot
     applyTheme();
     updateChrome();
-    addMessage("assistant", `IGRIS OS v18 FIXED & LIVE online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
+    addMessage("assistant", `IGRIS OS v19 HARDWARE FIX online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
       agent: "auto",
       toolLogs: [{ tool: "system.boot_v2", input: { wake: state.wakeWord }, result: "all_modules_ready", ok: true, ms: 5 }]
     });

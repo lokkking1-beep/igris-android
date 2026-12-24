@@ -48,7 +48,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
             settings.allowFileAccess = true
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(cm: android.webkit.ConsoleMessage): Boolean {
+                    if (cm.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) {
+                        android.util.Log.e("IGRIS_JS", "${cm.message()} @${cm.lineNumber()}")
+                    }
+                    return true
+                }
+            }
             webViewClient = WebViewClient()
             addJavascriptInterface(IgrisBridge(this@MainActivity), "IgrisNative")
             loadUrl("file:///android_asset/index.html")
@@ -297,10 +304,53 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         @JavascriptInterface
+        fun setVolume(pct: Int): String {
+            return try {
+                val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                val target = ((pct.coerceIn(0, 100) / 100f) * maxVol).toInt()
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                "OK: Volume ${pct.coerceIn(0, 100)}%"
+            } catch (e: Exception) {
+                "ERR: ${e.message}"
+            }
+        }
+
+        @JavascriptInterface
+        fun openSetting(kind: String): String {
+            return try {
+                val action = when (kind) {
+                    "wifi" -> Settings.ACTION_WIFI_SETTINGS
+                    "bt" -> Settings.ACTION_BLUETOOTH_SETTINGS
+                    "dnd" -> Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS
+                    else -> Settings.ACTION_SETTINGS
+                }
+                val intent = Intent(action).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                ctx.startActivity(intent)
+                "OK: Opened $kind settings"
+            } catch (e: Exception) {
+                "ERR: ${e.message}"
+            }
+        }
+
+        @JavascriptInterface
+        fun testBeep(): String {
+            return try {
+                val tg = android.media.ToneGenerator(AudioManager.STREAM_MUSIC, 100)
+                tg.startTone(android.media.ToneGenerator.TONE_PROP_BEEP2, 180)
+                "OK: Beep played"
+            } catch (e: Exception) {
+                "ERR: ${e.message}"
+            }
+        }
+
+        @JavascriptInterface
         fun setTorch(on: Boolean): String {
             return try {
                 val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-                val camId = cm.cameraIdList.firstOrNull() ?: return "ERR: no camera"
+                val camId = cm.cameraIdList.firstOrNull { id ->
+                    cm.getCameraCharacteristics(id).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                } ?: cm.cameraIdList.firstOrNull() ?: return "ERR: no flash camera"
                 cm.setTorchMode(camId, on)
                 if (on) "OK: Torch ON" else "OK: Torch OFF"
             } catch (e: Exception) {
