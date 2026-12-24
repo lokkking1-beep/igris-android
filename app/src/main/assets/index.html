@@ -2178,17 +2178,19 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
       const errors = [];
 
       if (state.geminiKey.trim().length > 6) {
-        try {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(state.geminiKey)}`;
-          const r = await fetch(url, {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ system_instruction: { parts: [{ text: sys }] }, contents: [{ role: "user", parts: [{ text: prompt }] }] })
-          });
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          const d = await r.json();
-          const text = d.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (text) return { text, provider: "gemini" };
-        } catch (e) { errors.push(`Gemini: ${e.message}`); }
+        for (const mdl of ["gemini-2.5-flash", "gemini-2.0-flash"]) {
+          try {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/${mdl}:generateContent?key=${encodeURIComponent(state.geminiKey.trim())}`;
+            const r = await fetch(url, {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ system_instruction: { parts: [{ text: sys }] }, contents: [{ role: "user", parts: [{ text: prompt }] }] })
+            });
+            if (!r.ok) { errors.push(`${mdl}: HTTP ${r.status}`); continue; }
+            const d = await r.json();
+            const text = d.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (text) return { text, provider: mdl };
+          } catch (e) { errors.push(`${mdl}: ${e.message}`); }
+        }
       }
 
       if (state.groqKey.trim().length > 6) {
