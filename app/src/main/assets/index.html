@@ -3637,6 +3637,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 
     function stopWake() {
       state.wakeEnabled = false; awaitCmd = false;
+      if (window.IgrisNative && typeof window.IgrisNative.stopScreenOffWake === "function") { try { window.IgrisNative.stopScreenOffWake(); } catch {} }
       if (window.IgrisNative && typeof window.IgrisNative.stopNativeWake === "function") {
         try { window.IgrisNative.stopNativeWake(); } catch {}
       }
@@ -3644,6 +3645,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       setStatus("idle", "Wake listener off."); updateChrome();
     }
     function startWake() {
+      if (window.IgrisNative && typeof window.IgrisNative.startScreenOffWake === "function") { try { showToast(window.IgrisNative.startScreenOffWake()); } catch {} }
       if (window.IgrisNative && typeof window.IgrisNative.startNativeWake === "function") {
         try {
           playSfx("wake");
