@@ -278,10 +278,10 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
                 updateNotif("Wake heard! Listening for command...")
                 val reply = WAKE_REPLIES[Random.nextInt(WAKE_REPLIES.size)]
                 speakFromService(reply)
-                try { speechService?.setPause(true) } catch (_: Exception) {}
+                try { speechService?.stop() } catch (_: Exception) {}
                 handoffUntil = System.currentTimeMillis() + 14000L
                 handler.postDelayed({ wakeAndLaunchIgris("igris") }, 900L)
-                handler.postDelayed({ try { speechService?.setPause(false) } catch (_: Exception) {} }, 14000L)
+                handler.postDelayed({ try { speechService?.startListening(this@IgrisWakeService) } catch (_: Exception) {} }, 14000L)
             } else if (isFinal) {
                 lastTriggerMs = now
                 awaitingCommandUntil = 0L
