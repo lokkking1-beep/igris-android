@@ -109,12 +109,17 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
     private fun speakFromService(text: String) {
         if (text.isBlank()) return
         isSpeaking = true
+        try { speechService?.setPause(true) } catch (_: Exception) {}
         try {
             if (ttsReady && tts != null) {
                 tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "igris_svc_tts")
             }
         } catch (_: Exception) {}
-        handler.postDelayed({ isSpeaking = false }, 3200L)
+        val waitMs = (text.length * 95L).coerceIn(3200L, 6500L) + 800L
+        handler.postDelayed({
+            isSpeaking = false
+            try { speechService?.setPause(false) } catch (_: Exception) {}
+        }, waitMs)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -279,11 +284,11 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
                 val direct = tryExecuteOfflineAction(rest)
                 if (direct != null) { speakFromService(direct) } else { speakFromService("Samajh gaya boss, kar raha hoon."); wakeAndLaunchIgris(spoken) }
             }
-        } else if (isFinal && now < awaitingCommandUntil && now - lastTriggerMs > 1800L) {
+        } else if (isFinal && spoken.length >= 4 && now < awaitingCommandUntil && now - lastTriggerMs > 2200L) {
             lastTriggerMs = now
             awaitingCommandUntil = 0L
             val direct = tryExecuteOfflineAction(spoken)
-            if (direct != null) { speakFromService(direct) } else { speakFromService("Theek hai boss, kar raha hoon."); wakeAndLaunchIgris("igris $spoken") }
+            if (direct != null) { updateNotif("Done: $spoken"); speakFromService(direct) } else { updateNotif("Sent: $spoken"); wakeAndLaunchIgris("igris $spoken") }
         }
     }
 
