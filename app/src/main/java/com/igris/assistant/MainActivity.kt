@@ -1,4 +1,6 @@
 package com.igris.assistant
+import android.content.IntentFilter
+import android.content.BroadcastReceiver
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -34,6 +36,17 @@ import org.json.JSONObject
 import java.util.Locale
 
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
+    private var pageReady = false
+    private var pendingWakeText: String? = null
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> sendJs("window.onScreenState && window.onScreenState(false);")
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> sendJs("window.onScreenState && window.onScreenState(true);")
+            }
+        }
+    }
+
 
     private lateinit var webView: WebView
     private var tts: TextToSpeech? = null
@@ -77,7 +90,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     return true
                 }
             }
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                this@MainActivity.pageReady = true
+                this@MainActivity.deliverWakeText()
+            }
+        }
             addJavascriptInterface(IgrisBridge(this@MainActivity), "IgrisNative")
             loadUrl("file:///android_asset/index.html")
         }
@@ -85,6 +103,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         window.statusBarColor = Color.parseColor("#03060E")
         window.navigationBarColor = Color.parseColor("#03060E")
         setContentView(webView)
+        try {
+            val sf = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenReceiver, sf, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(screenReceiver, sf)
+            }
+        } catch (_: Exception) {}
+        handleWakeIntent(intent)
+
     }
 
     private fun isKnownFemaleVoice(name: String): Boolean {
@@ -655,9 +687,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
-        if (intent?.getBooleanExtra("from_wake_word", false) == true) {
+        setIntent(intent)
+        handleWakeIntent(intent)
+    }
+
+    private fun handleWakeIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra("from_wake_word", false) != true) return
+        val text = intent.getStringExtra("wake_text")?.trim().orEmpty()
+        if (text.isNotEmpty()) {
+            pendingWakeText = text
+            deliverWakeText()
+        } else {
             Toast.makeText(this, "IGRIS active! Bolo...", Toast.LENGTH_SHORT).show()
             playAssetAudioNative("hi_listen.mp3", 1.0f, false)
             Handler(Looper.getMainLooper()).postDelayed({
@@ -666,7 +709,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun deliverWakeText() {
+        val text = pendingWakeText ?: return
+        if (!pageReady) return
+        pendingWakeText = null
+        sendJs("window.onNativeWakeHeard && window.onNativeWakeHeard(${JSONObject.quote(text)});")
+    }
+
     override fun onDestroy() {
+        try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
+
         super.onDestroy()
         speechRecognizer?.destroy()
         try { introPlayer?.release() } catch (_: Exception) {}

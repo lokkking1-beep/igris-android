@@ -83,14 +83,14 @@ class IgrisWakeService : Service() {
                     override fun onResults(results: Bundle?) {
                         val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull()?.lowercase(Locale.ROOT) ?: ""
-                        val woke = best.isNotBlank() && WAKE_REGEX.containsMatchIn(best)
-                        if (woke) {
-                            wakeAndLaunchIgris()
+                        var woke = false
+                        if (best.isNotBlank() && WAKE_REGEX.containsMatchIn(best)) {
+                            woke = true
+                            val rest = best.replace(WAKE_REGEX, " ")
+                                .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+                            wakeAndLaunchIgris(if (rest.isNotEmpty()) best else "")
                         }
-                        if (running) {
-                            // Give MainActivity's voice popup 8s without mic collision!
-                            handler.postDelayed({ startListenOnce() }, if (woke) 8000L else 1200L)
-                        }
+                        if (running) handler.postDelayed({ startListenOnce() }, if (woke) 8000L else 1200L)
                     }
                     override fun onPartialResults(partialResults: Bundle?) {}
                     override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -109,7 +109,7 @@ class IgrisWakeService : Service() {
         }
     }
 
-    private fun wakeAndLaunchIgris() {
+    private fun wakeAndLaunchIgris(commandText: String = "") {
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             @Suppress("DEPRECATION")
@@ -121,6 +121,7 @@ class IgrisWakeService : Service() {
             val launch = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 putExtra("from_wake_word", true)
+                if (commandText.isNotEmpty()) putExtra("wake_text", commandText)
             }
             startActivity(launch)
         } catch (_: Exception) {}
