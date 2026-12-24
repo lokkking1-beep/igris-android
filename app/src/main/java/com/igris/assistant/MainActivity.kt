@@ -361,7 +361,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
                     if (curVol == 0) {
                         val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                        am.setStreamVolume(AudioManager.STREAM_MUSIC, (maxVol * 0.7).toInt().coerceAtLeast(1), 0)
+                        // v91: respect user Media/Movie volume
+                // am.setStreamVolume(AudioManager.STREAM_MUSIC, (maxVol * 0.7).toInt().coerceAtLeast(1), 0)
                         Toast.makeText(this, "IGRIS turned Media volume UP", Toast.LENGTH_SHORT).show()
                     }
                     if (isIntro) {
@@ -380,7 +381,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                                     .build()
                             )
                             setDataSource(audioFile.absolutePath)
-                            setVolume(vol, vol)
+                            setVolume((vol * 0.45f).coerceIn(0f, 1f), (vol * 0.45f).coerceIn(0f, 1f))
                             setOnCompletionListener {
                                 it.release()
                                 if (introPlayer === it) introPlayer = null
@@ -408,7 +409,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                                     .build()
                             )
                             setDataSource(audioFile.absolutePath)
-                            setVolume(vol, vol)
+                            setVolume((vol * 0.45f).coerceIn(0f, 1f), (vol * 0.45f).coerceIn(0f, 1f))
                             setOnCompletionListener { done ->
                                 sfxPlayers.remove(done)
                                 try { done.release() } catch (_: Exception) {}
