@@ -29,15 +29,13 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
     companion object {
         const val CHANNEL_ID = "igris_wake_channel"
         const val ACTION_STOP = "com.igris.assistant.STOP_WAKE"
-        private const val VOSK_GRAMMAR = """["arise","a rise","igris","iris","agree","torch on","torch off","flash on","flash off","light on","light off","battery","charge","time","date","volume up","volume down","mute","open whatsapp","open youtube","open instagram","open chrome","open gmail","open maps","open camera","open settings","news","morning brief","call mom","call dad","[unk]"]"""
+        private const val VOSK_GRAMMAR = """["arise","a rise","igris","iris","[unk]"]"""
         private val WAKE_REGEX = Regex("(?<![a-z])(arise|arice|arize|a rise|arrays|allies|igris|igrees|egres|egris|egress|a grease|igress|aigris|hi gris|he gris|i guess|iris|agree)(?![a-z])")
         private val WAKE_REPLIES = listOf(
-            "Haan boss, sun raha hoon! Bolo kya karna hai?",
-            "Active hoon bhai, hukm karo!",
-            "Online hoon boss, poora focus tum par hai.",
-            "Jee boss, IGRIS haazir hai!",
-            "Arise mode ON! Batao kya kaam hai?",
-            "Sun raha hoon boss, command do."
+            "Jee boss?",
+            "Haan boss?",
+            "Bolo?",
+            "Online boss."
         )
     }
 
@@ -275,9 +273,11 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
                 .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
             if (rest.isEmpty()) {
                 lastTriggerMs = now
-                awaitingCommandUntil = now + 15000L
+                awaitingCommandUntil = 0L
+                updateNotif("Wake heard! Listening for command...")
                 val reply = WAKE_REPLIES[Random.nextInt(WAKE_REPLIES.size)]
                 speakFromService(reply)
+                handler.postDelayed({ wakeAndLaunchIgris("igris") }, 1100L)
             } else if (isFinal) {
                 lastTriggerMs = now
                 awaitingCommandUntil = 0L
