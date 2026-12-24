@@ -5158,5 +5158,110 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 })();
 /* IGRIS_BUG_DOCTOR_V86_END */
 </script>
+<script id="igris-buttons-v92">
+/* IGRIS_BUTTONS_V92_START */
+(function () {
+  if (window.__igrisButtonsV92) return;
+  window.__igrisButtonsV92 = true;
+
+  const AGENTS_KEY = "igris_active_agents_v92";
+  let activeAgents = new Set(["auto"]);
+
+  function loadAgents() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(AGENTS_KEY) || "null");
+      if (Array.isArray(raw) && raw.length) activeAgents = new Set(raw);
+    } catch (_) {}
+  }
+  function saveAgents() {
+    try { localStorage.setItem(AGENTS_KEY, JSON.stringify(Array.from(activeAgents))); } catch (_) {}
+  }
+  function syncAgentUI() {
+    document.querySelectorAll("#agentBar .agent-btn[data-agent]").forEach(b => {
+      const ag = (b.getAttribute("data-agent") || "").toLowerCase();
+      if (activeAgents.has(ag)) b.classList.add("active");
+      else b.classList.remove("active");
+    });
+    const inp = document.querySelector('#userInput, #cmdInput, input[type="text"], textarea');
+    if (inp) {
+      const list = Array.from(activeAgents);
+      inp.setAttribute(
+        "placeholder",
+        (list.length === 1 && list[0] === "auto")
+          ? 'Bol ya type karo: "news batao", "@research wiki Tesla"...'
+          : "Active: " + list.map(a => "@" + a).join(" ") + " — command bolo..."
+      );
+    }
+  }
+  function toggleAgent(ag) {
+    const name = String(ag || "").toLowerCase();
+    if (!name) return activeAgents;
+    if (name === "auto") activeAgents = new Set(["auto"]);
+    else {
+      activeAgents.delete("auto");
+      if (activeAgents.has(name)) activeAgents.delete(name);
+      else activeAgents.add(name);
+      if (activeAgents.size === 0) activeAgents = new Set(["auto"]);
+    }
+    saveAgents(); syncAgentUI();
+    if (typeof window.igrisLog === "function") window.igrisLog("AGENT", "active=" + Array.from(activeAgents).join(","), "info");
+    return activeAgents;
+  }
+  function runChipCommand(cmd, btn) {
+    const clean = String(cmd || "").trim();
+    if (!clean) return;
+    if (btn && btn.classList) {
+      btn.classList.add("active");
+      setTimeout(() => { try { btn.classList.remove("active"); } catch (_) {} }, 650);
+    }
+    if (typeof window.igrisLog === "function") window.igrisLog("CHIP", clean, "info");
+    if (typeof window.executeSingleCommand === "function") {
+      window.executeSingleCommand(clean);
+      return;
+    }
+    const inp = document.querySelector('#userInput, #cmdInput, input[type="text"], textarea');
+    const send = document.querySelector('#sendBtn, button[type="submit"], .send-btn');
+    if (inp) {
+      inp.value = clean;
+      try { inp.dispatchEvent(new Event("input", { bubbles: true })); } catch (_) {}
+    }
+    if (send && typeof send.click === "function") send.click();
+  }
+  function bindAll() {
+    loadAgents(); syncAgentUI();
+    const bar = document.getElementById("agentBar");
+    if (bar && !bar.__v92Bound) {
+      bar.__v92Bound = true;
+      bar.addEventListener("click", function (ev) {
+        const btn = ev.target && ev.target.closest ? ev.target.closest(".agent-btn[data-agent]") : null;
+        if (!btn) return;
+        ev.preventDefault(); ev.stopPropagation();
+        if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+        toggleAgent(btn.getAttribute("data-agent"));
+      }, true);
+    }
+    const chips = document.getElementById("quickChips");
+    if (chips && !chips.__v92Bound) {
+      chips.__v92Bound = true;
+      chips.addEventListener("click", function (ev) {
+        const btn = ev.target && ev.target.closest ? ev.target.closest(".chip, button") : null;
+        if (!btn) return;
+        const label = String(btn.textContent || "").trim();
+        if (/auto.?learn/i.test(label) && !btn.getAttribute("data-cmd")) return;
+        const cmd = btn.getAttribute("data-cmd") || label;
+        if (!cmd) return;
+        ev.preventDefault(); ev.stopPropagation();
+        if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+        runChipCommand(cmd, btn);
+      }, true);
+    }
+  }
+  window.igrisButtonsV92 = { toggleAgent, runChipCommand, getActiveAgents: () => Array.from(activeAgents), syncAgentUI, bindAll };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bindAll);
+  else bindAll();
+  setTimeout(bindAll, 400);
+})();
+/* IGRIS_BUTTONS_V92_END */
+</script>
 </body>
 </html>
