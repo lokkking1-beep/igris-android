@@ -1,0 +1,27 @@
+[
+  {
+    "name": "Morning Mode",
+    "desc": "Volume 70% + Weather in Pune + AI learning check",
+    "cmd": "volume 70 and weather in Pune"
+  },
+  {
+    "name": "Focus Mode",
+    "desc": "25m Pomodoro timer + Volume 25%",
+    "cmd": "volume 25 and set timer 1500s"
+  },
+  {
+    "name": "Creator Mode",
+    "desc": "Volume 85% + Auto-learn trending AI",
+    "cmd": "volume 85 and auto learn generative AI"
+  },
+  {
+    "name": "Torch Alert Mode",
+    "desc": "Torch ON + Volume 100%",
+    "cmd": "torch on and volume 100"
+  },
+  {
+    "name": "Night Shutdown",
+    "desc": "Torch OFF + Volume 10%",
+    "cmd": "torch off and volume 10"
+  }
+]

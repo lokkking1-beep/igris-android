@@ -877,6 +877,7 @@
     <nav class="nav-actions">
       <button id="introBtn" title="Play Cinematic Boot Intro">Intro</button>
       <button id="sfxDeckBtn" title="Open Sound Effects Deck">SFX</button>
+      <button id="packsBtn" title="Open Ultimate Resource Packs">Packs</button>
       <button id="wakeToggleBtn" title="Continuous Wake Word Listener">Wake: IGRIS</button>
       <button id="themeBtn">Iron Man HUD</button>
       <button id="centerBtn">Command Center</button>
@@ -1022,6 +1023,16 @@
           <button class="sfx-stop-btn" id="sfxStopAllBtn">STOP ALL</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <div class="sfx-deck-backdrop" id="packsBackdrop">
+    <div class="sfx-deck" style="max-width:480px;max-height:84vh;overflow-y:auto;" role="dialog" aria-label="Ultimate Resource Packs">
+      <div class="sfx-deck-head">
+        <div class="sfx-deck-title">IGRIS ULTIMATE RESOURCE PACKS</div>
+        <button id="packsClose" style="padding:5px 10px;border-radius:8px;">✕</button>
+      </div>
+      <div id="packsBody" style="display:flex;flex-direction:column;gap:10px;font-size:12.5px;"></div>
     </div>
   </div>
 
@@ -3380,10 +3391,107 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     applyOrbVisibility();
     try { animateMiniOrb(); } catch (e) { console.error('Mini orb err:', e); }
 
+    // === IGRIS v25 ULTIMATE RESOURCE PACKS (5 Offline Packs + HD Media) ===
+    const IGRIS_PACKS = {
+      knowledge: [{"topic": "Artificial Intelligence", "summary": "AI enables machines to learn patterns, understand language, see images, and make decisions. Modern assistants combine speech recognition, LLMs, tools, and memory.", "source": "pack:core_brain"}, {"topic": "Python Basics", "summary": "Python uses clean indentation. Core building blocks: variables, lists/dicts, if/else, loops, functions (def), try/except, and virtual environments (python -m venv venv).", "source": "pack:core_brain"}, {"topic": "Git and GitHub Termux", "summary": "Core workflow: git add -A, git commit -m 'msg', git push. Use a GitHub Personal Access Token instead of account password when pushing from Termux.", "source": "pack:core_brain"}, {"topic": "Ohm's Law", "summary": "V = I × R (Voltage = Current × Resistance). Power P = V × I = I² × R = V² / R.", "source": "pack:core_brain"}, {"topic": "Solar System", "summary": "8 planets orbit the Sun: Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus, Neptune. Light from the Sun reaches Earth in ~8 minutes 20 seconds.", "source": "pack:core_brain"}, {"topic": "ISRO Chandrayaan-3", "summary": "India became the first nation to land near the lunar south pole when Chandrayaan-3's Vikram lander touched down on August 23, 2023.", "source": "pack:core_brain"}, {"topic": "HTTP Status Codes", "summary": "200 OK, 201 Created, 301 Redirect, 400 Bad Request, 401 Unauthorized, 403 Forbidden, 404 Not Found, 429 Too Many Requests, 500 Server Error.", "source": "pack:core_brain"}, {"topic": "Pomodoro Technique", "summary": "Work focused for 25 minutes, take a 5-minute break. After 4 cycles, take a longer 15–30 minute recharge break.", "source": "pack:core_brain"}, {"topic": "Android Accessibility Service", "summary": "Lets an assistant read UI node text and perform tap/back/home actions across apps when explicitly enabled by the user in Settings → Accessibility.", "source": "pack:core_brain"}, {"topic": "Basic First Aid Burns", "summary": "Cool a minor burn under clean cool (not ice-cold) running water for 10–20 minutes. Do not apply ice, butter, or toothpaste; seek medical help for severe burns.", "source": "pack:core_brain"}, {"topic": "Keyboard Shortcuts VS Code", "summary": "Ctrl+P quick open, Ctrl+Shift+P command palette, Ctrl+/ toggle comment, Alt+Up/Down move line, Ctrl+` toggle terminal.", "source": "pack:core_brain"}, {"topic": "Emergency Numbers India", "summary": "National Emergency: 112 | Police: 100 | Fire: 101 | Ambulance: 108 | Cyber Crime Helpline: 1930.", "source": "pack:core_brain"}],
+      commands: [{"group": "Multi-Command Combos", "items": ["torch on aur volume 80 and set timer 10s", "auto learn AI and my knowledge", "volume 60 and wiki ISRO"]}, {"group": "Device & Calls", "items": ["torch on", "torch off", "volume 80", "answer call", "reject call", "wifi on"]}, {"group": "Memory & Auto-Learn", "items": ["yad rakh mera naam Sushil hai", "auto learn quantum computing", "auto learn black holes", "my knowledge"]}, {"group": "Research & Tools", "items": ["weather in Pune", "wiki Nikola Tesla", "currency 100 usd to inr", "define resilience"]}, {"group": "Content & Coding", "items": ["make me a tip calculator", "reel script on AI", "reel script on space"]}],
+      creator: [{"title": "3-Second Viral Hook Formula", "body": "Pattern interrupt + curiosity gap + promise: '99% log ye galti karte hain — dekho 15 second me asli trick!'"}, {"title": "Mythology Reel Structure (45–60s)", "body": "0–3s Dramatic Hook → 3–18s Conflict/Setup → 18–40s Turning Point → 40–52s Timeless Lesson → 52–60s Comment CTA."}, {"title": "Tech / AI Short Structure", "body": "0–4s Live Result First → 4–25s 3 Fast Steps → 25–40s Free Tool Name → 40–45s Save/Follow Prompt."}, {"title": "CTA Bank", "body": "Save karo warna bhool jaoge • Part 2 chahiye to 'NEXT' comment karo • Friend ko tag karo jisko ye zarurat hai."}],
+      coding: [{"title": "Termux Git Update", "code": "cd ~/igris\ngit add -A && git commit -m \"update\" && git push"}, {"title": "Python Fast HTTP Server", "code": "python3 -m http.server 8000"}, {"title": "Python JSON Read/Write", "code": "import json\ndata = json.load(open('data.json'))\njson.dump(data, open('out.json','w'), indent=2)"}, {"title": "Android Torch Kotlin", "code": "val cm = getSystemService(CAMERA_SERVICE) as CameraManager\ncm.setTorchMode(cm.cameraIdList[0], true)"}],
+      routines: [{"name": "Morning Mode", "desc": "Volume 70% + Weather in Pune + AI learning check", "cmd": "volume 70 and weather in Pune"}, {"name": "Focus Mode", "desc": "25m Pomodoro timer + Volume 25%", "cmd": "volume 25 and set timer 1500s"}, {"name": "Creator Mode", "desc": "Volume 85% + Auto-learn trending AI", "cmd": "volume 85 and auto learn generative AI"}, {"name": "Torch Alert Mode", "desc": "Torch ON + Volume 100%", "cmd": "torch on and volume 100"}, {"name": "Night Shutdown", "desc": "Torch OFF + Volume 10%", "cmd": "torch off and volume 10"}]
+    };
+
+    IGRIS_PACKS.github = {"repos": [{"name": "AnaaySampat/jarvis", "role": "Android voice & Accessibility operator", "url": "https://github.com/AnaaySampat/jarvis"}, {"name": "leon-ai/leon", "role": "Open-source personal assistant framework", "url": "https://github.com/leon-ai/leon"}, {"name": "microsoft/JARVIS", "role": "HuggingGPT multi-model orchestration", "url": "https://github.com/microsoft/JARVIS"}, {"name": "zeeshan020dev/Jarvis-AI-For-Windows-2026", "role": "Python + Gemini Windows voice assistant", "url": "https://github.com/zeeshan020dev/Jarvis-AI-For-Windows-2026"}, {"name": "awesome-chatgpt-prompts", "role": "157+ productivity & persona prompt pack", "url": "https://github.com/awesome-chatgpt-prompts/awesome-chatgpt-prompts-github"}, {"name": "GitHub Topic: jarvis", "role": "1,353+ community Jarvis projects", "url": "https://github.com/topics/jarvis"}, {"name": "GitHub Topic: jarvis-ai", "role": "261+ Jarvis AI assistant repos", "url": "https://github.com/topics/jarvis-ai"}], "personas": [{"name": "JARVIS Concise Mode", "prompt": "yad rakh Reply short, sharp, helpful, like JARVIS."}, {"name": "Spoken English Coach", "prompt": "yad rakh Correct my English grammar gently and ask one follow-up question."}, {"name": "Python & Termux Mentor", "prompt": "yad rakh Give copy-pasteable Python and Termux commands with short explanations."}, {"name": "Reel & Shorts Strategist", "prompt": "yad rakh Write punchy 3-second hooks for YouTube Shorts and Instagram Reels."}, {"name": "Research Analyst", "prompt": "auto learn artificial intelligence"}]};
+
+    function installKnowledgePack() {
+      let added = 0;
+      IGRIS_PACKS.knowledge.forEach((item) => {
+        const exists = (state.knowledgeBase || []).some((x) => x.topic.toLowerCase() === item.topic.toLowerCase());
+        if (!exists) {
+          saveKnowledgeEntry(item.topic, item.summary, item.source);
+          added++;
+        }
+      });
+      return added;
+    }
+
+    // Auto-seed offline knowledge pack once if empty
+    if (!Array.isArray(state.knowledgeBase) || state.knowledgeBase.length === 0) {
+      try { installKnowledgePack(); } catch {}
+    }
+
+    function openPacksModal() {
+      const body = $("packsBody");
+      const routineBtns = IGRIS_PACKS.routines.map((r) =>
+        `<button class="chip" data-run-cmd="${r.cmd.replace(/"/g, "&quot;")}" style="text-align:left;width:100%;padding:9px 11px;"><strong>${r.name}</strong><br><span style="opacity:.78;font-size:11px;">${r.desc}</span></button>`
+      ).join("");
+      const cmdBtns = IGRIS_PACKS.commands.map((g) =>
+        `<div style="opacity:.82;font-size:11px;margin-top:4px;"><strong>${g.group}</strong></div><div style="display:flex;flex-wrap:wrap;gap:6px;">` +
+        g.items.map((c) => `<button class="chip" data-run-cmd="${c.replace(/"/g, "&quot;")}">${c}</button>`).join("") +
+        `</div>`
+      ).join("");
+      const creatorHtml = IGRIS_PACKS.creator.map((t) =>
+        `<div style="padding:8px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);"><strong>${t.title}</strong><div style="opacity:.82;margin-top:2px;">${t.body}</div></div>`
+      ).join("");
+      const codeHtml = IGRIS_PACKS.coding.map((c) =>
+        `<div style="padding:8px;border-radius:10px;background:rgba(0,0,0,0.35);border:1px solid rgba(255,196,61,0.2);"><strong>${c.title}</strong><pre style="margin:4px 0 0;white-space:pre-wrap;font-size:11px;color:#ffd978;">${c.code}</pre></div>`
+      ).join("");
+
+      body.innerHTML = `
+        <div style="padding:10px;border-radius:12px;background:rgba(255,190,40,0.1);border:1px solid rgba(255,196,61,0.32);">
+          <strong>1. Offline Brain Pack (${IGRIS_PACKS.knowledge.length} Topics)</strong>
+          <div style="opacity:.82;margin:3px 0 8px;">AI, Python, Git, Ohm's Law, ISRO, Space, First-Aid, Emergency Numbers (India).</div>
+          <button id="installBrainBtn" class="primary" style="padding:7px 12px;border-radius:10px;">Sync All Offline Facts</button>
+        </div>
+        <div style="padding:10px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);">
+          <strong>2. Automation Routines (Parallel Multi-Command)</strong>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px;">${routineBtns}</div>
+        </div>
+        <div style="padding:10px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);">
+          <strong>3. Voice & Hinglish Command Pack</strong>
+          <div style="display:flex;flex-direction:column;gap:4px;margin-top:4px;">${cmdBtns}</div>
+        </div>
+        <div style="padding:10px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);">
+          <strong>4. Creator & Reel Templates Pack</strong>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px;">${creatorHtml}</div>
+        </div>
+        <div style="padding:10px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);">
+          <strong>5. Python, Git & Kotlin Cheat Pack</strong>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px;">${codeHtml}</div>
+        </div>
+        <div style="padding:10px;border-radius:12px;background:rgba(255,190,40,0.08);border:1px solid rgba(255,196,61,0.3);">
+          <strong>6. GitHub Open-Source AI Assistant Packs (${IGRIS_PACKS.github.repos.length} Repos + ${IGRIS_PACKS.github.personas.length} Personas)</strong>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px;">
+            ${IGRIS_PACKS.github.repos.map((r) => `<a href="${r.url}" target="_blank" rel="noopener" style="display:block;padding:8px;border-radius:9px;background:rgba(0,0,0,0.32);border:1px solid rgba(255,255,255,0.1);color:#ffd978;text-decoration:none;"><strong>${r.name}</strong><div style="font-size:11px;color:#dce4f5;opacity:.85;">${r.role}</div></a>`).join("")}
+          </div>
+          <div style="margin-top:8px;font-size:11px;opacity:.85;"><strong>1-Tap Persona Packs:</strong></div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;">
+            ${IGRIS_PACKS.github.personas.map((p) => `<button class="chip" data-run-cmd="${p.prompt.replace(/"/g, "&quot;")}">${p.name}</button>`).join("")}
+          </div>
+        </div>
+      `;
+      body.querySelector("#installBrainBtn").addEventListener("click", () => {
+        const n = installKnowledgePack();
+        showToast(n ? `${n} new offline facts loaded!` : "All offline facts already synced!");
+        playSfx("ok");
+      });
+      body.querySelectorAll("[data-run-cmd]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          $("packsBackdrop").classList.remove("open");
+          handleSend(btn.getAttribute("data-run-cmd"));
+        });
+      });
+      $("packsBackdrop").classList.add("open");
+      playSfx("open");
+    }
+
+    $("packsBtn").addEventListener("click", openPacksModal);
+    $("packsClose").addEventListener("click", () => $("packsBackdrop").classList.remove("open"));
+    $("packsBackdrop").addEventListener("click", (e) => { if (e.target === $("packsBackdrop")) $("packsBackdrop").classList.remove("open"); });
+
     // Boot
     applyTheme();
     updateChrome();
-    addMessage("assistant", `IGRIS OS v24 AUTO-LEARN AI online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
+    addMessage("assistant", `IGRIS OS v26 GITHUB AI PACKS online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
       agent: "auto",
       toolLogs: [{ tool: "system.boot_v2", input: { wake: state.wakeWord }, result: "all_modules_ready", ok: true, ms: 5 }]
     });

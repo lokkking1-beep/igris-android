@@ -1,0 +1,47 @@
+[
+  {
+    "group": "Multi-Command Combos",
+    "items": [
+      "torch on aur volume 80 and set timer 10s",
+      "auto learn AI and my knowledge",
+      "volume 60 and wiki ISRO"
+    ]
+  },
+  {
+    "group": "Device & Calls",
+    "items": [
+      "torch on",
+      "torch off",
+      "volume 80",
+      "answer call",
+      "reject call",
+      "wifi on"
+    ]
+  },
+  {
+    "group": "Memory & Auto-Learn",
+    "items": [
+      "yad rakh mera naam Sushil hai",
+      "auto learn quantum computing",
+      "auto learn black holes",
+      "my knowledge"
+    ]
+  },
+  {
+    "group": "Research & Tools",
+    "items": [
+      "weather in Pune",
+      "wiki Nikola Tesla",
+      "currency 100 usd to inr",
+      "define resilience"
+    ]
+  },
+  {
+    "group": "Content & Coding",
+    "items": [
+      "make me a tip calculator",
+      "reel script on AI",
+      "reel script on space"
+    ]
+  }
+]

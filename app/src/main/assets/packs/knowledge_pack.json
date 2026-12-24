@@ -1,0 +1,62 @@
+[
+  {
+    "topic": "Artificial Intelligence",
+    "summary": "AI enables machines to learn patterns, understand language, see images, and make decisions. Modern assistants combine speech recognition, LLMs, tools, and memory.",
+    "source": "pack:core_brain"
+  },
+  {
+    "topic": "Python Basics",
+    "summary": "Python uses clean indentation. Core building blocks: variables, lists/dicts, if/else, loops, functions (def), try/except, and virtual environments (python -m venv venv).",
+    "source": "pack:core_brain"
+  },
+  {
+    "topic": "Git and GitHub Termux",
+    "summary": "Core workflow: git add -A, git commit -m 'msg', git push. Use a GitHub Personal Access Token instead of account password when pushing from Termux.",
+    "source": "pack:core_brain"
+  },
+  {
+    "topic": "Ohm's Law",
+    "summary": "V = I × R (Voltage = Current × Resistance). Power P = V × I = I² × R = V² / R.",
+    "source": "pack:core_brain"
+  },
+  {
+    "topic": "Solar System",
+    "summary": "8 planets orbit the Sun: Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus, Neptune. Light from the Sun reaches Earth in ~8 minutes 20 seconds.",
+    "source": "pack:core_brain"
+  },
+  {
+    "topic": "ISRO Chandrayaan-3",
+    "summary": "India became the first nation to land near the lunar south pole when Chandrayaan-3's Vikram lander touched down on August 23, 2023.",
+    "source": "pack:core_brain"
+  },
+  {
+    "topic": "HTTP Status Codes",
+    "summary": "200 OK, 201 Created, 301 Redirect, 400 Bad Request, 401 Unauthorized, 403 Forbidden, 404 Not Found, 429 Too Many Requests, 500 Server Error.",
+    "source": "pack:core_brain"
+  },
+  {
+    "topic": "Pomodoro Technique",
+    "summary": "Work focused for 25 minutes, take a 5-minute break. After 4 cycles, take a longer 15–30 minute recharge break.",
+    "source": "pack:core_brain"
+  },
+  {
+    "topic": "Android Accessibility Service",
+    "summary": "Lets an assistant read UI node text and perform tap/back/home actions across apps when explicitly enabled by the user in Settings → Accessibility.",
+    "source": "pack:core_brain"
+  },
+  {
+    "topic": "Basic First Aid Burns",
+    "summary": "Cool a minor burn under clean cool (not ice-cold) running water for 10–20 minutes. Do not apply ice, butter, or toothpaste; seek medical help for severe burns.",
+    "source": "pack:core_brain"
+  },
+  {
+    "topic": "Keyboard Shortcuts VS Code",
+    "summary": "Ctrl+P quick open, Ctrl+Shift+P command palette, Ctrl+/ toggle comment, Alt+Up/Down move line, Ctrl+` toggle terminal.",
+    "source": "pack:core_brain"
+  },
+  {
+    "topic": "Emergency Numbers India",
+    "summary": "National Emergency: 112 | Police: 100 | Fire: 101 | Ambulance: 108 | Cyber Crime Helpline: 1930.",
+    "source": "pack:core_brain"
+  }
+]

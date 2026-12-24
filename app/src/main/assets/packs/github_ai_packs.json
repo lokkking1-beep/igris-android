@@ -1,0 +1,61 @@
+{
+  "repos": [
+    {
+      "name": "AnaaySampat/jarvis",
+      "role": "Android voice & Accessibility operator",
+      "url": "https://github.com/AnaaySampat/jarvis"
+    },
+    {
+      "name": "leon-ai/leon",
+      "role": "Open-source personal assistant framework",
+      "url": "https://github.com/leon-ai/leon"
+    },
+    {
+      "name": "microsoft/JARVIS",
+      "role": "HuggingGPT multi-model orchestration",
+      "url": "https://github.com/microsoft/JARVIS"
+    },
+    {
+      "name": "zeeshan020dev/Jarvis-AI-For-Windows-2026",
+      "role": "Python + Gemini Windows voice assistant",
+      "url": "https://github.com/zeeshan020dev/Jarvis-AI-For-Windows-2026"
+    },
+    {
+      "name": "awesome-chatgpt-prompts",
+      "role": "157+ productivity & persona prompt pack",
+      "url": "https://github.com/awesome-chatgpt-prompts/awesome-chatgpt-prompts-github"
+    },
+    {
+      "name": "GitHub Topic: jarvis",
+      "role": "1,353+ community Jarvis projects",
+      "url": "https://github.com/topics/jarvis"
+    },
+    {
+      "name": "GitHub Topic: jarvis-ai",
+      "role": "261+ Jarvis AI assistant repos",
+      "url": "https://github.com/topics/jarvis-ai"
+    }
+  ],
+  "personas": [
+    {
+      "name": "JARVIS Concise Mode",
+      "prompt": "yad rakh Reply short, sharp, helpful, like JARVIS."
+    },
+    {
+      "name": "Spoken English Coach",
+      "prompt": "yad rakh Correct my English grammar gently and ask one follow-up question."
+    },
+    {
+      "name": "Python & Termux Mentor",
+      "prompt": "yad rakh Give copy-pasteable Python and Termux commands with short explanations."
+    },
+    {
+      "name": "Reel & Shorts Strategist",
+      "prompt": "yad rakh Write punchy 3-second hooks for YouTube Shorts and Instagram Reels."
+    },
+    {
+      "name": "Research Analyst",
+      "prompt": "auto learn artificial intelligence"
+    }
+  ]
+}

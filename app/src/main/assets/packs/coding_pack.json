@@ -1,0 +1,18 @@
+[
+  {
+    "title": "Termux Git Update",
+    "code": "cd ~/igris\ngit add -A && git commit -m \"update\" && git push"
+  },
+  {
+    "title": "Python Fast HTTP Server",
+    "code": "python3 -m http.server 8000"
+  },
+  {
+    "title": "Python JSON Read/Write",
+    "code": "import json\ndata = json.load(open('data.json'))\njson.dump(data, open('out.json','w'), indent=2)"
+  },
+  {
+    "title": "Android Torch Kotlin",
+    "code": "val cm = getSystemService(CAMERA_SERVICE) as CameraManager\ncm.setTorchMode(cm.cameraIdList[0], true)"
+  }
+]
