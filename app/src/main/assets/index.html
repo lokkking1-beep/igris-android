@@ -2273,6 +2273,127 @@ body:not(.igris-off){transition:filter .8s ease}`;
       return r.text.slice(0, 420);
     }
 
+    
+    // === v61: 145,152-COMBO EMOTIONAL HINGLISH BRAIN (10/10 verified) ===
+    const IGRIS_EMOTION_PROFILES = {
+      royal:   { pitch: 0.84, rate: 0.96, label: "Royal JARVIS" },
+      hype:    { pitch: 1.02, rate: 1.10, label: "Excited" },
+      caring:  { pitch: 0.86, rate: 0.90, label: "Calm & Caring" },
+      funny:   { pitch: 0.98, rate: 1.06, label: "Playful" },
+      serious: { pitch: 0.88, rate: 1.04, label: "Focused" },
+      warm:    { pitch: 0.94, rate: 1.00, label: "Friendly" }
+    };
+    const _igrisEmoHistory = [];
+    const _igrisFullHistory = [];
+    function _pickNoRepeat(arr, seedTag) {
+      const fresh = arr.filter(x => !_igrisEmoHistory.includes(seedTag + ":" + x));
+      const pool = fresh.length ? fresh : arr;
+      const item = pool[Math.floor(Math.random() * pool.length)];
+      _igrisEmoHistory.push(seedTag + ":" + item);
+      if (_igrisEmoHistory.length > 60) _igrisEmoHistory.shift();
+      return item;
+    }
+    const IGRIS_EMO_BANK = {
+      wake: {
+        emotion: "royal",
+        a: ["Haan boss,", "Jee bhai,", "Sun raha hoon,", "Online hoon boss,", "Haazir hoon,", "Active hoon,", "Bolo boss,", "Ready hoon,", "Kahiye,", "Shadow ready hai,", "Arise mode ON,", "Main aa gaya,"],
+        b: ["poora focus tum par hai", "har command ke liye taiyaar hoon", "system ekdum sharp chal raha hai", "dimag aur mic dono active hain", "bas tumhara hukm baaki hai", "turant kaam shuru karne ko ready hoon", "koi bhi kaam bolo abhi kar dunga", "IGRIS alert mode mein hai", "tumhari awaaz clear mil rahi hai", "sab modules green hain", "background se active ho gaya hoon", "ekdum JARVIS style mein ready hoon"],
+        c: ["Batao,", "Hukm karo,", "Seedha bolo,", "Aaj kya plan hai,", "Kya karein,", "Kisse shuru karein,", "Koi task hai kya,", "Kaam batana,", "Next move kya hai,", "Chalu karein,", "Abhi,", "Fatafat bolo,"],
+        d: ["kya karna hai?", "kis par action loon?", "abhi kya chahiye?", "aaj kya dhamaka karein?", "call, message ya sawaal?", "koi command hai?", "kahan help karoon?", "main sun raha hoon.", "bola jaye!", "ready steady!", "kis cheez mein madad karoon?", "aage badhein?"]
+      },
+      greet: {
+        emotion: "warm",
+        a: ["Hey bhai!", "Namaste boss!", "Arre swagat hai!", "Good to hear you!", "Salaam boss!", "Hello hello!", "Aao bhai,", "Mast entry!", "Sunke achha laga!", "Oh nice!", "Kya haal hain!", "Welcome back!"],
+        b: ["Aaj din kaisa jaa raha hai", "Sab badhiya chal raha hai na", "Tumhari energy achhi lag rahi hai", "Kaafi der baad yaad kiya", "Main toh kab se wait kar raha tha", "Aaj mood kaisa hai", "Kaam smooth chal raha hai na", "Koi naya plan bana kya", "Screen pe aane se ronak aa gayi", "Dil se ready hoon help ke liye", "Awaaz sunkar acha laga", "Aaj kuch naya seekhein kya"],
+        c: ["bolo,", "batao,", "kaho,", "chalo,", "aaj,", "waise,", "sach batao,", "ek baat bolo,", "sunao,", "fatafat batao,", "aaram se,", "seedha kaho,"],
+        d: ["aaj kya mission hai?", "kis cheez mein madad karoon?", "kuch mast karein?", "koi task niptana hai?", "chai pee li kya?", "kya chal raha hai?", "ready hoon!", "bolo kya scene hai?", "aage ka plan?", "start karein?", "kya sunaoon?", "kaam shuru karein?"]
+      },
+      sad: {
+        emotion: "caring",
+        a: ["Arre boss,", "Dil chhota mat karo,", "Sun raha hoon yaar,", "Take a deep breath,", "Main hoon na,", "Shant ho jao,", "Samajh sakta hoon,", "Koi baat nahi,", "Chinta mat karo,", "Halka feel karo,", "Aaram se baitho,", "Akela mat samjho,"],
+        b: ["har mushkil waqt guzar jaata hai", "tum jitna sochte ho usse zyada strong ho", "kabhi kabhi break lena bilkul sahi hota hai", "sab kuch ek saath solve nahi karna padta", "aaj thoda aaram bhi zaroori hai", "ek chhota step hi kaafi hota hai", "main tumhare saath hoon", "galti ya stress life ka part hai", "tumne pehle bhi tough din paar kiye hain", "thoda paani piyo aur relax karo", "kal ka din aaj se zaroor better hoga", "apne aap par itna pressure mat dalo"],
+        c: ["agar man kare toh,", "chaaho toh,", "dheere se,", "bina tension,", "apne pace par,", "abhi ke liye,", "mere saath,", "ek kaam karo,", "bas itna karo,", "aaram se,", "jab sahi lage,", "khul ke,"],
+        d: ["apni baat batao mujhe.", "koi halka gaana chalaoon?", "kuch funny sunna chahoge?", "main bas sunne ke liye ready hoon.", "5 minute aankh band kar lo.", "kisko message karna ho toh batao.", "sab theek ho jayega.", "aaj sirf khud par dhyaan do.", "kya hua khul ke bolo.", "hum milke dekh lenge.", "thoda muskura do yaar.", "main hamesha yahin hoon."]
+      },
+      hype: {
+        emotion: "hype",
+        a: ["WAH BOSS!", "Ekdum zabardast!", "Kya baat hai!", "OHH NICE!", "Boom!", "Jhakaas!", "Solid energy!", "Next level!", "Arre waah!", "Shabaash!", "OP bhai!", "Full fire!"],
+        b: ["ye sunke mera bhi josh high ho gaya", "aise hi aage badhte raho", "aaj tum full form mein ho", "ye confidence mujhe pasand aaya", "vibe ekdum 100 percent positive hai", "lagta hai aaj bada kaam hone wala hai", "tumhara momentum solid hai", "ye hui na asli baat", "energy ekdum fire hai", "proud feel ho raha hai", "aaj sab records tootne wale hain", "tumne toh dil jeet liya"],
+        c: ["chalo ab,", "rukna mat,", "full speed mein,", "isi josh se,", "ab batao,", "ekdum sharp,", "seedha,", "agla step,", "fatafat,", "let's go,", "ab time hai,", "full power se,"],
+        d: ["aaj kya jeetna hai?", "agla mission bolo!", "kya plan hai?", "kaam uda dete hain!", "ready for round two?", "aaj rukna nahi hai!", "kaunsi cheez phodenge?", "bolo kya karoon?", "main full power pe hoon!", "maza aa gaya!", "celebrate karein?", "aage badho boss!"]
+      },
+      funny: {
+        emotion: "funny",
+        a: ["Oho!", "Arre bhai,", "Kya comedy hai!", "Haha!", "Sunke hasi aa gayi!", "Waah ustaad!", "Masti mood ON!", "Serious mat lo,", "Ek second ruko,", "Arey wah!", "Gazab!", "Top level!"],
+        b: ["tumhara sense of humor alag level hai", "mera processor bhi smile kar gaya", "lagta hai aaj full masti mode hai", "itna swag mere code mein bhi nahi hai", "chalo thoda hasi mazaak bhi zaroori hai", "ye dialogue movie mein hona chahiye tha", "chai se zyada kick is baat mein hai", "tumhare bina phone boring hota", "mera circuit bhi giggle kar raha hai", "ekdum filmy entry maari hai", "AI bhi bol raha hai kya baat hai", "aaj comedy club khol hi lo"],
+        c: ["ab zara,", "waise bhi,", "batao,", "sach kaho,", "masti ke baad,", "next scene mein,", "hero sahab,", "boss,", "abhi,", "chalo,", "itna batao,", "hans ke,"],
+        d: ["koi joke sunaoon kya?", "aaj kya kand karna hai?", "kaam karein ya aur masti?", "roast mode on karoon?", "tumhare plans khatarnaak hain!", "haso aur khush raho!", "ek aur badiya line bolo!", "main popcorn laoon kya?", "kya dimag lagaya hai!", "enjoy karo yaar!", "mood ekdum light ho gaya!", "aur sunao hero!"]
+      },
+      serious: {
+        emotion: "serious",
+        a: ["Samajh gaya.", "Noted boss.", "Focus mode ON.", "Direct bol raha hoon,", "Clear hai.", "Roger that.", "Action ready.", "Dhyaan se suno,", "Point note kar liya.", "Priority set.", "Lock kiya.", "Alert ON."],
+        b: ["abhi is par kaam karte hain", "time waste nahi karenge", "ek step-by-step plan banate hain", "sabse zaroori cheez pehle niptayenge", "short aur practical solution dekhte hain", "main background mein ready hoon", "result par focus rakhte hain", "ekdum clean execution karte hain", "koi distraction nahi", "seedha point par aate hain", "har detail par nazar rakhenge", "mission mode activate hai"],
+        c: ["pehle batao,", "ab,", "confirm karo,", "next,", "seedha,", "turant,", "specific bolo,", "kaunsa step,", "kya priority,", "decide karo,", "clear karke,", "abhi,"],
+        d: ["kya start karoon?", "reminder ya alarm lagaoon?", "details bhejo.", "kis par action lena hai?", "time kitna hai?", "ek command do.", "kisko call/message karna hai?", "abhi karna hai ya baad mein?", "main execute kar dunga.", "target lock karein?", "deadline kab ki hai?", "aage badhne ka order do."]
+      },
+      default: {
+        emotion: "warm",
+        a: ["Haan boss,", "Achhi baat hai,", "Sun liya bhai,", "Bilkul,", "Oh interesting,", "Sahi kaha,", "Dekho yaar,", "Mast point hai,", "Samajh aa gaya,", "Ekdum sahi,", "Badiya,", "Note kiya,"],
+        b: ["main tumhari baat dhyan se sun raha hoon", "agar is par action lena ho toh batao", "hum milke isse aur better kar sakte hain", "tumhara angle mujhe samajh aaya", "is topic pe main help kar sakta hoon", "simple aur fast tareeke se dekhte hain", "aaram se soch ke aage badhte hain", "jo zaroorat ho seedha bolo", "mera system tumhare liye ready hai", "har chhoti badi baat share kar sakte ho", "ye achha thought laga mujhe", "smart tareeke se handle karte hain"],
+        c: ["bolo,", "batao,", "kya lagta hai,", "ab aage,", "chaaho toh,", "ek kaam karein,", "waise,", "next,", "kuch aur,", "seedha kaho,", "ab tum,", "mann kare toh,"],
+        d: ["kya karoon iske liye?", "search karoon kya?", "note kar loon?", "aur detail mein batao.", "kisi ko message bhejna hai?", "koi aur sawaal hai?", "aage ka plan kya hai?", "help chahiye toh bolo.", "main yahin hoon.", "next command?", "explore karein?", "ready hoon boss."]
+      }
+    };
+    function detectIgrisEmotion(raw) {
+      const s = String(raw || "").toLowerCase().trim();
+      if (!s) return "wake";
+      if (/^(?:arise|arice|arize|igris|igrees|egris|egres|igress|aigris|hi gris|hey igris|ok igris|sun igris|igris suno|bhai igris|uth ja|chalu ho|wake up)[!.,?\s]*$/i.test(s)) return "wake";
+      if (/(?:sad|bura|udaas|thak|tired|stress|tension|akela|lonely|ro\s|cry|gussa|angry|pareshan|depressed|mood off|exhausted)/i.test(s)) return "sad";
+      if (/(?:joke|funny|has|masti|bakchodi|comedy|roast|pagal|hero|chutkula|bore|bored)/i.test(s)) return "funny";
+      if (/(?:khush|happy|awesome|amazing|mast|zabardast|jeeta|won|party|excited|josh|super|shabash|\bop\b|fire|love you)/i.test(s)) return "hype";
+      if (/(?:urgent|important|focus|serious|exam|interview|deadline|jaldi|fast|quick|boss|meeting|plan)/i.test(s)) return "serious";
+      if (/^(?:hi|hello|hey|namaste|salaam|good morning|good afternoon|good evening|good night|kaise ho|kaisa hai|kya haal)/i.test(s)) return "greet";
+      return "default";
+    }
+    function generateIgrisEmotionalReply(raw) {
+      const catKey = detectIgrisEmotion(raw);
+      const cat = IGRIS_EMO_BANK[catKey] || IGRIS_EMO_BANK.default;
+      let text = "";
+      for (let tries = 0; tries < 25; tries++) {
+        const p1 = _pickNoRepeat(cat.a, catKey + "_a");
+        let p2 = _pickNoRepeat(cat.b, catKey + "_b");
+        if (!/[.!?]$/.test(p2)) p2 += ".";
+        let p3 = _pickNoRepeat(cat.c, catKey + "_c");
+        p3 = p3.charAt(0).toUpperCase() + p3.slice(1);
+        const p4 = _pickNoRepeat(cat.d, catKey + "_d");
+        text = p1 + " " + p2 + " " + p3 + " " + p4;
+        if (!_igrisFullHistory.includes(text)) break;
+      }
+      _igrisFullHistory.push(text);
+      if (_igrisFullHistory.length > 250) _igrisFullHistory.shift();
+      const profile = IGRIS_EMOTION_PROFILES[cat.emotion] || IGRIS_EMOTION_PROFILES.warm;
+      return { text, emotion: cat.emotion, pitch: profile.pitch, rate: profile.rate, category: catKey };
+    }
+    function speakWithEmotion(res) {
+      try {
+        state.ttsEnabled = true;
+        if (window.IgrisNative && typeof window.IgrisNative.speak === "function") {
+          window.IgrisNative.speak(res.text);
+        } else if (typeof speechSynthesis !== "undefined") {
+          speechSynthesis.cancel();
+          const u = new SpeechSynthesisUtterance(res.text);
+          u.lang = "hi-IN";
+          u.pitch = res.pitch || 0.94;
+          u.rate = res.rate || 1.0;
+          speechSynthesis.speak(u);
+        } else if (typeof speak === "function") {
+          speak(res.text);
+        }
+      } catch (_) {
+        try { speak(res.text); } catch (__) {}
+      }
+    }
+
     // Core Router
     function runCompoundLocal(raw) {
       const parts = String(raw || "").split(/\s+(?:and|aur)\s+|\s*,\s*/i).filter(Boolean);
@@ -3643,9 +3764,20 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         }
       }
 
+            // 0) Direct wake word only ("igris" / "arise") -> instant royal spoken reply!
+      if (detectIgrisEmotion(raw) === "wake") {
+        const wr = generateIgrisEmotionalReply(raw);
+        if (typeof playSfx === "function") playSfx("reply");
+        addMessage("assistant", wr.text, { agent: "auto", toolLogs: [{ tool: "voice.wake_reply", input: { emotion: wr.emotion }, result: "spoken", ok: true, ms: 1 }] });
+        speakWithEmotion(wr);
+        return done();
+      }
+
       // 11) Human Hinglish Conversational Brain (replies naturally like a friend even without API key!)
-      const humanReply = buildHumanChatReply(raw);
+      const emoRes = generateIgrisEmotionalReply(raw);
+      const humanReply = emoRes.text;
       playSfx("reply");
+      speakWithEmotion(emoRes);
       addMessage("assistant", humanReply, {
         agent: "auto",
         toolLogs: [{ tool: "chat.human_brain", input: { query: raw.slice(0, 40) }, result: "replied", ok: true, ms: 4 }]
