@@ -22,6 +22,14 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Restore permanent signing keystore
+        env:
+          KS_B64: ${{ secrets.IGRIS_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | tr -d '[:space:]' | base64 -d > igris.keystore
+            echo "Permanent keystore restored!"
+          fi
       - name: Build Debug APK
         run: gradle assembleDebug
 

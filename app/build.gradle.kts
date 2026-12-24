@@ -11,12 +11,25 @@ android {
         applicationId = "com.igris.assistant"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 100
         versionName = "1.0.0"
     }
 
     androidResources {
         noCompress += listOf("mp3", "wav")
+    }
+
+    
+    signingConfigs {
+        create("igrisDebug") {
+            val ks = file("${rootDir}/igris.keystore")
+            if (ks.exists()) {
+                storeFile = ks
+                storePassword = System.getenv("IGRIS_STORE_PASS") ?: "igris12345"
+                keyAlias = System.getenv("IGRIS_KEY_ALIAS") ?: "igris"
+                keyPassword = System.getenv("IGRIS_KEY_PASS") ?: "igris12345"
+            }
+        }
     }
 
     buildTypes {
