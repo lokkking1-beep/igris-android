@@ -1844,7 +1844,7 @@
     }, true);
 
         function speak(text) {
-      if (!state.ttsEnabled) return;
+      /* v58: always speak back like JARVIS */ state.ttsEnabled = true;
       const clean = String(text)
         .replace(/[*_`#•▸]/g, "")
         .replace(/\s+/g, " ")
@@ -2174,7 +2174,7 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
     // Multi-Provider AI Fallback Ladder (Gemini -> Groq)
     async function callAI(prompt, agent) {
       const mem = state.memory.map((m) => "- " + m.text).join("\n");
-      const sys = `You are ${state.assistantName} (acting as @${agent} agent). Reply concisely in Hinglish. User memory:\n${mem}`;
+      const sys = `You are ${state.assistantName}, a loyal, sharp, warm personal AI like JARVIS (acting as @${agent}). Reply naturally in short fluent Hindi/Hinglish (1-3 sentences), calm and confident. Always address the user warmly. User memory:\n${mem}`;
       const errors = [];
 
       if (state.geminiKey.trim().length > 6) {
@@ -2451,6 +2451,7 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
           toolLogs: [{ tool: "phone.whatsapp_to", input: { who, body }, result: msg, ok, ms: 22 }]
         });
         playSfx(ok ? "confirm" : "stop");
+        speak(ok ? `WhatsApp par ${who} ko message ready hai.` : msg);
         return true;
       }
 
@@ -3537,6 +3538,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           speak(ai.text);
         } catch (e) {
           if (cancelled) return stop();
+          speak("Abhi AI connect nahi hua, internet ya API key check karo.");
           addMessage("assistant", `AI fallback failed (${e.message}). Command Center → Settings mein keys check karo.`, {
             agent,
             toolLogs: [{ tool: "llm.router", input: { agent }, result: e.message, ok: false, ms: Math.round(performance.now() - t0) }]
