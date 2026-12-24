@@ -38,6 +38,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var webView: WebView
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var lockedEnVoice: android.speech.tts.Voice? = null
+    private var lockedHiVoice: android.speech.tts.Voice? = null
     private var speechRecognizer: SpeechRecognizer? = null
     private var wakeLoopActive = false
     private var wakeLang = "en-IN"
@@ -81,32 +83,40 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         setContentView(webView)
     }
 
-    private fun pickBestHumanVoice(engine: TextToSpeech, target: Locale) {
-        try {
-            val all = engine.voices ?: return
+    private fun findBestStableVoice(engine: TextToSpeech, target: Locale): android.speech.tts.Voice? {
+        return try {
+            val all = engine.voices ?: return null
             val langTag = target.language.lowercase(Locale.ROOT)
             val countryTag = target.country.lowercase(Locale.ROOT)
-            val ranked = all
-                .filter { v ->
-                    v.locale.language.lowercase(Locale.ROOT) == langTag &&
-                    !v.features.contains("notInstalled")
-                }
-                .sortedByDescending { v ->
-                    var score = v.quality
-                    val n = v.name.lowercase(Locale.ROOT)
-                    if (v.locale.country.lowercase(Locale.ROOT) == countryTag) score += 200
-                    if (n.contains("neural") || n.contains("wavenet") || n.contains("natural")) score += 400
-                    if (n.contains("network") || n.contains("-net")) score += 180
-                    if (n.contains("local") && n.contains("legacy")) score -= 200
-                    score
-                }
-            val best = ranked.firstOrNull()
-            if (best != null) {
-                engine.voice = best
-            } else {
-                engine.language = target
-            }
+            all.filter { v ->
+                v.locale.language.lowercase(Locale.ROOT) == langTag &&
+                !v.features.contains("notInstalled")
+            }.sortedByDescending { v ->
+                var score = v.quality
+                val n = v.name.lowercase(Locale.ROOT)
+                if (v.locale.country.lowercase(Locale.ROOT) == countryTag) score += 220
+                if (n.contains("neural") || n.contains("wavenet") || n.contains("natural")) score += 320
+                // Prefer installed offline/local HD voices for rock-solid zero-lag stability!
+                if (!v.isNetworkConnectionRequired) score += 260
+                if (n.contains("legacy")) score -= 250
+                score
+            }.firstOrNull()
         } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun pickBestHumanVoice(engine: TextToSpeech, target: Locale) {
+        val isHi = target.language.lowercase(Locale.ROOT) == "hi"
+        val cached = if (isHi) lockedHiVoice else lockedEnVoice
+        if (cached != null) {
+            try { engine.voice = cached; return } catch (_: Exception) {}
+        }
+        val best = findBestStableVoice(engine, target)
+        if (best != null) {
+            if (isHi) lockedHiVoice = best else lockedEnVoice = best
+            try { engine.voice = best } catch (_: Exception) { engine.language = target }
+        } else {
             engine.language = target
         }
     }
@@ -114,7 +124,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             ttsReady = true
-            pickBestHumanVoice(tts!!, Locale("en", "IN"))
+            tts?.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            lockedEnVoice = findBestStableVoice(tts!!, Locale("en", "IN"))
+            lockedHiVoice = findBestStableVoice(tts!!, Locale("hi", "IN"))
+            if (lockedEnVoice != null) tts?.voice = lockedEnVoice
             tts?.setPitch(1.0f)
             tts?.setSpeechRate(0.98f)
         }
