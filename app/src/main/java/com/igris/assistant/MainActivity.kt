@@ -962,7 +962,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         @JavascriptInterface
         fun fetchRssNews(id: String, feedUrl: String) {
-            sendJs("window.igrisLog && window.igrisLog('NEWS','fetchRssNews start','info');")
+            act.sendJs("window.igrisLog && window.igrisLog('NEWS','fetchRssNews start','info');")
             Thread {
                 // News fallback chain: requested feed -> Google News IN -> Times of India
                 val candidates = listOf(
