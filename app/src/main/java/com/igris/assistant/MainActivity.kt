@@ -871,7 +871,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         @JavascriptInterface
         fun askGeminiNative(id: String, apiKey: String, sysPrompt: String, userPrompt: String) {
             Thread {
-                val models = listOf("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash")
+                val models = listOf("gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash-latest", "gemini-1.5-flash")
                 var reply = ""
                 var lastErr = ""
                 for (mdl in models) {
