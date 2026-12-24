@@ -703,7 +703,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         playAssetAudioNative("hi_listen.mp3", 1.0f, false)
         // Always speak immediately via native TTS so user gets an instant reply
         try {
-            if (ttsReady) tts?.speak("Haan boss, sun raha hoon! Bolo kya karna hai?", TextToSpeech.QUEUE_FLUSH, null, "igris_wake")
+            val hasCmd = text.replace(Regex("(?<![a-z])(arise|igris|igrees|egres|egris)(?![a-z])"), "").trim().isNotEmpty()
+            if (ttsReady && !hasCmd) tts?.speak("Haan boss, sun raha hoon! Bolo kya karna hai?", TextToSpeech.QUEUE_FLUSH, null, "igris_wake")
         } catch (_: Exception) {}
         pendingWakeText = text
         deliverWakeText()

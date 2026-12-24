@@ -43,6 +43,7 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener {
     private val handler = Handler(Looper.getMainLooper())
     private var running = false
     private var isSpeaking = false
+    private var awaitingCommandUntil = 0L
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -158,38 +159,35 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener {
                     }
                     override fun onResults(results: Bundle?) {
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                        var woke = false
+                        val now = System.currentTimeMillis()
                         val hit = matches.firstOrNull { WAKE_REGEX.containsMatchIn(it.lowercase(Locale.ROOT)) }
+                        var delayMs = 1200L
                         if (hit != null) {
-                            woke = true
                             val spoken = hit.lowercase(Locale.ROOT).trim()
                             val rest = spoken.replace(WAKE_REGEX, " ")
                                 .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
                             if (rest.isEmpty()) {
+                                awaitingCommandUntil = now + 15000L
                                 val reply = WAKE_REPLIES[Random.nextInt(WAKE_REPLIES.size)]
                                 speakFromService(reply)
+                                delayMs = 3600L
                             } else {
-                                speakFromService("Sun liya boss! Execute kar raha hoon.")
+                                awaitingCommandUntil = 0L
+                                speakFromService("Samajh gaya boss, kar raha hoon.")
+                                wakeAndLaunchIgris(spoken)
+                                delayMs = 5500L
                             }
-                            wakeAndLaunchIgris(spoken)
+                        } else if (now < awaitingCommandUntil && matches.isNotEmpty()) {
+                            val cmd = matches.first().lowercase(Locale.ROOT).trim()
+                            if (cmd.isNotBlank()) {
+                                awaitingCommandUntil = 0L
+                                speakFromService("Theek hai boss, kar raha hoon.")
+                                wakeAndLaunchIgris("igris $cmd")
+                                delayMs = 5500L
+                            }
                         }
-                        if (running) handler.postDelayed({ startListenOnce() }, if (woke) 5500L else 1200L)
+                        if (running) handler.postDelayed({ startListenOnce() }, delayMs)
                     }
-                    override fun onPartialResults(partialResults: Bundle?) {}
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                })
-            }
-            val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
-            }
-            try {
-                recognizer?.startListening(recIntent)
-            } catch (_: Exception) {
-                if (running) handler.postDelayed({ startListenOnce() }, 1600L)
-            }
         }
     }
 
