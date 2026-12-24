@@ -824,6 +824,41 @@
     #coreCanvas {
       filter: drop-shadow(0 0 28px rgba(255, 175, 20, 0.36));
     }
+
+    /* === IGRIS v23 ULTRA-SMOOTH 60/120 FPS MOBILE GPU OPTIMIZATION === */
+    .topbar, .card, .chat-panel, .side-panel .card, .composer, .input-row, .modal-backdrop, .sfx-deck-backdrop, #floatingJarvis {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
+    .topbar { background: rgba(7, 11, 20, 0.94) !important; }
+    .card, .chat-panel, .side-panel .card { background: linear-gradient(155deg, rgba(16, 22, 34, 0.94), rgba(6, 9, 17, 0.96)) !important; }
+    .modal-backdrop, .sfx-deck-backdrop { background: rgba(3, 6, 12, 0.86) !important; }
+    #coreCanvas {
+      filter: none !important;
+      will-change: transform;
+      transform: translateZ(0);
+    }
+    #coreCanvas.vfx-hit {
+      filter: none !important;
+      opacity: 1;
+    }
+    .vfx-scan-bar {
+      display: none !important;
+    }
+    #floatingJarvis {
+      will-change: transform, left, top;
+      transform: translateZ(0);
+      background: radial-gradient(circle at 50% 50%, rgba(255, 185, 35, 0.24), rgba(7, 10, 18, 0.96) 72%) !important;
+      transition: border-color 0.2s ease !important;
+    }
+    .mini-holo-img {
+      filter: none !important;
+      will-change: transform;
+      transform: translateZ(0);
+    }
+    .mini-holo-img.theme-cyan { filter: hue-rotate(158deg) !important; }
+    .mini-holo-img.theme-crimson { filter: hue-rotate(-36deg) saturate(1.4) !important; }
+    .mini-holo-img.theme-emerald { filter: hue-rotate(95deg) !important; }
   </style>
 </head>
 <body>
@@ -910,6 +945,8 @@
         <button class="chip" data-cmd="weather in Pune">weather Pune</button>
         <button class="chip" data-cmd="calculate 125 * 48 + 15%">math calc</button>
         <button class="chip" data-cmd="convert 10 km to miles">unit convert</button>
+        <button class="chip" data-cmd="auto learn artificial intelligence">auto learn AI</button>
+        <button class="chip" data-cmd="what have you learned">my knowledge</button>
         <button class="chip" data-cmd="wiki Nikola Tesla">wiki search</button>
         <button class="chip" data-cmd="make me a tip calculator">build app</button>
         <button class="chip" data-cmd="add task complete Python notes">add task</button>
@@ -1038,6 +1075,7 @@
       sfxEnabled: storage.get("igris_sfx", true),
       sfxVolume: Number(storage.get("igris_sfx_vol", 180)),
       vfxTheme: storage.get("igris_vfx_theme", "gold"),
+      knowledgeBase: storage.get("igris_kb", []),
       orbVisible: storage.get("igris_orb_vis", true),
       voicePitch: storage.get("igris_voice_pitch", 0.88),
       voiceRate: storage.get("igris_voice_rate", 0.96),
@@ -1134,7 +1172,7 @@
           size: 1.6 + Math.random() * 2.6
         });
       }
-      if (sparks.length > 180) sparks.splice(0, sparks.length - 180);
+      if (sparks.length > 60) sparks.splice(0, sparks.length - 60);
     }
 
     function triggerVfxBurst(power = 0.75, sparkCount = 22) {
@@ -1453,7 +1491,8 @@
       for (let k = 0; k < links.length; k++) {
         const a = proj[links[k][0]], b = proj[links[k][1]];
         const depth = (a.z + b.z) * 0.5;
-        const alpha = Math.max(0.05, Math.min(0.72, (depth + 1.1) * 0.25 * (0.68 + midLevel * 1.15)));
+        const alpha = Math.min(0.78, (depth + 1.1) * 0.26 * (0.68 + midLevel * 1.1));
+        if (alpha < 0.14) continue;
         cCtx.strokeStyle = `rgba(${depth > 0.25 ? hotRGB : mainRGB}, ${alpha.toFixed(3)})`;
         cCtx.beginPath(); cCtx.moveTo(a.x, a.y); cCtx.lineTo(b.x, b.y); cCtx.stroke();
       }
@@ -2309,6 +2348,153 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       return executeSingleCommand(orig, false);
     }
 
+
+    // === IGRIS v24 AUTONOMOUS MEMORY & INTERNET AUTO-LEARN ENGINE ===
+    function saveKnowledgeEntry(topic, summary, source = "user") {
+      const cleanTopic = String(topic || "").trim();
+      const cleanSum = String(summary || "").trim();
+      if (!cleanTopic || !cleanSum) return null;
+      const kb = Array.isArray(state.knowledgeBase) ? state.knowledgeBase : (state.knowledgeBase = []);
+      const idx = kb.findIndex((x) => x.topic.toLowerCase() === cleanTopic.toLowerCase());
+      const entry = {
+        topic: cleanTopic,
+        summary: cleanSum.slice(0, 900),
+        source,
+        updatedAt: new Date().toLocaleString()
+      };
+      if (idx >= 0) kb[idx] = entry;
+      else kb.unshift(entry);
+      if (kb.length > 150) kb.length = 150;
+      storage.set("igris_kb", kb);
+      if (typeof updateChrome === "function") updateChrome();
+      return entry;
+    }
+
+    function recallKnowledge(query) {
+      const q = String(query || "").toLowerCase().trim();
+      if (!q || !Array.isArray(state.knowledgeBase)) return null;
+      const words = q.split(/\s+/).filter((w) => w.length > 2);
+      let best = null, bestScore = 0;
+      for (const item of state.knowledgeBase) {
+        const hay = (item.topic + " " + item.summary).toLowerCase();
+        let score = 0;
+        if (item.topic.toLowerCase().includes(q)) score += 10;
+        if (q.includes(item.topic.toLowerCase())) score += 8;
+        for (const w of words) if (hay.includes(w)) score += 2;
+        if (score > bestScore) { bestScore = score; best = item; }
+      }
+      return bestScore >= 4 ? best : null;
+    }
+
+    async function autoLearnFromInternet(topic) {
+      const clean = String(topic || "").trim();
+      if (!clean) return { ok: false, text: "Topic batao kya sikhna hai." };
+      try {
+        const searchUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(clean)}&limit=3&namespace=0&format=json&origin=*`;
+        const sRes = await fetch(searchUrl);
+        const sData = await sRes.json();
+        const titles = (Array.isArray(sData) && Array.isArray(sData[1]) && sData[1].length) ? sData[1] : [clean];
+        const learned = [];
+        for (const title of titles.slice(0, 3)) {
+          try {
+            const sumUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`;
+            const r = await fetch(sumUrl);
+            if (!r.ok) continue;
+            const d = await r.json();
+            if (d && d.extract) {
+              const e = saveKnowledgeEntry(d.title || title, d.extract, d.content_urls?.desktop?.page || "Wikipedia");
+              if (e) learned.push(e);
+            }
+          } catch {}
+        }
+        if (!learned.length) return { ok: false, text: `"${clean}" par internet se data nahi mila.` };
+        const lead = learned[0];
+        const extra = learned.length > 1 ? `\n\n+ Saath me ${learned.length - 1} related topics bhi yaad rakh liye: ${learned.slice(1).map((x) => x.topic).join(", ")}.` : "";
+        return {
+          ok: true,
+          text: `Internet se sikh kar yaad rakh liya (${learned.length} topic):\n• ${lead.topic}: ${lead.summary}${extra}`,
+          speakText: `${lead.topic} ke baare me internet se sikh kar yaad rakh liya. ${lead.summary.slice(0, 180)}`,
+          learned
+        };
+      } catch (e) {
+        return { ok: false, text: `Auto-learn internet error: ${e.message}` };
+      }
+    }
+
+    async function handleAutoLearnIntercept(raw) {
+      const low = raw.toLowerCase().trim();
+      // 1) Explicit Remember / Yad Rakh
+      const remMatch = raw.match(/^(?:yad\s+rakh(?:o|na)?|yaad\s+rakh(?:o|na)?|remember(?:\s+that)?|save\s+fact)[:\s-]+(.+)$/i);
+      if (remMatch) {
+        const fact = remMatch[1].trim();
+        const topic = fact.split(/\s+/).slice(0, 4).join(" ");
+        saveKnowledgeEntry(topic, fact, "user_memory");
+        const reply = `Yaad rakh liya! "${fact}"`;
+        addMessage("assistant", reply, {
+          agent: "auto",
+          toolLogs: [{ tool: "memory.save_fact", input: { topic }, result: "saved", ok: true, ms: 2 }]
+        });
+        speak(reply);
+        return true;
+      }
+      // 2) List learned knowledge
+      if (/^(?:my knowledge|what have you learned|kya sikha|knowledge list|show memory)$/i.test(low)) {
+        const kb = state.knowledgeBase || [];
+        const reply = kb.length
+          ? `Mujhe abhi ${kb.length} cheezein yaad hain:\n` + kb.slice(0, 8).map((x, i) => `${i + 1}. ${x.topic} (${x.source === "user_memory" ? "Aapne bataya" : "Internet"})`).join("\n")
+          : "Abhi koi custom knowledge saved nahi hai. Try: 'auto learn AI' ya 'yad rakh mera naam Sushil hai'.";
+        addMessage("assistant", reply, {
+          agent: "research",
+          toolLogs: [{ tool: "memory.list_kb", input: {}, result: `${kb.length}_items`, ok: true, ms: 1 }]
+        });
+        speak(kb.length ? `Mujhe abhi ${kb.length} topics yaad hain.` : "Abhi memory khaali hai.");
+        return true;
+      }
+      // 3) Auto-Learn from Internet
+      const learnMatch = raw.match(/^(?:auto\s*learn|learn(?:\s+about)?|study|internet\s+se\s+sikh(?:o|lo)?|sikh(?:o|lo)?)(?:\s+about)?\s+(.+)$/i);
+      if (learnMatch) {
+        const topic = learnMatch[1].trim();
+        setStatus("thinking", `Internet se "${topic}" sikh raha hoon...`);
+        playSfx("scan");
+        const res = await autoLearnFromInternet(topic);
+        setStatus("idle", res.ok ? `Learned: ${topic}` : "Ready.");
+        addMessage("assistant", res.text, {
+          agent: "research",
+          toolLogs: [{ tool: "knowledge.auto_learn", input: { topic }, result: res.ok ? "learned" : "empty", ok: res.ok, ms: 420 }]
+        });
+        speak(res.speakText || res.text);
+        return true;
+      }
+      // 4) Question recall (checks local learned memory first!)
+      const askMatch = raw.match(/^(?:tell me about|what is|who is|explain|kya hai|kaun hai|batao)\s+(.+?)\??$/i);
+      if (askMatch) {
+        const q = askMatch[1].trim();
+        const hit = recallKnowledge(q);
+        if (hit) {
+          const reply = `[Saved Memory · ${hit.topic}]\n${hit.summary}`;
+          addMessage("assistant", reply, {
+            agent: "auto",
+            toolLogs: [{ tool: "memory.recall_kb", input: { q }, result: hit.topic, ok: true, ms: 2 }]
+          });
+          speak(hit.summary.slice(0, 220));
+          return true;
+        }
+        // Not in local memory? Automatically learn it from the internet & save!
+        setStatus("thinking", `Memory me nahi mila — internet se "${q}" sikh raha hoon...`);
+        const res = await autoLearnFromInternet(q);
+        setStatus("idle", "Ready.");
+        if (res.ok) {
+          addMessage("assistant", res.text, {
+            agent: "research",
+            toolLogs: [{ tool: "knowledge.auto_learn_qa", input: { q }, result: "learned_and_saved", ok: true, ms: 460 }]
+          });
+          speak(res.speakText || res.text);
+          return true;
+        }
+      }
+      return false;
+    }
+
     async function executeSingleCommand(rawInput, isBatch = false) {
       let raw = String(rawInput || "").trim();
       if (!raw) return;
@@ -2322,6 +2508,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         speak(g); return;
       }
       if (ww.matched) raw = ww.clean;
+      if (await handleAutoLearnIntercept(raw)) return;
 
       // Inline @agent override
       let agent = state.activeAgent;
@@ -2951,7 +3138,13 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         state.vfxTheme = chip.dataset.vfx;
         storage.set("igris_vfx_theme", state.vfxTheme);
         document.querySelectorAll(".vfx-chip").forEach((c) => c.classList.toggle("active", c === chip));
-        triggerVfxBurst(0.85, 24);
+        if (typeof miniHoloImg !== "undefined" && miniHoloImg) {
+          miniHoloImg.classList.remove("theme-cyan", "theme-crimson", "theme-emerald");
+          if (state.vfxTheme === "cyan" || state.vfxTheme === "crimson" || state.vfxTheme === "emerald") {
+            miniHoloImg.classList.add("theme-" + state.vfxTheme);
+          }
+        }
+        triggerVfxBurst(0.85, 20);
         showToast(`VFX Theme: ${state.vfxTheme.toUpperCase()}`);
       });
     });
@@ -3103,7 +3296,9 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     }
 
     const miniHoloImg = $("miniHoloImg");
+    let _miniFrame = 0;
     function animateMiniOrb() {
+      _miniFrame++; if (_miniFrame % 2 === 1) { requestAnimationFrame(animateMiniOrb); return; }
       const W = miniCanvas.width, H = miniCanvas.height;
       const cx = W / 2, cy = H / 2;
       const lvl = typeof coreLevel === "number" ? Math.min(1.2, coreLevel) : 0.08;
@@ -3118,17 +3313,13 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       if (miniHoloImg) {
         const imgScale = 0.96 + bLvl * 0.24 + (typeof vfxPulse === "number" ? vfxPulse * 0.12 : 0);
         const rotDeg = (orbAngle * 22) % 360;
-        const hueShift = state.vfxTheme === "cyan" ? "hue-rotate(158deg)" :
-                         state.vfxTheme === "crimson" ? "hue-rotate(-36deg) saturate(1.6)" :
-                         state.vfxTheme === "emerald" ? "hue-rotate(95deg)" : "";
-        miniHoloImg.style.transform = `rotate(${rotDeg.toFixed(1)}deg) scale(${imgScale.toFixed(3)})`;
-        miniHoloImg.style.filter = `contrast(1.24) saturate(${(1.25 + mLvl * 0.6).toFixed(2)}) brightness(${(0.96 + lvl * 0.55).toFixed(2)}) ${hueShift}`;
+        miniHoloImg.style.transform = `translate3d(0,0,0) rotate(${rotDeg.toFixed(1)}deg) scale(${imgScale.toFixed(3)})`;
       }
 
       const outerScale = oDrag ? 1.10 : (1 + bLvl * 0.09);
       if (!oDrag) floatOrb.style.transform = `scale(${outerScale.toFixed(3)})`;
       floatOrb.style.borderColor = `rgba(${pal.main}, ${(0.68 + lvl * 0.32).toFixed(2)})`;
-      floatOrb.style.boxShadow = `0 0 ${22 + lvl * 34}px rgba(${pal.main}, ${(0.46 + lvl * 0.45).toFixed(2)}), inset 0 0 18px rgba(${pal.hot}, ${(0.22 + lvl * 0.25).toFixed(2)})`;
+      // Keep static GPU shadow for silky 60fps mobile rendering
       orbTag.style.color = `rgb(${pal.hot})`;
       orbTag.style.borderColor = `rgba(${pal.main}, 0.55)`;
       orbTag.textContent = state.waveMode === "listening" ? "LISTEN" : state.waveMode === "thinking" ? "EXEC" : "IGRIS";
@@ -3192,7 +3383,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     // Boot
     applyTheme();
     updateChrome();
-    addMessage("assistant", `IGRIS OS v22 PRO EDITION online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
+    addMessage("assistant", `IGRIS OS v24 AUTO-LEARN AI online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
       agent: "auto",
       toolLogs: [{ tool: "system.boot_v2", input: { wake: state.wakeWord }, result: "all_modules_ready", ok: true, ms: 5 }]
     });
