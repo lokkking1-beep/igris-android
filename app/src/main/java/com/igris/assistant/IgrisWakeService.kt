@@ -138,11 +138,13 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener {
 
     private fun muteBeepStreams(mute: Boolean) {
         try {
+            if (mute && isSpeaking) return
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val flag = if (mute) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, flag, 0)
                 am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, flag, 0)
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, flag, 0)
             }
         } catch (_: Exception) {}
     }
@@ -161,15 +163,17 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener {
             }
             recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
                 setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {}
+                    override fun onReadyForSpeech(params: Bundle?) { handler.postDelayed({ muteBeepStreams(false) }, 120L) }
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {}
                     override fun onError(error: Int) {
+                        muteBeepStreams(false)
                         if (running) handler.postDelayed({ startListenOnce() }, 2800L)
                     }
                     override fun onResults(results: Bundle?) {
+                        muteBeepStreams(false)
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                         val now = System.currentTimeMillis()
                         val hit = matches.firstOrNull { WAKE_REGEX.containsMatchIn(it.lowercase(Locale.ROOT)) }
@@ -214,7 +218,7 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener {
             try {
                 muteBeepStreams(true)
                 recognizer?.startListening(recIntent)
-                handler.postDelayed({ muteBeepStreams(false) }, 900L)
+                handler.postDelayed({ muteBeepStreams(false) }, 450L)
             } catch (_: Exception) {
                 if (running) handler.postDelayed({ startListenOnce() }, 1600L)
             }
