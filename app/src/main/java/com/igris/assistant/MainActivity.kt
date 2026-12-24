@@ -51,6 +51,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
         requestIgrisPermissions()
         tts = try {
             TextToSpeech(this, this, "com.google.android.tts")
@@ -619,6 +623,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             needed.add(Manifest.permission.ANSWER_PHONE_CALLS)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
         }
         val missing = needed.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
@@ -1286,6 +1293,25 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 "ERR: WhatsApp nahi mila (${e.message})"
             }
         }
+
+        @JavascriptInterface
+        fun startScreenOffWake(): String = try {
+            val i = Intent(ctx, IgrisWakeService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
+            "OK: Screen-off wake ON"
+        } catch (e: Exception) { "ERR: ${e.message}" }
+
+        @JavascriptInterface
+        fun stopScreenOffWake(): String = try {
+            ctx.stopService(Intent(ctx, IgrisWakeService::class.java))
+            "OK: Screen-off wake OFF"
+        } catch (e: Exception) { "ERR: ${e.message}" }
+
+        @JavascriptInterface
+        fun getDeviceTelemetryJson(): String = OpenJarvisCore(ctx).getDeviceTelemetry().toString()
+
+        @JavascriptInterface
+        fun getOpenJarvisBrief(): String = OpenJarvisCore(ctx).buildMorningBrief()
 
         @JavascriptInterface
         fun getBatteryPercent(): Int {

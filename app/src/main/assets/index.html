@@ -2477,7 +2477,7 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
 
       const shortWa = msgClean.match(/^(?:whatsapp|wa|व्हाट्सएप)\s+(?:to\s+|pe\s+|par\s+)?([a-zA-Z0-9 ._-]{2,28})$/i)
         || msgClean.match(/^([a-zA-Z0-9 ._-]{2,28})\s+ko\s+whatsapp(?:\s+(?:karo|bhejo|kholo))?$/i);
-      if (shortWa) {
+      if (shortWa && !/^(?:kholo|khol|open|launch|start|chalu|band|close|pe|par|me|mein)$/i.test(shortWa[1].trim())) {
         const who = shortWa[1].trim();
         let msg = `WhatsApp par ${who} ka chat khol diya!`;
         if (window.IgrisNative && typeof window.IgrisNative.sendWhatsAppTo === "function") msg = window.IgrisNative.sendWhatsAppTo(who, "");
@@ -2486,7 +2486,7 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
       }
       const shortSms = msgClean.match(/^(?:message|msg|sms|text|मैसेज)\s+(?:to\s+)?([a-zA-Z0-9 ._-]{2,28})$/i)
         || msgClean.match(/^([a-zA-Z0-9 ._-]{2,28})\s+ko\s+(?:message|msg|sms|text|मैसेज)(?:\s+(?:karo|bhejo))?$/i);
-      if (shortSms) {
+      if (shortSms && !/^(?:kholo|khol|open|launch|start|chalu|band|close|app|pe|par|me|mein)$/i.test(shortSms[1].trim())) {
         const who = shortSms[1].trim();
         let msg = `SMS app me ${who} ka chat khol diya!`;
         if (window.IgrisNative && typeof window.IgrisNative.sendSmsTo === "function") msg = window.IgrisNative.sendSmsTo(who, "");
