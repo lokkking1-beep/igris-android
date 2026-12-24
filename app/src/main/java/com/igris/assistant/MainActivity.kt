@@ -435,7 +435,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         sendJs("window.onNativeVoiceState && window.onNativeVoiceState('thinking');")
                     }
                     override fun onError(error: Int) {
-                        sendJs("window.onNativeVoiceError && window.onNativeVoiceError('code:$error');")
+                        if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                            error == SpeechRecognizer.ERROR_CLIENT ||
+                            error == SpeechRecognizer.ERROR_AUDIO ||
+                            error == SpeechRecognizer.ERROR_SERVER) {
+                            launchSystemVoiceDialog()
+                        } else {
+                            Toast.makeText(this@MainActivity, "Mic error code: $error", Toast.LENGTH_SHORT).show()
+                            sendJs("window.onNativeVoiceError && window.onNativeVoiceError('code:$error');")
+                        }
+                        if (wakeLoopActive) scheduleWakeRestart(1200L)
                     }
                     override fun onResults(results: Bundle?) {
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -463,6 +472,39 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
             speechRecognizer?.startListening(intent)
         }
+    }
+
+    private fun launchSystemVoiceDialog() {
+        runOnUiThread {
+            try {
+                val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN")
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Igris sun raha hai... bolo!")
+                }
+                @Suppress("DEPRECATION")
+                startActivityForResult(i, 707)
+            } catch (e: Exception) {
+                Toast.makeText(this, "Voice dialog error: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 707 && resultCode == RESULT_OK && data != null) {
+            val matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val best = matches?.firstOrNull() ?: ""
+            if (best.isNotBlank()) {
+                Toast.makeText(this, "Suna: $best", Toast.LENGTH_SHORT).show()
+                val safe = JSONObject.quote(best)
+                sendJs("window.onNativeVoiceResult && window.onNativeVoiceResult($safe);")
+            }
+        }
+        if (wakeLoopActive) scheduleWakeRestart(1200L)
     }
 
     fun startNativeWakeLoop(lang: String) {
@@ -615,6 +657,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         @JavascriptInterface
         fun startNativeVoice(lang: String) { act.startNativeListening(lang) }
+
+        @JavascriptInterface
+        fun startSystemVoice() { act.launchSystemVoiceDialog() }
 
         @JavascriptInterface
         fun startNativeWake(lang: String) { act.startNativeWakeLoop(lang) }
