@@ -456,6 +456,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 return@runOnUiThread
             }
             speechRecognizer?.destroy()
+        try { igrisUiRecognizer?.destroy() } catch (_: Exception) {}
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
                 setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
@@ -511,22 +512,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun launchSystemVoiceDialog() {
-        runOnUiThread {
-            try {
-                val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN")
-                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Igris sun raha hai... bolo!")
-                }
-                @Suppress("DEPRECATION")
-                startActivityForResult(i, 707)
-            } catch (e: Exception) {
-                Toast.makeText(this, "Voice dialog error: ${e.message}", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
+    private fun launchSystemVoiceDialog() { startIgrisSilentMic() }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -557,7 +543,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         wakeRestartRunnable = null
         runOnUiThread {
             try { speechRecognizer?.cancel() } catch (_: Exception) {}
-            try { speechRecognizer?.destroy() } catch (_: Exception) {}
+            try { speechRecognizer?.destroy()
+        try { igrisUiRecognizer?.destroy() } catch (_: Exception) {} } catch (_: Exception) {}
             speechRecognizer = null
         }
         sendJs("window.onNativeWakeState && window.onNativeWakeState(false);")
@@ -586,7 +573,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 sendJs("window.onNativeWakeError && window.onNativeWakeError('Mic permission missing');")
                 return@runOnUiThread
             }
-            try { speechRecognizer?.destroy() } catch (_: Exception) {}
+            try { speechRecognizer?.destroy()
+        try { igrisUiRecognizer?.destroy() } catch (_: Exception) {} } catch (_: Exception) {}
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
                 setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
@@ -676,7 +664,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (wakeLoopActive) {
             wakeRestartRunnable?.let { wakeHandler.removeCallbacks(it) }
             try { speechRecognizer?.cancel() } catch (_: Exception) {}
-            try { speechRecognizer?.destroy() } catch (_: Exception) {}
+            try { speechRecognizer?.destroy()
+        try { igrisUiRecognizer?.destroy() } catch (_: Exception) {} } catch (_: Exception) {}
             speechRecognizer = null
         }
     }
@@ -754,11 +743,73 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             .trim()
     }
 
+
+    private var igrisUiRecognizer: SpeechRecognizer? = null
+
+    private fun startIgrisSilentMic() {
+        runOnUiThread {
+            try {
+                if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                    sendJs("window.onIgrisMicState && window.onIgrisMicState('done', '');")
+                    return@runOnUiThread
+                }
+                igrisUiRecognizer?.destroy()
+                igrisUiRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+                    setRecognitionListener(object : RecognitionListener {
+                        override fun onReadyForSpeech(params: Bundle?) {
+                            sendJs("window.onIgrisMicState && window.onIgrisMicState('listening', 'Sun raha hoon boss...');")
+                        }
+                        override fun onBeginningOfSpeech() {}
+                        override fun onRmsChanged(rmsdB: Float) {
+                            sendJs("window.onIgrisMicLevel && window.onIgrisMicLevel($rmsdB);")
+                        }
+                        override fun onBufferReceived(buffer: ByteArray?) {}
+                        override fun onEndOfSpeech() {
+                            sendJs("window.onIgrisMicState && window.onIgrisMicState('processing', 'Samajh raha hoon...');")
+                        }
+                        override fun onError(error: Int) {
+                            sendJs("window.onIgrisMicState && window.onIgrisMicState('close', '');")
+                        }
+                        override fun onResults(results: Bundle?) {
+                            val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+                            sendJs("window.onIgrisMicState && window.onIgrisMicState('done', ${JSONObject.quote(best)});")
+                        }
+                        override fun onPartialResults(partialResults: Bundle?) {
+                            val p = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+                            if (p.isNotEmpty()) {
+                                sendJs("window.onIgrisMicState && window.onIgrisMicState('partial', ${JSONObject.quote(p)});")
+                            }
+                        }
+                        override fun onEvent(eventType: Int, params: Bundle?) {}
+                    })
+                }
+                val ri = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                }
+                sendJs("window.onIgrisMicState && window.onIgrisMicState('listening', 'Bolo boss...');")
+                igrisUiRecognizer?.startListening(ri)
+            } catch (_: Exception) {
+                sendJs("window.onIgrisMicState && window.onIgrisMicState('close', '');")
+            }
+        }
+    }
+
+    internal fun cancelIgrisSilentMic() {
+        runOnUiThread {
+            try { igrisUiRecognizer?.stopListening(); igrisUiRecognizer?.destroy(); igrisUiRecognizer = null } catch (_: Exception) {}
+            sendJs("window.onIgrisMicState && window.onIgrisMicState('close', '');")
+        }
+    }
+
     override fun onDestroy() {
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
 
         super.onDestroy()
         speechRecognizer?.destroy()
+        try { igrisUiRecognizer?.destroy() } catch (_: Exception) {}
         try { introPlayer?.release() } catch (_: Exception) {}
         sfxPlayers.toList().forEach { try { it.release() } catch (_: Exception) {} }; sfxPlayers.clear()
         tts?.shutdown()
@@ -784,6 +835,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
 
     class IgrisBridge(private val act: MainActivity) {
+        @JavascriptInterface
+        fun cancelSilentMic() { act.cancelIgrisSilentMic() }
+
 
         @JavascriptInterface
         fun fetchRssNews(id: String, feedUrl: String) {

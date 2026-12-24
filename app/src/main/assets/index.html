@@ -2528,6 +2528,70 @@ body:not(.igris-off){transition:filter .8s ease}`;
       return false;
     }
 
+    
+    // === v77: IGRIS VOICE-REACTIVE HOLOGRAPHIC MIC OVERLAY (NO GOOGLE POPUP) ===
+    (function injectIgrisMicFx() {
+      try {
+        const st = document.createElement("style");
+        st.textContent = `
+#igrisMicFx{position:fixed;inset:0;z-index:9999;display:none;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(circle,rgba(14,165,233,.22),rgba(2,6,23,.92) 70%);backdrop-filter:blur(8px)}
+#igrisMicFx.open{display:flex}
+#igrisMicFx .im-wrap{position:relative;width:190px;height:190px;display:flex;align-items:center;justify-content:center}
+#igrisMicFx .im-ring1,#igrisMicFx .im-ring2,#igrisMicFx .im-core{position:absolute;border-radius:50%;transition:transform .08s ease-out,box-shadow .12s ease-out}
+#igrisMicFx .im-ring1{width:184px;height:184px;border:3px solid rgba(56,189,248,.85);border-top-color:transparent;box-shadow:0 0 28px rgba(56,189,248,.55);animation:imSpin 2.4s linear infinite}
+#igrisMicFx .im-ring2{width:142px;height:142px;border:2.5px dashed rgba(245,158,11,.9);border-bottom-color:transparent;box-shadow:0 0 22px rgba(245,158,11,.45);animation:imSpinRev 1.9s linear infinite}
+#igrisMicFx .im-core{width:76px;height:76px;background:radial-gradient(circle,#7dd3fc 0%,#0284c7 45%,rgba(2,6,23,.9) 100%);box-shadow:0 0 36px #38bdf8,inset 0 0 18px #e0f2fe}
+#igrisMicFx .im-title{margin-top:26px;color:#7dd3fc;font:700 13px monospace;letter-spacing:5px;text-shadow:0 0 10px #38bdf8}
+#igrisMicFx .im-sub{margin-top:10px;max-width:82vw;text-align:center;color:#f8fafc;font:500 16px system-ui,sans-serif;min-height:24px}
+#igrisMicFx .im-hint{margin-top:18px;color:rgba(148,163,184,.85);font:400 12px monospace}
+@keyframes imSpin{to{transform:rotate(360deg)}}
+@keyframes imSpinRev{to{transform:rotate(-360deg)}}`;
+        document.head.appendChild(st);
+        const d = document.createElement("div");
+        d.id = "igrisMicFx";
+        d.innerHTML = '<div class="im-wrap"><div class="im-ring1"></div><div class="im-ring2"></div><div class="im-core" id="imCore"></div></div><div class="im-title">IGRIS LISTENING</div><div class="im-sub" id="imSub">Bolo boss...</div><div class="im-hint">Tap anywhere to cancel</div>';
+        d.addEventListener("click", () => {
+          d.classList.remove("open");
+          try { window.IgrisNative?.cancelSilentMic?.(); } catch (_) {}
+        });
+        document.body.appendChild(d);
+      } catch (_) {}
+    })();
+
+    window.onIgrisMicLevel = (rms) => {
+      try {
+        const core = document.getElementById("imCore");
+        if (!core) return;
+        const v = Math.max(0, Math.min(1, (Number(rms) + 2) / 12));
+        const sc = (0.95 + v * 0.55).toFixed(2);
+        const glow = Math.round(24 + v * 48);
+        core.style.transform = `scale(${sc})`;
+        core.style.boxShadow = `0 0 ${glow}px #38bdf8, inset 0 0 20px #e0f2fe`;
+      } catch (_) {}
+    };
+
+    window.onIgrisMicState = (st, text) => {
+      try {
+        const ov = document.getElementById("igrisMicFx");
+        const sub = document.getElementById("imSub");
+        if (!ov || !sub) return;
+        if (st === "listening" || st === "partial" || st === "processing") {
+          ov.classList.add("open");
+          if (text) sub.textContent = text;
+        } else if (st === "close") {
+          ov.classList.remove("open");
+        } else if (st === "done") {
+          ov.classList.remove("open");
+          const cmd = String(text || "").trim();
+          if (cmd) {
+            if (typeof runCommand === "function") runCommand(cmd);
+            else if (typeof handleSubmit === "function") handleSubmit(cmd);
+            else if (typeof window.onNativeWakeHeard === "function") window.onNativeWakeHeard(cmd);
+          }
+        }
+      } catch (_) {}
+    };
+
     // Core Router
     function runCompoundLocal(raw) {
       const parts = String(raw || "").split(/\s+(?:and|aur)\s+|\s*,\s*/i).filter(Boolean);
