@@ -269,19 +269,19 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
         if (isFinal) updateNotif("Heard: $spoken")
         val now = System.currentTimeMillis()
         if (WAKE_REGEX.containsMatchIn(spoken)) {
-            if (now - lastTriggerMs < 2500L) return
+            if (now - lastTriggerMs < 8000L) return
             val rest = spoken.replace(WAKE_REGEX, " ")
                 .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
-            if (rest.isEmpty()) {
+            if (isFinal && rest.isEmpty()) {
                 lastTriggerMs = now
                 awaitingCommandUntil = 0L
                 updateNotif("Wake heard! Listening for command...")
                 val reply = WAKE_REPLIES[Random.nextInt(WAKE_REPLIES.size)]
                 speakFromService(reply)
                 try { speechService?.setPause(true) } catch (_: Exception) {}
-                handoffUntil = System.currentTimeMillis() + 12000L
+                handoffUntil = System.currentTimeMillis() + 14000L
                 handler.postDelayed({ wakeAndLaunchIgris("igris") }, 900L)
-                handler.postDelayed({ try { speechService?.setPause(false) } catch (_: Exception) {} }, 12000L)
+                handler.postDelayed({ try { speechService?.setPause(false) } catch (_: Exception) {} }, 14000L)
             } else if (isFinal) {
                 lastTriggerMs = now
                 awaitingCommandUntil = 0L

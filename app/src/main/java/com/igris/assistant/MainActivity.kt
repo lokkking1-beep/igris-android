@@ -768,6 +768,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             sendJs("window.onIgrisMicState && window.onIgrisMicState('processing', 'Samajh raha hoon...');")
                         }
                         override fun onError(error: Int) {
+                            val label = when (error) {
+                                3 -> "Mic audio err"
+                                6 -> "Timeout"
+                                7 -> "No speech heard"
+                                8 -> "Mic busy"
+                                9 -> "Mic permission denied"
+                                else -> "Mic err $error"
+                            }
+                            Toast.makeText(this@MainActivity, label, Toast.LENGTH_SHORT).show()
                             sendJs("window.onIgrisMicState && window.onIgrisMicState('close', '');")
                         }
                         override fun onResults(results: Bundle?) {
@@ -787,7 +796,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
                 }
                 sendJs("window.onIgrisMicState && window.onIgrisMicState('listening', 'Bolo boss...');")
                 igrisUiRecognizer?.startListening(ri)
