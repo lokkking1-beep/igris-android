@@ -2176,6 +2176,12 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
 
     // Multi-Provider AI Fallback Ladder (Gemini -> Groq)
     async function callAI(prompt, agent) {
+      if (state.geminiKey && state.geminiKey.trim().length > 6 && window.IgrisNative?.askGeminiNative) {
+        const sysPrompt = "You are IGRIS, a sharp warm Hinglish voice assistant like JARVIS. Reply short, clear, useful, and add 1 helpful suggestion when relevant.";
+        const gn = await callGeminiNative(state.geminiKey.trim(), sysPrompt, prompt);
+        if (gn.text) return { text: gn.text, provider: "gemini-native" };
+      }
+
       const mem = state.memory.map((m) => "- " + m.text).join("\n");
       const sys = `You are ${state.assistantName}, a loyal, sharp, warm personal AI like JARVIS (acting as @${agent}). Reply naturally in short fluent Hindi/Hinglish (1-3 sentences), calm and confident. Always address the user warmly. User memory:\n${mem}`;
       const errors = [];
@@ -2704,6 +2710,24 @@ body:not(.igris-off){transition:filter .8s ease}`;
         smartWaiters.set(id, (list) => resolve(pickBestResearchResult(list)));
         try { window.IgrisNative.smartSearchMulti(id, q); } catch (_) { smartWaiters.delete(id); return resolve(null); }
         setTimeout(() => { if (smartWaiters.has(id)) { smartWaiters.delete(id); resolve(null); } }, 9000);
+      });
+    }
+
+    
+    const gemWaiters = new Map();
+    window.onGeminiNative = (id, text, err) => {
+      const f = gemWaiters.get(id);
+      if (!f) return;
+      gemWaiters.delete(id);
+      f({ text: text || "", err: err || "" });
+    };
+    function callGeminiNative(key, sys, prompt) {
+      if (!window.IgrisNative?.askGeminiNative) return Promise.resolve({ text: "", err: "bridge missing" });
+      return new Promise((resolve) => {
+        const id = "gm" + Date.now() + Math.random().toString(36).slice(2, 6);
+        gemWaiters.set(id, resolve);
+        try { window.IgrisNative.askGeminiNative(id, key, sys, prompt); } catch (e) { gemWaiters.delete(id); return resolve({ text: "", err: e.message }); }
+        setTimeout(() => { if (gemWaiters.has(id)) { gemWaiters.delete(id); resolve({ text: "", err: "timeout" }); } }, 18000);
       });
     }
 

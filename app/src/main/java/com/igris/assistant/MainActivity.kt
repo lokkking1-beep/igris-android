@@ -837,6 +837,52 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     class IgrisBridge(private val act: MainActivity) {
 
         @JavascriptInterface
+        fun askGeminiNative(id: String, apiKey: String, sysPrompt: String, userPrompt: String) {
+            Thread {
+                val models = listOf("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash")
+                var reply = ""
+                var lastErr = ""
+                for (mdl in models) {
+                    try {
+                        val encKey = java.net.URLEncoder.encode(apiKey.trim(), "UTF-8")
+                        val u = "https://generativelanguage.googleapis.com/v1beta/models/$mdl:generateContent?key=$encKey"
+                        val conn = (java.net.URL(u).openConnection() as java.net.HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            connectTimeout = 9000
+                            readTimeout = 15000
+                            doOutput = true
+                            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                        }
+                        val body = JSONObject()
+                            .put("system_instruction", JSONObject().put("parts", org.json.JSONArray().put(JSONObject().put("text", sysPrompt))))
+                            .put("contents", org.json.JSONArray().put(JSONObject().put("role", "user").put("parts", org.json.JSONArray().put(JSONObject().put("text", userPrompt)))))
+                        conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                        val code = conn.responseCode
+                        if (code in 200..299) {
+                            val txt = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                            conn.disconnect()
+                            val ans = JSONObject(txt).optJSONArray("candidates")?.optJSONObject(0)
+                                ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text").orEmpty().trim()
+                            if (ans.isNotEmpty()) { reply = ans; break }
+                        } else {
+                            lastErr = "$mdl HTTP $code"
+                            conn.disconnect()
+                        }
+                    } catch (e: Exception) {
+                        lastErr = e.message ?: "error"
+                    }
+                }
+                act.runOnUiThread {
+                    if (reply.isEmpty() && lastErr.isNotEmpty()) {
+                        Toast.makeText(act, "Gemini fail: $lastErr", Toast.LENGTH_LONG).show()
+                    }
+                    act.sendJs("window.onGeminiNative && window.onGeminiNative(${JSONObject.quote(id)}, ${JSONObject.quote(reply)}, ${JSONObject.quote(lastErr)});")
+                }
+            }.start()
+        }
+
+
+        @JavascriptInterface
         fun smartSearchMulti(id: String, rawQuery: String) {
             Thread {
                 fun fetchUrl(urlStr: String): String {
