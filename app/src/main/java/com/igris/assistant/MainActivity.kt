@@ -726,6 +726,39 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     class IgrisBridge(private val act: MainActivity) {
+        @JavascriptInterface
+        fun speak(text: String) {
+            speakEmo(text, 0.92f, 1.0f)
+        }
+
+        @JavascriptInterface
+        fun speakEmo(text: String, pitch: Float, rate: Float) {
+            val clean = text.trim()
+            if (clean.isEmpty()) return
+            act.runOnUiThread {
+                try {
+                    if (act.tts == null) {
+                        act.tts = TextToSpeech(act, act)
+                    }
+                    if (!act.ttsReady) {
+                        Handler(Looper.getMainLooper()).postDelayed({
+                            try {
+                                act.tts?.setPitch(pitch.coerceIn(0.75f, 1.25f))
+                                act.tts?.setSpeechRate(rate.coerceIn(0.75f, 1.25f))
+                                act.tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "igris_tts")
+                            } catch (_: Exception) {}
+                        }, 600L)
+                        return@runOnUiThread
+                    }
+                    act.tts?.setPitch(pitch.coerceIn(0.75f, 1.25f))
+                    act.tts?.setSpeechRate(rate.coerceIn(0.75f, 1.25f))
+                    act.tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "igris_tts")
+                } catch (e: Exception) {
+                    Toast.makeText(act, "TTS err: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
         private val ctx: Context get() = act
 
         @JavascriptInterface

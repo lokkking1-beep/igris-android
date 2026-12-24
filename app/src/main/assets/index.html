@@ -2378,7 +2378,7 @@ body:not(.igris-off){transition:filter .8s ease}`;
       try {
         state.ttsEnabled = true;
         if (window.IgrisNative && typeof window.IgrisNative.speak === "function") {
-          window.IgrisNative.speak(res.text);
+          if (typeof window.IgrisNative.speakEmo === "function") window.IgrisNative.speakEmo(res.text, res.pitch || 0.92, res.rate || 1.0); else window.IgrisNative.speak(res.text);
         } else if (typeof speechSynthesis !== "undefined") {
           speechSynthesis.cancel();
           const u = new SpeechSynthesisUtterance(res.text);
