@@ -2528,6 +2528,44 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
         return true;
       }
 
+      if (/\b(?:morning\s+brief|daily\s+brief|daily\s+digest|aaj\s+ka\s+brief|din\s+ka\s+plan|subah\s+ka\s+brief)\b/i.test(low)) {
+        const now = new Date();
+        const ts = now.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
+        const ds = now.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" });
+        const bat = (window.IgrisNative && window.IgrisNative.getBatteryPercent) ? window.IgrisNative.getBatteryPercent() : -1;
+        const tasks = Array.isArray(state.tasks) ? state.tasks : [];
+        const pending = tasks.filter(t => !t.done).slice(0, 3);
+        const kbCount = Array.isArray(state.knowledgeBase) ? state.knowledgeBase.length : 0;
+        const memCount = Array.isArray(state.memory) ? state.memory.length : 0;
+        const brief = [
+          `Good ${now.getHours() < 12 ? "Morning" : now.getHours() < 17 ? "Afternoon" : "Evening"}! (${ds} · ${ts})`,
+          bat >= 0 ? `Battery: ${bat}%` : `Battery: check APK`,
+          `Memory: ${memCount} notes · Auto-Learn KB: ${kbCount} topics (Always-ON: ${state.alwaysAutoLearn ? "ON" : "OFF"})`,
+          pending.length ? `Pending Tasks (${pending.length}): ${pending.map(t => t.text).join(" | ")}` : `Koi pending task nahi hai — ekdam free!`
+        ].join("\n");
+        addMessage("assistant", brief, { agent: "scheduler", toolLogs: [{ tool: "openjarvis.morning_brief", input: { kbCount, memCount, bat }, result: "generated", ok: true, ms: 8 }] });
+        speak(`Aaj ${ds} hai, abhi ${ts} baj rahe hain. ${bat >= 0 ? "Battery " + bat + " percent hai." : ""} Mere paas ${kbCount} topics yaad hain.`);
+        return true;
+      }
+
+      if (/\b(?:brain\s+status|my\s+stats|openjarvis|openultron)\b/i.test(low)) {
+        const bat = (window.IgrisNative && window.IgrisNative.getBatteryPercent) ? window.IgrisNative.getBatteryPercent() : -1;
+        const kbCount = Array.isArray(state.knowledgeBase) ? state.knowledgeBase.length : 0;
+        const learnedCount = Array.isArray(state.learned) ? state.learned.length : 0;
+        const hasGemini = Boolean(state.geminiKey && state.geminiKey.trim().length > 6);
+        const hasGroq = Boolean(state.groqKey && state.groqKey.trim().length > 6);
+        const msg = [
+          `IGRIS v50 (OpenJarvis + OpenUltron Intelligence)`,
+          `• Instant Reflex (0.1s): Calls, WhatsApp, SMS, Apps, Torch, Alarm, Volume`,
+          `• Auto-Learn: ${state.alwaysAutoLearn ? "ALWAYS ON" : "OFF"} (Hindi Wiki → English Wiki → DDG)`,
+          `• AI Ladder: ${hasGemini ? "Gemini 2.5 Flash ON" : "Gemini key missing"} → ${hasGroq ? "Groq Llama 3.3 ON" : "Groq optional"}`,
+          `• Memory: ${kbCount} KB topics · ${learnedCount} custom rules · Battery: ${bat >= 0 ? bat + "%" : "N/A"}`
+        ].join("\n");
+        addMessage("assistant", msg, { agent: "auto", toolLogs: [{ tool: "openultron.brain_status", input: { hasGemini, hasGroq, kbCount }, result: "ready", ok: true, ms: 4 }] });
+        speak(`Igris ready hai. OpenJarvis aur OpenUltron intelligence active hai. ${kbCount} topics yaad hain.`);
+        return true;
+      }
+
       // 8) Live Time & Date
       if (/\b(?:time\s+kya|kitne\s+baje|what(?:'s|\s+is)\s+(?:the\s+)?time|current\s+time)\b/i.test(low)) {
         const now = new Date();
