@@ -848,6 +848,24 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
 
     class IgrisBridge(private val act: MainActivity) {
+        @android.webkit.JavascriptInterface
+        fun startChessOverlay() {
+            act.runOnUiThread { ChessOverlayService.start(act) }
+        }
+        @android.webkit.JavascriptInterface
+        fun showChessArrow(fromUci: String, replyUci: String, caption: String) {
+            val i = android.content.Intent(act, ChessOverlayService::class.java).apply {
+                action = ChessOverlayService.ACTION_SHOW_ARROW
+                putExtra("fromUci", fromUci)
+                putExtra("replyUci", replyUci)
+                putExtra("caption", caption)
+            }
+            act.runOnUiThread { act.startService(i) }
+        }
+        @android.webkit.JavascriptInterface
+        fun stopChessOverlay() {
+            act.runOnUiThread { act.stopService(android.content.Intent(act, ChessOverlayService::class.java)) }
+        }
 
 
         @JavascriptInterface
