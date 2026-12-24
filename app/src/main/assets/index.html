@@ -1000,6 +1000,10 @@
         <button class="sfx-pad" data-sfx="wake"><strong>WAKE</strong><span>Connection Chime</span></button>
         <button class="sfx-pad" data-sfx="scan"><strong>SCAN</strong><span>Neural Pulse</span></button>
         <button class="sfx-pad" data-sfx="ok"><strong>CONFIRM</strong><span>Action Lock-In</span></button>
+        <button class="sfx-pad" data-sfx="vboot"><strong>AI GREET</strong><span>Boot Voice Line</span></button>
+        <button class="sfx-pad" data-sfx="vwake"><strong>AI LISTEN</strong><span>"Yes, I'm listening"</span></button>
+        <button class="sfx-pad" data-sfx="vapp"><strong>AI DONE</strong><span>"Opening right away"</span></button>
+        <button class="sfx-pad" data-sfx="vmasti"><strong>AI MASTI</strong><span>Playful Butler Line</span></button>
       </div>
       <div class="vfx-palette-row" aria-label="VFX Core Color">
         <button class="vfx-chip active" data-vfx="gold">GOLD</button>
@@ -1677,7 +1681,11 @@
       reply: "audio/sfx_confirm.mp3",
       ok: "audio/sfx_confirm.mp3",
       core: "audio/boot_intro.mp3",
-      stop: "audio/sfx_open.mp3"
+      stop: "audio/sfx_open.mp3",
+      vboot: "audio/voice_boot_greet.mp3",
+      vwake: "audio/voice_wake_ack.mp3",
+      vapp: "audio/voice_app_done.mp3",
+      vmasti: "audio/voice_masti.mp3"
     };
     const audioCache = {};
     const audioGainNodes = {};
@@ -2579,8 +2587,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           agent: "phone",
           toolLogs: [{ tool: "phone.open_app", input: { app: appName }, result: resMsg, ok, ms: 18 }]
         });
-        playSfx(ok ? "ok" : "stop");
-        speak(ok ? `${appName} khol diya bhai!` : `${appName} phone me nahi mila.`);
+        playSfx(ok ? "vapp" : "stop");
         return true;
       }
 
@@ -3003,7 +3010,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         } else {
           awaitCmd = true;
           showToast(`${state.assistantName} active! Command bolo...`);
-          speak("Haan, sun raha hoon");
+          playSfx("vwake");
         }
       } else if (awaitCmd && txt.length > 1) {
         awaitCmd = false;
@@ -3613,7 +3620,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     // Boot
     applyTheme();
     updateChrome();
-    addMessage("assistant", `IGRIS OS v27 DOST & APP OPERATOR online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
+    addMessage("assistant", `IGRIS OS v28 STUDIO VOICE PACK online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
       agent: "auto",
       toolLogs: [{ tool: "system.boot_v2", input: { wake: state.wakeWord }, result: "all_modules_ready", ok: true, ms: 5 }]
     });
