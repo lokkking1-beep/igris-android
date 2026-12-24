@@ -1004,6 +1004,12 @@
         <button class="sfx-pad" data-sfx="vwake"><strong>AI LISTEN</strong><span>"Yes, I'm listening"</span></button>
         <button class="sfx-pad" data-sfx="vapp"><strong>AI DONE</strong><span>"Opening right away"</span></button>
         <button class="sfx-pad" data-sfx="vmasti"><strong>AI MASTI</strong><span>Playful Butler Line</span></button>
+        <button class="sfx-pad" data-sfx="higreet"><strong>HI GREET</strong><span>"Arre bhai! Igris online"</span></button>
+        <button class="sfx-pad" data-sfx="hilisten"><strong>HI SUNO</strong><span>"Haan bhai, sun raha hoon"</span></button>
+        <button class="sfx-pad" data-sfx="hiapp"><strong>HI APP</strong><span>"Ho gaya boss! Khol raha"</span></button>
+        <button class="sfx-pad" data-sfx="hitorchon"><strong>TORCH ON</strong><span>"Torch chalu kar diya"</span></button>
+        <button class="sfx-pad" data-sfx="hitorchoff"><strong>TORCH OFF</strong><span>"Torch band kar diya"</span></button>
+        <button class="sfx-pad" data-sfx="himasti"><strong>HI MASTI</strong><span>"Ekdam badiya mood!"</span></button>
       </div>
       <div class="vfx-palette-row" aria-label="VFX Core Color">
         <button class="vfx-chip active" data-vfx="gold">GOLD</button>
@@ -1685,7 +1691,13 @@
       vboot: "audio/voice_boot_greet.mp3",
       vwake: "audio/voice_wake_ack.mp3",
       vapp: "audio/voice_app_done.mp3",
-      vmasti: "audio/voice_masti.mp3"
+      vmasti: "audio/voice_masti.mp3",
+      higreet: "audio/hi_greet.mp3",
+      hilisten: "audio/hi_listen.mp3",
+      hiapp: "audio/hi_app.mp3",
+      hitorchon: "audio/hi_torch_on.mp3",
+      hitorchoff: "audio/hi_torch_off.mp3",
+      himasti: "audio/hi_masti.mp3"
     };
     const audioCache = {};
     const audioGainNodes = {};
@@ -2079,7 +2091,7 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
           msg = "ERR: " + (e && e.message ? e.message : String(e));
           showToast(msg);
         }
-        try { playSfx(on ? "ok" : "tap"); } catch {}
+        try { playSfx(key === "torch" ? (on ? "hitorchon" : "hitorchoff") : (on ? "ok" : "tap")); } catch {}
         return { ok: !String(msg).startsWith("ERR"), result: msg };
       },
       set_level({ key, value }) {
@@ -2587,7 +2599,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           agent: "phone",
           toolLogs: [{ tool: "phone.open_app", input: { app: appName }, result: resMsg, ok, ms: 18 }]
         });
-        playSfx(ok ? "vapp" : "stop");
+        playSfx(ok ? "hiapp" : "stop");
         return true;
       }
 
@@ -3054,7 +3066,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         } else {
           awaitCmd = true;
           showToast(`${state.assistantName} active! Command bolo...`);
-          playSfx("vwake");
+          playSfx("hilisten");
         }
       } else if (awaitCmd && txt.length > 1) {
         awaitCmd = false;
@@ -3664,7 +3676,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     // Boot
     applyTheme();
     updateChrome();
-    addMessage("assistant", `IGRIS OS v31 STABLE LOCKED VOICE online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
+    addMessage("assistant", `IGRIS OS v32 NATURAL HINGLISH VOICE online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
       agent: "auto",
       toolLogs: [{ tool: "system.boot_v2", input: { wake: state.wakeWord }, result: "all_modules_ready", ok: true, ms: 5 }]
     });
