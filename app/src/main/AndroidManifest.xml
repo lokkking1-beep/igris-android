@@ -35,6 +35,8 @@
     </queries>
     <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
 
+        <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -76,5 +78,6 @@
             android:name=".IgrisWakeService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+            <service android:name=".ChessOverlayService" android:exported="false" android:foregroundServiceType="mediaProjection" />
     </application>
 </manifest>
