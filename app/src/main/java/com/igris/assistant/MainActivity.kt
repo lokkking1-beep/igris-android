@@ -569,12 +569,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
                             error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
                             error == SpeechRecognizer.ERROR_CLIENT) {
-                            scheduleWakeRestart(250L)
+                            scheduleWakeRestart(1200L)
                         } else if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                             wakeLoopActive = false
                             sendJs("window.onNativeWakeError && window.onNativeWakeError('Mic permission denied');")
                         } else {
-                            scheduleWakeRestart(350L)
+                            scheduleWakeRestart(1500L)
                         }
                     }
                     override fun onResults(results: Bundle?) {
@@ -584,7 +584,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             val safe = JSONObject.quote(best)
                             sendJs("window.onNativeWakeHeard && window.onNativeWakeHeard($safe);")
                         }
-                        if (wakeLoopActive) scheduleWakeRestart(250L)
+                        if (wakeLoopActive) scheduleWakeRestart(1200L)
                     }
                     override fun onPartialResults(partialResults: Bundle?) {}
                     override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -625,6 +625,26 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         if (missing.isNotEmpty()) {
             ActivityCompat.requestPermissions(this, missing.toTypedArray(), 101)
+        }
+    }
+
+    private var wasWakeActiveBeforePause = false
+
+    override fun onPause() {
+        super.onPause()
+        wasWakeActiveBeforePause = wakeLoopActive
+        if (wakeLoopActive) {
+            wakeRestartRunnable?.let { wakeHandler.removeCallbacks(it) }
+            try { speechRecognizer?.cancel() } catch (_: Exception) {}
+            try { speechRecognizer?.destroy() } catch (_: Exception) {}
+            speechRecognizer = null
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (wasWakeActiveBeforePause && wakeLoopActive) {
+            scheduleWakeRestart(900L)
         }
     }
 
