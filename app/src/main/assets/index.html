@@ -2057,7 +2057,310 @@ input{width:100%;padding:9px;border-radius:8px;border:1px solid #00e5ff44;backgr
 <div class="out" id="out"></div></div>
 <script>function c(){const b=+bill.value||0,t=+tip.value||0,p=Math.max(1,+ppl.value||1);
 const tipA=b*t/100,tot=b+tipA;out.innerHTML='Tip: ₹'+tipA.toFixed(2)+'<br>Total: ₹'+tot.toFixed(2)+'<br><strong>Per Person: ₹'+(tot/p).toFixed(2)+'</strong>'}
-['bill','tip','ppl'].forEach(i=>document.getElementById(i).oninput=c);c();<\/script></body></html>`;
+['bill','tip','ppl'].forEach(i=>document.getElementById(i).oninput=c);c();<\/script><script id="igris-bug-doctor-v86">
+/* IGRIS_BUG_DOCTOR_V86_START */
+(function () {
+  if (window.__igrisBugDoctorLoaded) return;
+  window.__igrisBugDoctorLoaded = true;
+
+  const LOG_KEY = "igris_bug_log_v86";
+  const MAX_LOGS = 80;
+  const MAX_MSG_LEN = 280;
+  const DEDUPE_MS = 2000;
+  const DOUBLE_WAKE_MS = 3000;
+
+  let logs = [];
+  let errorCount = 0;
+  let lastWakeAt = 0;
+
+  function redactSecrets(input) {
+    let s = String(input == null ? "" : input);
+    s = s.replace(/([?&](?:key|api_key|apikey|token|access_token)=)[^&\s"'<>)]+/gi, "$1[REDACTED]");
+    s = s.replace(/\b(AIza)[0-9A-Za-z_\-]{10,}\b/g, "$1...[REDACTED]");
+    s = s.replace(/\b(AQ\.)[0-9A-Za-z_\-.]{10,}\b/g, "$1...[REDACTED]");
+    s = s.replace(/\b(gsk_)[0-9A-Za-z_\-]{10,}\b/g, "$1...[REDACTED]");
+    s = s.replace(/\b(sk-[a-zA-Z0-9_\-]{10,})\b/g, "sk-...[REDACTED]");
+    s = s.replace(/\b(ghp_)[0-9A-Za-z]{10,}\b/g, "$1...[REDACTED]");
+    s = s.replace(/(Bearer\s+)[0-9A-Za-z_\-.]{10,}/gi, "$1[REDACTED]");
+    if (s.length > MAX_MSG_LEN) s = s.slice(0, MAX_MSG_LEN - 3) + "...";
+    return s;
+  }
+
+  function safeReadLogs() {
+    try {
+      const raw = localStorage.getItem(LOG_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.slice(-MAX_LOGS) : [];
+    } catch (_) { return []; }
+  }
+
+  function safeWriteLogs() {
+    try { localStorage.setItem(LOG_KEY, JSON.stringify(logs.slice(-MAX_LOGS))); } catch (_) {}
+  }
+
+  logs = safeReadLogs();
+  errorCount = logs.filter(e => e && (e.level === "error" || e.level === "crash")).length;
+
+  function fmtTime(ts) {
+    try {
+      const d = new Date(ts || Date.now());
+      const p = (n, w) => String(n).padStart(w || 2, "0");
+      return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds()) + "." + p(d.getMilliseconds(), 3);
+    } catch (_) { return "00:00:00.000"; }
+  }
+
+  function updateBadge() {
+    try {
+      const btn = document.getElementById("igrisBugBtn");
+      if (!btn) return;
+      if (errorCount > 0) {
+        btn.style.background = "rgba(220, 38, 38, 0.92)";
+        btn.style.borderColor = "#fca5a5";
+        btn.textContent = "🐛 " + errorCount;
+      } else {
+        btn.style.background = "rgba(20, 20, 28, 0.78)";
+        btn.style.borderColor = "rgba(212, 175, 55, 0.55)";
+        btn.textContent = "🐛";
+      }
+    } catch (_) {}
+  }
+
+  function igrisLog(tag, msg, level) {
+    try {
+      const now = Date.now();
+      const lvl = (level === "error" || level === "warn" || level === "crash") ? level : "info";
+      const safeTag = String(tag || "APP").slice(0, 20).toUpperCase();
+      const safeMsg = redactSecrets(msg);
+      const last = logs.length ? logs[logs.length - 1] : null;
+      if (last && last.tag === safeTag && last.level === lvl && last.msg === safeMsg && (now - last.ts) <= DEDUPE_MS) {
+        last.count = (last.count || 1) + 1;
+        last.ts = now;
+        safeWriteLogs();
+        return last;
+      }
+      const entry = { ts: now, t: fmtTime(now), tag: safeTag, level: lvl, msg: safeMsg, count: 1 };
+      logs.push(entry);
+      if (logs.length > MAX_LOGS) logs = logs.slice(-MAX_LOGS);
+      if (lvl === "error" || lvl === "crash") errorCount++;
+      safeWriteLogs();
+      updateBadge();
+      return entry;
+    } catch (_) { return null; }
+  }
+
+  function checkKeyStatus(label, rawVal, expectedPrefix) {
+    const k = String(rawVal || "").trim();
+    if (!k) return label + ": MISSING (empty)";
+    if (k.startsWith("AQ.")) return label + ": INVALID PREFIX 'AQ.' (standard '" + expectedPrefix + "...' key chahiye)";
+    if (expectedPrefix && k.startsWith(expectedPrefix) && k.length >= 20) return label + ": OK (" + expectedPrefix + "..., len=" + k.length + ")";
+    if (k.length < 15) return label + ": TOO SHORT (len=" + k.length + ")";
+    return label + ": UNKNOWN PREFIX '" + k.slice(0, 4) + "...' (expected '" + expectedPrefix + "...')";
+  }
+
+  function diagnoseMicError(codeOrMsg) {
+    const s = String(codeOrMsg || "");
+    if (/\b3\b|audio/i.test(s)) return "Mic error 3: Audio recording error (doosra app ya Vosk mic pakde hai)";
+    if (/\b6\b|timeout/i.test(s)) return "Mic error 6: Speech timeout (waqt pe aawaz nahi aayi)";
+    if (/\b7\b|no match|no speech/i.test(s)) return "Mic error 7: No speech heard (thoda paas/loud bolo ya silence limit check karo)";
+    if (/\b8\b|busy/i.test(s)) return "Mic error 8: Recognizer busy (Vosk aur SpeechRecognizer takra rahe hain)";
+    if (/\b9\b|permission/i.test(s)) return "Mic error 9: Mic permission denied (Android Settings me Allow karo)";
+    return "";
+  }
+
+  function computeHints() {
+    const hints = [];
+    const seen = new Set();
+    const add = (h) => { if (h && !seen.has(h)) { seen.add(h); hints.push(h); } };
+    let gem = "", groq = "";
+    try { gem = localStorage.getItem("igris_gemini_key") || ""; } catch (_) {}
+    try { groq = localStorage.getItem("igris_groq_key") || ""; } catch (_) {}
+    if (gem.trim().startsWith("AQ.")) add("Gemini key 'AQ.' prefix ki hai — AI Studio se standard 'AIza...' key bana ke Settings me dalo.");
+    else if (!gem.trim() && !groq.trim()) add("Koi Gemini ya Groq API key saved nahi hai.");
+    if (typeof window.IgrisNative === "undefined") add("IgrisNative bridge missing hai.");
+    else ["speak", "smartSearchMulti", "fetchRssNews", "askGeminiNative"].forEach(fn => {
+      if (typeof window.IgrisNative[fn] !== "function") add("Native function missing: IgrisNative." + fn + "()");
+    });
+    for (let i = 0; i < logs.length; i++) {
+      const e = logs[i];
+      if (!e) continue;
+      if (e.tag === "WAKE" && /double/i.test(e.msg)) add("Double wake trigger mila — Vosk cooldown tight karo.");
+      if (e.tag === "MIC" && (e.level === "error" || e.level === "warn")) { const mh = diagnoseMicError(e.msg); if (mh) add(mh); }
+      if (/HTTP\s*(400|401|403)/i.test(e.msg)) add("API HTTP 400/401/403: Key invalid ya model permission issue hai.");
+      if (/HTTP\s*429/i.test(e.msg)) add("API HTTP 429: Free quota / rate limit hit — thoda wait karo.");
+      if (/ReferenceError|TypeError|SyntaxError/i.test(e.msg)) add("JS code bug mila: " + e.msg);
+      if (/Failed to fetch|NetworkError|ETIMEDOUT/i.test(e.msg)) add("Network/fetch fail — internet ya RSS/Wiki block check karo.");
+    }
+    return hints;
+  }
+
+  function buildBugReport() {
+    let gem = "", groq = "";
+    try { gem = localStorage.getItem("igris_gemini_key") || ""; } catch (_) {}
+    try { groq = localStorage.getItem("igris_groq_key") || ""; } catch (_) {}
+    const hints = computeHints();
+    const errs = logs.filter(e => e && (e.level === "error" || e.level === "crash" || e.level === "warn"));
+    const recent = logs.slice(-25);
+    const lines = [
+      "=== IGRIS BUG DOCTOR REPORT (v86) ===",
+      "Time: " + fmtTime(Date.now()),
+      "Logs: " + logs.length + " | Errors/Warns: " + errs.length,
+      checkKeyStatus("Gemini Key", gem, "AIza"),
+      checkKeyStatus("Groq Key", groq, "gsk_"),
+      "IgrisNative: " + (typeof window.IgrisNative !== "undefined" ? "OK" : "MISSING"),
+      "",
+      "--- DIAGNOSIS ---"
+    ];
+    if (!hints.length) lines.push("No obvious errors detected yet.");
+    else hints.forEach((h, i) => lines.push((i + 1) + ". " + h));
+    lines.push("", "--- RECENT TIMELINE ---");
+    if (!recent.length) lines.push("(empty)");
+    else recent.forEach(e => lines.push("[" + e.t + "] [" + e.level.toUpperCase() + "] [" + e.tag + "] " + e.msg + (e.count > 1 ? " (x" + e.count + ")" : "")));
+    return lines.join("\n");
+  }
+
+  function clearBugs() {
+    logs = []; errorCount = 0; lastWakeAt = 0;
+    safeWriteLogs(); updateBadge();
+    return "Bug Doctor logs clear kar diye gaye.";
+  }
+
+  function isBugCommand(txt) {
+    return /^(?:bug\s*report|bugs?|debug(?:\s*report)?|diag(?:nostic)?|बग\s*रिपोर्ट|डीबग)$/.test(String(txt || "").trim().toLowerCase());
+  }
+  function isClearBugCommand(txt) {
+    return /^(?:clear\s*bugs?|bug\s*clear|reset\s*bugs?|बग\s*क्लियर)$/.test(String(txt || "").trim().toLowerCase());
+  }
+
+  function copyText(text) {
+    try { if (navigator && navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text); return true; } } catch (_) {}
+    try {
+      const ta = document.createElement("textarea"); ta.value = text;
+      ta.style.cssText = "position:fixed;opacity:0;";
+      document.body.appendChild(ta); ta.focus(); ta.select();
+      const ok = document.execCommand && document.execCommand("copy");
+      document.body.removeChild(ta);
+      return !!ok;
+    } catch (_) { return false; }
+  }
+
+  function showBugReportInChat() {
+    const report = buildBugReport();
+    try {
+      const box = document.querySelector("#chat, #messages, .chat, .messages") || document.body;
+      const card = document.createElement("div");
+      card.style.cssText = "margin:8px;padding:10px;border-radius:12px;background:#0f172a;border:1px solid #d4af37;color:#e2e8f0;font-family:monospace;font-size:11px;line-height:1.35;white-space:pre-wrap;word-break:break-word;max-height:320px;overflow:auto;z-index:99999;";
+      const pre = document.createElement("div"); pre.textContent = report; card.appendChild(pre);
+      const bar = document.createElement("div"); bar.style.cssText = "display:flex;gap:8px;margin-top:8px;";
+      const cBtn = document.createElement("button"); cBtn.textContent = "Copy Report";
+      cBtn.style.cssText = "padding:6px 10px;border:none;border-radius:8px;background:#d4af37;color:#111;font-weight:700;font-size:11px;";
+      cBtn.onclick = function () { cBtn.textContent = copyText(report) ? "Copied!" : "Copy failed"; setTimeout(() => { cBtn.textContent = "Copy Report"; }, 1800); };
+      const clrBtn = document.createElement("button"); clrBtn.textContent = "Clear";
+      clrBtn.style.cssText = "padding:6px 10px;border:1px solid #475569;border-radius:8px;background:#1e293b;color:#e2e8f0;font-size:11px;";
+      clrBtn.onclick = function () { clearBugs(); card.remove(); };
+      bar.appendChild(cBtn); bar.appendChild(clrBtn); card.appendChild(bar); box.appendChild(card);
+      if (box.scrollTop !== undefined) box.scrollTop = box.scrollHeight;
+    } catch (_) {}
+    return report;
+  }
+
+  window.addEventListener && window.addEventListener("error", function (ev) {
+    const loc = ev && ev.filename ? (" @" + ev.lineno + ":" + ev.colno) : "";
+    igrisLog("JS", (ev && ev.message ? ev.message : "Unknown JS error") + loc, "error");
+  });
+  window.addEventListener && window.addEventListener("unhandledrejection", function (ev) {
+    const r = ev && ev.reason ? (ev.reason.message || String(ev.reason)) : "Unhandled Promise rejection";
+    igrisLog("PROMISE", r, "error");
+  });
+  if (typeof console !== "undefined" && typeof console.error === "function") {
+    const origErr = console.error.bind(console);
+    console.error = function () {
+      try { igrisLog("CONSOLE", Array.prototype.slice.call(arguments).map(a => a && a.message ? a.message : String(a)).join(" "), "error"); } catch (_) {}
+      return origErr.apply(console, arguments);
+    };
+  }
+  if (typeof window.fetch === "function") {
+    const origFetch = window.fetch.bind(window);
+    window.fetch = async function (url, opts) {
+      const uStr = typeof url === "string" ? url : (url && url.url ? url.url : "");
+      try {
+        const res = await origFetch(url, opts);
+        if (!res.ok) igrisLog("HTTP", "HTTP " + res.status + " " + uStr, res.status >= 400 ? "error" : "warn");
+        return res;
+      } catch (err) {
+        igrisLog("NET", (err && err.message ? err.message : String(err)) + " " + uStr, "error");
+        throw err;
+      }
+    };
+  }
+
+  function installHooks() {
+    if (typeof window.onIgrisMicState === "function" && !window.onIgrisMicState.__bdWrapped) {
+      const origMic = window.onIgrisMicState;
+      const wrappedMic = function (state, payload) {
+        const st = String(state || "");
+        if (st === "error") igrisLog("MIC", "error " + (payload || ""), "error");
+        else if (st !== "partial") igrisLog("MIC", st + (payload ? (": " + payload) : ""), "info");
+        return origMic.apply(this, arguments);
+      };
+      wrappedMic.__bdWrapped = true; window.onIgrisMicState = wrappedMic;
+    }
+    ["onWake", "triggerWake"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName].__bdWrapped) {
+        const origWake = window[fnName];
+        const wrappedWake = function (txt) {
+          const now = Date.now();
+          if (lastWakeAt > 0 && (now - lastWakeAt) < DOUBLE_WAKE_MS) igrisLog("WAKE", "DOUBLE wake in " + (now - lastWakeAt) + "ms (" + (txt || "") + ")", "warn");
+          else igrisLog("WAKE", fnName + "(" + (txt || "") + ")", "info");
+          lastWakeAt = now;
+          return origWake.apply(this, arguments);
+        };
+        wrappedWake.__bdWrapped = true; window[fnName] = wrappedWake;
+      }
+    });
+    if (typeof window.executeSingleCommand === "function" && !window.executeSingleCommand.__bdWrapped) {
+      const origExec = window.executeSingleCommand;
+      const wrappedExec = async function (rawInput) {
+        const cmd = String(rawInput || "").trim();
+        if (isClearBugCommand(cmd)) return clearBugs();
+        if (isBugCommand(cmd)) return showBugReportInChat();
+        const t0 = Date.now();
+        igrisLog("CMD", cmd, "info");
+        try {
+          const out = await origExec.apply(this, arguments);
+          const dt = Date.now() - t0;
+          if (dt > 8000) igrisLog("SLOW", "CMD took " + dt + "ms: " + cmd, "warn");
+          return out;
+        } catch (err) {
+          igrisLog("CMD", "CRASH: " + (err && err.message ? err.message : String(err)), "error");
+          throw err;
+        }
+      };
+      wrappedExec.__bdWrapped = true; window.executeSingleCommand = wrappedExec;
+    }
+    try {
+      if (document.body && !document.getElementById("igrisBugBtn")) {
+        const btn = document.createElement("button");
+        btn.id = "igrisBugBtn";
+        btn.title = "Igris Bug Doctor";
+        btn.style.cssText = "position:fixed;top:10px;left:10px;z-index:99998;padding:4px 8px;border-radius:999px;border:1px solid rgba(212,175,55,0.55);background:rgba(20,20,28,0.78);color:#fff;font-size:12px;font-weight:700;";
+        btn.textContent = "🐛";
+        btn.onclick = function () { showBugReportInChat(); };
+        document.body.appendChild(btn);
+        updateBadge();
+      }
+    } catch (_) {}
+  }
+
+  window.igrisLog = igrisLog;
+  window.igrisBugDoctor = { log: igrisLog, redact: redactSecrets, buildReport: buildBugReport, showReport: showBugReportInChat, clear: clearBugs, getLogs: () => logs.slice(), getHints: computeHints, getErrorCount: () => errorCount, isBugCommand, isClearBugCommand, checkKeyStatus, diagnoseMicError, installHooks };
+  igrisLog("BOOT", "Bug Doctor v86 active", "info");
+  setTimeout(installHooks, 150);
+  setTimeout(installHooks, 1200);
+})();
+/* IGRIS_BUG_DOCTOR_V86_END */
+</script>
+</body></html>`;
     }
 
     function buildStudyTimerHTML() {
