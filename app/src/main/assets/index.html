@@ -2520,9 +2520,9 @@ body:not(.igris-off){transition:filter .8s ease}`;
           const msg = "Abhi news load nahi hui boss, internet connection check karo.";
           addMessage("assistant", msg, { agent: "research" }); speak(msg); return true;
         }
-        const msg = `Top ${list.length} ${topic} news:\n` + list.map((x, i) => `${i + 1}. ${x}`).join("\n");
+        const msg = `Top ${list.length} ${topic} news:\n` + list.map((x, i) => `${i + 1}. ${x}`).join("\n") + "\n\nSuggestion: Agar kisi news ki detail chahiye toh uska topic bol do, ya tech/sports news puchho.";
         addMessage("assistant", msg, { agent: "research", toolLogs: [{ tool: "news.rss", input: { topic }, result: `${list.length} headlines`, ok: true, ms: 1 }] });
-        speak("Aaj ki top news suno. " + list.slice(0, 3).join(". "));
+        speak("Aaj ki top 3 news suno. " + list.slice(0, 3).join(". ") + ". Suggestion: Kisi news ki detail chahiye toh uska topic bolo.");
         return true;
       }
       return false;
@@ -3675,6 +3675,11 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     }
 
     async function executeSingleCommand(rawInput, isBatch = false) {
+      // topPriorityNewsV81: handle live news, brief, time, date, Gmail before anything else
+      if (typeof handleV70Superpowers === "function" && /(?:\bnews\b|khabar|samachar|headlines?|morning brief|aaj ka brief|daily brief|time kya|kitne baje|date kya|aaj ki tarikh|gmail|wifi setting|bluetooth setting)/i.test(String(raw || ""))) {
+        if (await handleV70Superpowers(raw)) return;
+      }
+
       let raw = String(rawInput || "").trim();
       if (!raw) return;
       if (!isBatch) addMessage("user", raw);

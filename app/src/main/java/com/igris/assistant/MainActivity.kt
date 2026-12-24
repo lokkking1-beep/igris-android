@@ -905,24 +905,47 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         @JavascriptInterface
         fun fetchRssNews(id: String, feedUrl: String) {
             Thread {
-                val resultJson = try {
-                    val conn = (java.net.URL(feedUrl).openConnection() as java.net.HttpURLConnection).apply {
-                        connectTimeout = 8000
-                        readTimeout = 8000
-                        setRequestProperty("User-Agent", "Mozilla/5.0")
+                // News fallback chain: requested feed -> Google News IN -> Times of India
+                val candidates = listOf(
+                    feedUrl,
+                    "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en",
+                    "https://timesofindia.indiatimes.com/rssfeedstopstories.cms"
+                ).distinct()
+                var items = emptyList<String>()
+                var lastErr = ""
+                for (u in candidates) {
+                    try {
+                        val conn = (java.net.URL(u).openConnection() as java.net.HttpURLConnection).apply {
+                            connectTimeout = 7000
+                            readTimeout = 7000
+                            setRequestProperty("User-Agent", "Mozilla/5.0 IgrisAssistant/1.0")
+                        }
+                        if (conn.responseCode in 200..299) {
+                            val xml = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                            conn.disconnect()
+                            val parsed = Regex("<item>([\\s\\S]*?)</item>").findAll(xml).take(6).map { im ->
+                                val block = im.groupValues[1]
+                                Regex("<title><!\\[CDATA\\[([\\s\\S]*?)\\]\\]></title>|<title>([\\s\\S]*?)</title>")
+                                    .find(block)?.let { it.groupValues[1].ifBlank { it.groupValues[2] } }.orEmpty()
+                                    .replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'")
+                                    .replace(Regex("\\s+-\\s+[^-]+$"), "").trim()
+                            }.filter { it.length > 10 }.take(5).toList()
+                            if (parsed.isNotEmpty()) { items = parsed; break }
+                        } else {
+                            lastErr = "HTTP ${conn.responseCode}"
+                            conn.disconnect()
+                        }
+                    } catch (e: Exception) {
+                        lastErr = e.message ?: "network error"
                     }
-                    val xml = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    conn.disconnect()
-                    val items = Regex("<item>([\\s\\S]*?)</item>").findAll(xml).take(5).map { im ->
-                        val block = im.groupValues[1]
-                        val title = Regex("<title><!\\[CDATA\\[([\\s\\S]*?)\\]\\]></title>|<title>([\\s\\S]*?)</title>")
-                            .find(block)?.let { it.groupValues[1].ifBlank { it.groupValues[2] } }.orEmpty()
-                            .replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").trim()
-                        title
-                    }.filter { it.isNotBlank() }.toList()
-                    org.json.JSONArray(items).toString()
-                } catch (_: Exception) { "[]" }
+                }
+                val resultJson = org.json.JSONArray(items).toString()
                 act.runOnUiThread {
+                    Toast.makeText(
+                        act,
+                        if (items.isNotEmpty()) "News loaded (${items.size})" else "News failed: $lastErr",
+                        Toast.LENGTH_SHORT
+                    ).show()
                     act.sendJs("window.onRssNews && window.onRssNews(${JSONObject.quote(id)}, ${JSONObject.quote(resultJson)});")
                 }
             }.start()
