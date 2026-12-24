@@ -3893,7 +3893,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     $("micBtn").addEventListener("click", () => {
       if (window.IgrisNative && typeof window.IgrisNative.startNativeVoice === "function") {
         window.IgrisNative.stopSpeaking && window.IgrisNative.stopSpeaking();
-        window.IgrisNative.startNativeVoice(state.voiceLang);
+        if (typeof window.IgrisNative.startSystemVoice === "function") { window.IgrisNative.startSystemVoice(); } else { window.IgrisNative.startNativeVoice(state.voiceLang); }
         return;
       }
       enableLiveMic();
