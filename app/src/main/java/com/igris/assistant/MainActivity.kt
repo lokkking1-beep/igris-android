@@ -444,7 +444,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             Toast.makeText(this@MainActivity, "Mic error code: $error", Toast.LENGTH_SHORT).show()
                             sendJs("window.onNativeVoiceError && window.onNativeVoiceError('code:$error');")
                         }
-                        if (wakeLoopActive) scheduleWakeRestart(1200L)
+                        if (wakeLoopActive) scheduleWakeRestart(450L)
                     }
                     override fun onResults(results: Bundle?) {
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -454,7 +454,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         }
                         val safe = JSONObject.quote(best)
                         sendJs("window.onNativeVoiceResult && window.onNativeVoiceResult($safe);")
-                        if (wakeLoopActive) scheduleWakeRestart(1200L)
+                        if (wakeLoopActive) scheduleWakeRestart(450L)
                     }
                     override fun onPartialResults(partialResults: Bundle?) {}
                     override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -466,9 +466,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 // Wait longer during soft speech pauses so user doesn't get cut off
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 500L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 450L)
             }
             speechRecognizer?.startListening(intent)
         }
@@ -504,7 +504,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 sendJs("window.onNativeVoiceResult && window.onNativeVoiceResult($safe);")
             }
         }
-        if (wakeLoopActive) scheduleWakeRestart(1200L)
+        if (wakeLoopActive) scheduleWakeRestart(450L)
     }
 
     fun startNativeWakeLoop(lang: String) {
@@ -569,12 +569,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
                             error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
                             error == SpeechRecognizer.ERROR_CLIENT) {
-                            scheduleWakeRestart(600L)
+                            scheduleWakeRestart(250L)
                         } else if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                             wakeLoopActive = false
                             sendJs("window.onNativeWakeError && window.onNativeWakeError('Mic permission denied');")
                         } else {
-                            scheduleWakeRestart(900L)
+                            scheduleWakeRestart(350L)
                         }
                     }
                     override fun onResults(results: Bundle?) {
@@ -584,7 +584,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             val safe = JSONObject.quote(best)
                             sendJs("window.onNativeWakeHeard && window.onNativeWakeHeard($safe);")
                         }
-                        if (wakeLoopActive) scheduleWakeRestart(850L)
+                        if (wakeLoopActive) scheduleWakeRestart(250L)
                     }
                     override fun onPartialResults(partialResults: Bundle?) {}
                     override fun onEvent(eventType: Int, params: Bundle?) {}
