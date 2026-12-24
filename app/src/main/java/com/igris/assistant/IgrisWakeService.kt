@@ -29,7 +29,7 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
     companion object {
         const val CHANNEL_ID = "igris_wake_channel"
         const val ACTION_STOP = "com.igris.assistant.STOP_WAKE"
-        private val WAKE_REGEX = Regex("(?<![a-z])(arise|arice|arize|a rise|igris|igrees|egres|egris|igress|aigris|hi gris|iris|agree)(?![a-z])")
+        private val WAKE_REGEX = Regex("(?<![a-z])(arise|arice|arize|a rise|arrays|allies|igris|igrees|egres|egris|egress|a grease|igress|aigris|hi gris|he gris|i guess|iris|agree)(?![a-z])")
         private val WAKE_REPLIES = listOf(
             "Haan boss, sun raha hoon! Bolo kya karna hai?",
             "Active hoon bhai, hukm karo!",
@@ -145,11 +145,13 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
                 model = unpackedModel
                 startVoskListening()
                 handler.postDelayed({
+                    updateNotif("Ready! Listening for arise / igris...")
                     speakFromService("IGRIS offline voice ready. Zero beep mode active.")
                 }, 700L)
             },
             { exception ->
                 android.util.Log.e("IGRIS_VOSK", "Model unpack failed: ${exception?.message}")
+                updateNotif("ERROR: Model failed: ${exception?.message}")
                 speakFromService("Offline voice model load nahi hua.")
                 stopSelf()
             }
@@ -174,6 +176,7 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
         if (!running || isSpeaking) return
         val spoken = text.lowercase(Locale.ROOT).trim()
         if (spoken.isEmpty()) return
+        if (isFinal) updateNotif("Heard: $spoken")
         val now = System.currentTimeMillis()
         if (WAKE_REGEX.containsMatchIn(spoken)) {
             if (now - lastTriggerMs < 2500L) return
@@ -237,6 +240,31 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
                 putExtra("wake_text", commandText)
             }
             startActivity(launch)
+        } catch (_: Exception) {}
+    }
+
+
+    private fun updateNotif(sub: String) {
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            val stopIntent = Intent(this, IgrisWakeService::class.java).apply { action = ACTION_STOP }
+            val stopPi = PendingIntent.getService(
+                this, 0, stopIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val openPi = PendingIntent.getActivity(
+                this, 1, Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, CHANNEL_ID)
+                    else { @Suppress("DEPRECATION") Notification.Builder(this) }
+            val n = b.setContentTitle("IGRIS Offline Wake (Zero Beep)")
+                .setContentText(sub.take(80))
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setContentIntent(openPi)
+                .addAction(android.R.drawable.ic_media_pause, "STOP", stopPi)
+                .build()
+            nm?.notify(901, n)
         } catch (_: Exception) {}
     }
 
