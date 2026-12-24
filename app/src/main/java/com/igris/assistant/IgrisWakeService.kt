@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -134,6 +135,18 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener {
         return START_STICKY
     }
 
+
+    private fun muteBeepStreams(mute: Boolean) {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val flag = if (mute) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, flag, 0)
+                am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, flag, 0)
+            }
+        } catch (_: Exception) {}
+    }
+
     private fun startListenOnce() {
         handler.post {
             if (!running) return@post
@@ -154,13 +167,13 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener {
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {}
                     override fun onError(error: Int) {
-                        if (running) handler.postDelayed({ startListenOnce() }, 1500L)
+                        if (running) handler.postDelayed({ startListenOnce() }, 2800L)
                     }
                     override fun onResults(results: Bundle?) {
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                         val now = System.currentTimeMillis()
                         val hit = matches.firstOrNull { WAKE_REGEX.containsMatchIn(it.lowercase(Locale.ROOT)) }
-                        var delayMs = 1200L
+                        var delayMs = 2800L
                         if (hit != null) {
                             val spoken = hit.lowercase(Locale.ROOT).trim()
                             val rest = spoken.replace(WAKE_REGEX, " ")
@@ -196,9 +209,12 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             }
             try {
+                muteBeepStreams(true)
                 recognizer?.startListening(recIntent)
+                handler.postDelayed({ muteBeepStreams(false) }, 900L)
             } catch (_: Exception) {
                 if (running) handler.postDelayed({ startListenOnce() }, 1600L)
             }
@@ -261,6 +277,7 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener {
         try { recognizer?.destroy() } catch (_: Exception) {}
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
+        muteBeepStreams(false)
         super.onDestroy()
     }
 }
