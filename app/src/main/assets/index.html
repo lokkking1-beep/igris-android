@@ -2407,20 +2407,22 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
         playSfx(ok ? "connect" : "stop");
         return true;
       }
-      const nameCall = raw.match(/^(?:call|dial)\s+([a-zA-Z ]{2,25})$/i)
-        || raw.match(/^([a-zA-Z ]{2,25})\s+ko\s+call\s+(?:karo|lagao)$/i);
+      const nameCall = raw.match(/^(?:call|dial|phone\s+lagao)\s+([a-zA-Z0-9 ._-]{2,25})$/i)
+        || raw.match(/^([a-zA-Z0-9 ._-]{2,25})\s+(?:ko|pe|par)\s+(?:call|phone)\s*(?:karo|lagao|laga\s*do|mila\s*do)?$/i);
       if (nameCall && !/(?:uthao|attend|receive|kaat|cut|band|end|pick)/i.test(nameCall[1])) {
         const who = nameCall[1].trim();
-        let msg = `"${who}" ko call karne ke liye phone number bolo (jaise: call 9876543210), ya Phone app khol kar number choose karo.`;
-        if (window.IgrisNative && typeof window.IgrisNative.openApp === "function") {
-          window.IgrisNative.openApp("phone");
-          msg = `Phone app khol diya! "${who}" ko directly dial karne ke liye number bolo (jaise: call 9876543210).`;
+        let msg = `"${who}" ko call lagane ke liye Contacts permission aur mobile APK chahiye.`;
+        let ok = false;
+        if (window.IgrisNative && typeof window.IgrisNative.callContact === "function") {
+          msg = window.IgrisNative.callContact(who);
+          ok = String(msg).startsWith("OK:");
         }
         addMessage("assistant", msg, {
           agent: "phone",
-          toolLogs: [{ tool: "phone.call_contact", input: { who }, result: "opened_phone", ok: true, ms: 15 }]
+          toolLogs: [{ tool: "phone.call_contact", input: { who }, result: msg, ok, ms: 25 }]
         });
-        speak(msg);
+        playSfx(ok ? "connect" : "stop");
+        if (!ok) speak(msg);
         return true;
       }
 

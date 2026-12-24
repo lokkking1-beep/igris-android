@@ -918,16 +918,78 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         @JavascriptInterface
         fun openDialer(number: String): String {
+            return placeDirectCall(number, number)
+        }
+
+        private fun placeDirectCall(number: String, displayLabel: String): String {
             return try {
                 val clean = number.replace(Regex("[^0-9+#*]"), "")
-                if (clean.isBlank()) return "ERR: Valid phone number do"
-                val i = Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:$clean")).apply {
+                if (clean.isBlank()) return "ERR: Valid phone number nahi mila"
+                val hasCallPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+                    ctx, Manifest.permission.CALL_PHONE
+                ) == PackageManager.PERMISSION_GRANTED
+                val action = if (hasCallPerm) Intent.ACTION_CALL else Intent.ACTION_DIAL
+                val i = Intent(action, android.net.Uri.parse("tel:$clean")).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 ctx.startActivity(i)
-                "OK: Dialer me $clean open kar diya!"
+                if (hasCallPerm) {
+                    "OK: $displayLabel ($clean) ko call laga diya!"
+                } else {
+                    "OK: Dialer me $displayLabel ($clean) khol diya (direct call ke liye Phone permission ON karo)."
+                }
             } catch (e: Exception) {
-                "ERR: ${e.message}"
+                "ERR: Call fail (${e.message})"
+            }
+        }
+
+        @JavascriptInterface
+        fun callContact(contactName: String): String {
+            val q = contactName.trim()
+            if (q.isBlank()) return "ERR: Contact ka naam bolo"
+            val hasContactsPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+                ctx, Manifest.permission.READ_CONTACTS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasContactsPerm) {
+                return try {
+                    ctx.startActivity(Intent(Intent.ACTION_DIAL).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                    "ERR: Contacts permission OFF hai! Settings → Apps → IGRIS → Permissions → Contacts ON karo."
+                } catch (_: Exception) {
+                    "ERR: Contacts permission OFF hai! Settings me jaakar ON karo."
+                }
+            }
+            return try {
+                val cr = ctx.contentResolver
+                val uri = android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+                val proj = arrayOf(
+                    android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
+                )
+                val sel = "${android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?"
+                val args = arrayOf("%$q%")
+                cr.query(uri, proj, sel, args, null)?.use { c ->
+                    var bestName = ""
+                    var bestNum = ""
+                    while (c.moveToNext()) {
+                        val name = c.getString(0) ?: continue
+                        val num = c.getString(1) ?: continue
+                        if (name.equals(q, ignoreCase = true)) {
+                            bestName = name
+                            bestNum = num
+                            break
+                        }
+                        if (bestNum.isBlank()) {
+                            bestName = name
+                            bestNum = num
+                        }
+                    }
+                    if (bestNum.isNotBlank()) {
+                        return placeDirectCall(bestNum, bestName)
+                    }
+                }
+                "ERR: '$q' contacts me nahi mila. Sahi naam ya direct number bolo!"
+            } catch (e: Exception) {
+                "ERR: Contact search fail (${e.message})"
             }
         }
 
