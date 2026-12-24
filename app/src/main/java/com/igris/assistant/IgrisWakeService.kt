@@ -172,6 +172,91 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
         }
     }
 
+
+    private fun tryExecuteOfflineAction(spoken: String): String? {
+        val s = spoken.lowercase(Locale.ROOT).trim()
+        if (Regex("\\b(torch|flash|flashlight|light)\\b").containsMatchIn(s)) {
+            val turnOff = Regex("\\b(off|band|close|stop)\\b").containsMatchIn(s)
+            return try {
+                val cm = getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+                val id = cm.cameraIdList.firstOrNull {
+                    cm.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                }
+                if (id != null) {
+                    cm.setTorchMode(id, !turnOff)
+                    if (turnOff) "Torch band kar di boss." else "Torch chalu kar di boss."
+                } else null
+            } catch (_: Exception) { null }
+        }
+        if (Regex("\\b(battery|charge|charging)\\b").containsMatchIn(s)) {
+            return try {
+                val bm = getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
+                val pct = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                "Battery abhi $pct percent hai boss."
+            } catch (_: Exception) { null }
+        }
+        if (Regex("\\b(time|samay|clock|baje)\\b").containsMatchIn(s)) {
+            val sdf = java.text.SimpleDateFormat("h:mm a", Locale("en", "IN"))
+            return "Abhi ${sdf.format(java.util.Date())} ho rahe hain boss."
+        }
+        if (Regex("\\b(date|day|tarikh|today)\\b").containsMatchIn(s)) {
+            val sdf = java.text.SimpleDateFormat("EEEE, d MMMM yyyy", Locale("en", "IN"))
+            return "Aaj ${sdf.format(java.util.Date())} hai boss."
+        }
+        if (Regex("\\b(volume|sound|awaaz|mute)\\b").containsMatchIn(s)) {
+            return try {
+                val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                when {
+                    Regex("\\b(mute|silent|chup)\\b").containsMatchIn(s) -> {
+                        am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_MUTE, 0)
+                        "Media mute kar diya boss."
+                    }
+                    Regex("\\b(up|high|full|badhao|increase|louder|loud)\\b").containsMatchIn(s) -> {
+                        am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI)
+                        am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, 0)
+                        "Volume badha diya boss."
+                    }
+                    Regex("\\b(down|low|kam|decrease|quieter)\\b").containsMatchIn(s) -> {
+                        am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
+                        am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, 0)
+                        "Volume kam kar diya boss."
+                    }
+                    else -> null
+                }
+            } catch (_: Exception) { null }
+        }
+        val apps = mapOf(
+            "whatsapp" to "com.whatsapp",
+            "youtube" to "com.google.android.youtube",
+            "instagram" to "com.instagram.android",
+            "chrome" to "com.android.chrome",
+            "gmail" to "com.google.android.gm",
+            "maps" to "com.google.android.apps.maps",
+            "camera" to "com.android.camera2"
+        )
+        if (Regex("\\b(open|start|launch|kholo|chalu)\\b").containsMatchIn(s)) {
+            for ((name, pkg) in apps) {
+                if (s.contains(name)) {
+                    return try {
+                        val li = packageManager.getLaunchIntentForPackage(pkg)
+                        if (li != null) {
+                            li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(li)
+                            "$name khol raha hoon boss."
+                        } else null
+                    } catch (_: Exception) { null }
+                }
+            }
+            if (s.contains("setting")) {
+                return try {
+                    startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    "Settings khol di boss."
+                } catch (_: Exception) { null }
+            }
+        }
+        return null
+    }
+
     private fun handleHeardText(text: String, isFinal: Boolean) {
         if (!running || isSpeaking) return
         val spoken = text.lowercase(Locale.ROOT).trim()
@@ -190,14 +275,14 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
             } else if (isFinal) {
                 lastTriggerMs = now
                 awaitingCommandUntil = 0L
-                speakFromService("Samajh gaya boss, kar raha hoon.")
-                wakeAndLaunchIgris(spoken)
+                val direct = tryExecuteOfflineAction(rest)
+                if (direct != null) { speakFromService(direct) } else { speakFromService("Samajh gaya boss, kar raha hoon."); wakeAndLaunchIgris(spoken) }
             }
         } else if (isFinal && now < awaitingCommandUntil && now - lastTriggerMs > 1800L) {
             lastTriggerMs = now
             awaitingCommandUntil = 0L
-            speakFromService("Theek hai boss, kar raha hoon.")
-            wakeAndLaunchIgris("igris $spoken")
+            val direct = tryExecuteOfflineAction(spoken)
+            if (direct != null) { speakFromService(direct) } else { speakFromService("Theek hai boss, kar raha hoon."); wakeAndLaunchIgris("igris $spoken") }
         }
     }
 
