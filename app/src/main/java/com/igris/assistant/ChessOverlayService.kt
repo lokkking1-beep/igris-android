@@ -36,7 +36,10 @@ class ChessOverlayService : Service() {
 
         fun start(ctx: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(ctx)) {
-                Toast.makeText(ctx, "Allow 'Display over other apps' for IGRIS!", Toast.LENGTH_LONG).show()
+                Toast.makeText(ctx, "Turn ON 'Allow display over other apps' for IGRIS!", Toast.LENGTH_LONG).show()
+                val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + ctx.packageName))
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(i)
                 return
             }
             ctx.startService(Intent(ctx, ChessOverlayService::class.java))
