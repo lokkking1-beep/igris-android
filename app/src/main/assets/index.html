@@ -1880,7 +1880,7 @@
 
     function stripWakeWord(text) {
       const ww = (state.wakeWord || "igris").trim().toLowerCase();
-      const variants = [ww, "igrees", "egres", "eagres", "igras"].map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+      const variants = [ww, "igrees", "egres", "eagres", "igras", "egris", "iris", "igress", "aigris", "hi gris", "i guess", "agree"].map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
       const re = new RegExp("^(?:hey\\s+|ok\\s+|hello\\s+)?(?:" + variants.join("|") + ")[,\\s:;-]*", "i");
       return { matched: re.test(text.trim()), clean: text.trim().replace(re, "").trim() };
     }
@@ -3613,6 +3613,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     window.onNativeWakeHeard = (spoken) => {
       const txt = String(spoken || "").trim();
       if (!txt) return;
+      showToast("Suna: " + txt);
       const ww = stripWakeWord(txt);
       if (ww.matched) {
         playSfx("wake");
@@ -3628,7 +3629,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       } else if (awaitCmd && txt.length > 1) {
         awaitCmd = false;
         handleSend(txt);
-      } else if (/^(?:call|dial|phone|कॉल|फोन|open|torch|flashlight|whatsapp|message|sms|text|telegram)\b/i.test(txt)) {
+      } else if (/(?:call|dial|phone|कॉल|फोन|whatsapp|message|msg|sms|text|मैसेज|open|kholo|khol|खोलो|launch|torch|flashlight|light|टॉर्च|alarm|timer|volume|youtube|google|maps|battery|brief|time)/i.test(txt)) {
         // Direct hands-free action command even if wake word was missed!
         handleSend(txt);
       }
