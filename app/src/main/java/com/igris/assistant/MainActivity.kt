@@ -695,5 +695,121 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         @JavascriptInterface
         fun stopAutopilot() { IgrisAccessibilityService.stopRequested = true }
+
+        @JavascriptInterface
+        fun setAlarm(hour: Int, minute: Int, label: String): String {
+            return try {
+                val i = Intent(android.provider.AlarmClock.ACTION_SET_ALARM).apply {
+                    putExtra(android.provider.AlarmClock.EXTRA_HOUR, hour.coerceIn(0, 23))
+                    putExtra(android.provider.AlarmClock.EXTRA_MINUTES, minute.coerceIn(0, 59))
+                    putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, label.ifBlank { "Igris Alarm" })
+                    putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(i)
+                val hh = hour.coerceIn(0, 23).toString().padStart(2, '0')
+                val mm = minute.coerceIn(0, 59).toString().padStart(2, '0')
+                "OK: Alarm $hh:$mm set kar diya!"
+            } catch (e: Exception) {
+                "ERR: Alarm set nahi hua (${e.message})"
+            }
+        }
+
+        @JavascriptInterface
+        fun setTimer(seconds: Int, label: String): String {
+            return try {
+                val secs = seconds.coerceAtLeast(1)
+                val i = Intent(android.provider.AlarmClock.ACTION_SET_TIMER).apply {
+                    putExtra(android.provider.AlarmClock.EXTRA_LENGTH, secs)
+                    putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, label.ifBlank { "Igris Timer" })
+                    putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(i)
+                "OK: Timer ${secs}s start kar diya!"
+            } catch (e: Exception) {
+                "ERR: Timer set nahi hua (${e.message})"
+            }
+        }
+
+        @JavascriptInterface
+        fun openDialer(number: String): String {
+            return try {
+                val clean = number.replace(Regex("[^0-9+#*]"), "")
+                if (clean.isBlank()) return "ERR: Valid phone number do"
+                val i = Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:$clean")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(i)
+                "OK: Dialer me $clean open kar diya!"
+            } catch (e: Exception) {
+                "ERR: ${e.message}"
+            }
+        }
+
+        @JavascriptInterface
+        fun playYouTube(query: String): String {
+            return try {
+                val enc = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+                val url = "https://www.youtube.com/results?search_query=$enc"
+                val i = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).apply {
+                    setPackage("com.google.android.youtube")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                try {
+                    ctx.startActivity(i)
+                } catch (_: Exception) {
+                    val fb = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    ctx.startActivity(fb)
+                }
+                "OK: YouTube par '$query' search kar diya!"
+            } catch (e: Exception) {
+                "ERR: ${e.message}"
+            }
+        }
+
+        @JavascriptInterface
+        fun searchGoogle(query: String): String {
+            return try {
+                val enc = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+                val url = "https://www.google.com/search?q=$enc"
+                val i = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(i)
+                "OK: Google par '$query' search kar diya!"
+            } catch (e: Exception) {
+                "ERR: ${e.message}"
+            }
+        }
+
+        @JavascriptInterface
+        fun openWhatsAppSend(text: String): String {
+            return try {
+                val i = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, text)
+                    setPackage("com.whatsapp")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(i)
+                "OK: WhatsApp share open kar diya — contact choose karo!"
+            } catch (e: Exception) {
+                "ERR: WhatsApp nahi mila (${e.message})"
+            }
+        }
+
+        @JavascriptInterface
+        fun getBatteryPercent(): Int {
+            return try {
+                val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
+                bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            } catch (_: Exception) {
+                -1
+            }
+        }
+
     }
 }
