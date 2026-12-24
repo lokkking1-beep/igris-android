@@ -83,7 +83,6 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-
     private fun pickDeepMaleVoice(locale: Locale) {
         try {
             val voices = tts?.voices ?: return
@@ -188,6 +187,21 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener {
                         }
                         if (running) handler.postDelayed({ startListenOnce() }, delayMs)
                     }
+                    override fun onPartialResults(partialResults: Bundle?) {}
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+            }
+            val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
+            }
+            try {
+                recognizer?.startListening(recIntent)
+            } catch (_: Exception) {
+                if (running) handler.postDelayed({ startListenOnce() }, 1600L)
+            }
         }
     }
 
