@@ -473,6 +473,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         sendJs("window.onNativeVoiceState && window.onNativeVoiceState('thinking');")
                     }
                     override fun onError(error: Int) {
+                sendJs("window.igrisLog && window.igrisLog('MIC','android onError=$error','error');")
                         if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
                             error == SpeechRecognizer.ERROR_CLIENT ||
                             error == SpeechRecognizer.ERROR_AUDIO ||
@@ -588,6 +589,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {}
                     override fun onError(error: Int) {
+                sendJs("window.igrisLog && window.igrisLog('MIC','android onError=$error','error');")
                         if (!wakeLoopActive) return
                         // Normal silence/no-match errors: silently restart loop!
                         if (error == SpeechRecognizer.ERROR_NO_MATCH ||
@@ -768,6 +770,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             sendJs("window.onIgrisMicState && window.onIgrisMicState('processing', 'Samajh raha hoon...');")
                         }
                         override fun onError(error: Int) {
+                sendJs("window.igrisLog && window.igrisLog('MIC','android onError=$error','error');")
                             val label = when (error) {
                                 3 -> "Mic audio err"
                                 6 -> "Timeout"
@@ -959,6 +962,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         @JavascriptInterface
         fun fetchRssNews(id: String, feedUrl: String) {
+            sendJs("window.igrisLog && window.igrisLog('NEWS','fetchRssNews start','info');")
             Thread {
                 // News fallback chain: requested feed -> Google News IN -> Times of India
                 val candidates = listOf(
