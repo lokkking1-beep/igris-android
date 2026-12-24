@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -17,18 +18,31 @@ import android.os.PowerManager
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import java.util.Locale
+import kotlin.random.Random
 
-class IgrisWakeService : Service() {
+class IgrisWakeService : Service(), TextToSpeech.OnInitListener {
     companion object {
         const val CHANNEL_ID = "igris_wake_channel"
         const val ACTION_STOP = "com.igris.assistant.STOP_WAKE"
         private val WAKE_REGEX = Regex("(?<![a-z])(arise|arice|arize|a rise|igris|igrees|egres|egris|igress|aigris|hi gris)(?![a-z])")
+        private val WAKE_REPLIES = listOf(
+            "Haan boss, sun raha hoon! Bolo kya karna hai?",
+            "Active hoon bhai, hukm karo!",
+            "Online hoon boss, poora focus tum par hai.",
+            "Jee boss, IGRIS haazir hai!",
+            "Arise mode ON! Batao kya kaam hai?",
+            "Sun raha hoon boss, command do."
+        )
     }
 
     private var recognizer: SpeechRecognizer? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
     private val handler = Handler(Looper.getMainLooper())
     private var running = false
+    private var isSpeaking = false
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -40,6 +54,42 @@ class IgrisWakeService : Service() {
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Igris::WakeMicLock").apply {
             setReferenceCounted(false)
         }
+        try {
+            tts = TextToSpeech(this, this)
+        } catch (_: Exception) {}
+    }
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            try {
+                val res = tts?.setLanguage(Locale("hi", "IN"))
+                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    tts?.setLanguage(Locale("en", "IN"))
+                }
+                tts?.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                tts?.setPitch(0.88f)
+                tts?.setSpeechRate(0.98f)
+                ttsReady = true
+            } catch (_: Exception) {
+                ttsReady = true
+            }
+        }
+    }
+
+    private fun speakFromService(text: String) {
+        if (text.isBlank()) return
+        isSpeaking = true
+        try {
+            if (ttsReady && tts != null) {
+                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "igris_svc_tts")
+            }
+        } catch (_: Exception) {}
+        handler.postDelayed({ isSpeaking = false }, 3500L)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -57,7 +107,10 @@ class IgrisWakeService : Service() {
         try { wakeLock?.acquire(60 * 60 * 1000L) } catch (_: Exception) {}
         if (!running) {
             running = true
-            startListenOnce()
+            handler.postDelayed({
+                speakFromService("IGRIS wake word active. Arise ya Igris bolo.")
+            }, 900L)
+            handler.postDelayed({ startListenOnce() }, 3500L)
         }
         return START_STICKY
     }
@@ -65,6 +118,10 @@ class IgrisWakeService : Service() {
     private fun startListenOnce() {
         handler.post {
             if (!running) return@post
+            if (isSpeaking) {
+                handler.postDelayed({ startListenOnce() }, 1200L)
+                return@post
+            }
             try { recognizer?.destroy() } catch (_: Exception) {}
             if (!SpeechRecognizer.isRecognitionAvailable(this)) {
                 stopSelf()
@@ -78,19 +135,26 @@ class IgrisWakeService : Service() {
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {}
                     override fun onError(error: Int) {
-                        if (running) handler.postDelayed({ startListenOnce() }, 1400L)
+                        if (running) handler.postDelayed({ startListenOnce() }, 1500L)
                     }
                     override fun onResults(results: Bundle?) {
-                        val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()?.lowercase(Locale.ROOT) ?: ""
+                        val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                         var woke = false
-                        if (best.isNotBlank() && WAKE_REGEX.containsMatchIn(best)) {
+                        val hit = matches.firstOrNull { WAKE_REGEX.containsMatchIn(it.lowercase(Locale.ROOT)) }
+                        if (hit != null) {
                             woke = true
-                            val rest = best.replace(WAKE_REGEX, " ")
+                            val spoken = hit.lowercase(Locale.ROOT).trim()
+                            val rest = spoken.replace(WAKE_REGEX, " ")
                                 .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
-                            wakeAndLaunchIgris(best)
+                            if (rest.isEmpty()) {
+                                val reply = WAKE_REPLIES[Random.nextInt(WAKE_REPLIES.size)]
+                                speakFromService(reply)
+                            } else {
+                                speakFromService("Sun liya boss! Execute kar raha hoon.")
+                            }
+                            wakeAndLaunchIgris(spoken)
                         }
-                        if (running) handler.postDelayed({ startListenOnce() }, if (woke) 8000L else 1200L)
+                        if (running) handler.postDelayed({ startListenOnce() }, if (woke) 5500L else 1200L)
                     }
                     override fun onPartialResults(partialResults: Bundle?) {}
                     override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -99,6 +163,7 @@ class IgrisWakeService : Service() {
             val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
             }
             try {
@@ -109,7 +174,7 @@ class IgrisWakeService : Service() {
         }
     }
 
-    private fun wakeAndLaunchIgris(commandText: String = "") {
+    private fun wakeAndLaunchIgris(commandText: String) {
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             @Suppress("DEPRECATION")
@@ -121,7 +186,7 @@ class IgrisWakeService : Service() {
             val launch = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 putExtra("from_wake_word", true)
-                if (commandText.isNotEmpty()) putExtra("wake_text", commandText)
+                putExtra("wake_text", commandText)
             }
             startActivity(launch)
         } catch (_: Exception) {}
@@ -151,8 +216,8 @@ class IgrisWakeService : Service() {
             Notification.Builder(this)
         }
         return builder
-            .setContentTitle("IGRIS listening for \"arise\"")
-            .setContentText("Hands-free active · Tap STOP to save battery")
+            .setContentTitle("IGRIS listening for \"arise\" / \"igris\"")
+            .setContentText("Hands-free voice active · Tap STOP to save battery")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openPi)
             .addAction(android.R.drawable.ic_media_pause, "STOP", stopPi)
@@ -163,6 +228,7 @@ class IgrisWakeService : Service() {
         running = false
         handler.removeCallbacksAndMessages(null)
         try { recognizer?.destroy() } catch (_: Exception) {}
+        try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
         super.onDestroy()
     }
