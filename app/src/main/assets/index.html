@@ -2454,14 +2454,14 @@ body:not(.igris-off){transition:filter .8s ease}`;
       const s = String(raw || "").trim();
       const l = s.toLowerCase();
       // Time / Date
-      if (/(?:time kya|kitne baje|samay kya|what time|current time)/i.test(l)) {
+      if (/(?:time kya|kitne baje|samay kya|what time|current time|समय|टाइम|कितने बजे)/i.test(l)) {
         const t = new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
         const msg = `Abhi ${t} ho rahe hain boss.`;
         addMessage("assistant", msg, { agent: "auto", toolLogs: [{ tool: "clock.time", input: {}, result: t, ok: true, ms: 1 }] });
         speak(msg);
         return true;
       }
-      if (/(?:date kya|aaj ki tarikh|aaj kaun sa din|what date|today date)/i.test(l)) {
+      if (/(?:date kya|aaj ki tarikh|aaj kaun sa din|what date|today date|तारीख|आज कौन सा दिन)/i.test(l)) {
         const d = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
         const msg = `Aaj ${d} hai boss.`;
         addMessage("assistant", msg, { agent: "auto", toolLogs: [{ tool: "clock.date", input: {}, result: d, ok: true, ms: 1 }] });
@@ -2469,12 +2469,12 @@ body:not(.igris-off){transition:filter .8s ease}`;
         return true;
       }
       // System settings shortcuts
-      if (/(?:wifi|wi-fi)\s*(?:setting|kholo|open)/i.test(l)) {
+      if (/(?:wifi|wi-fi|वाईफाई)\s*(?:setting|kholo|open|सेटिंग|खोलो)/i.test(l)) {
         window.IgrisNative?.openSystemSetting?.("wifi");
         const msg = "Wi-Fi settings khol raha hoon boss.";
         addMessage("assistant", msg, { agent: "phone" }); speak(msg); return true;
       }
-      if (/bluetooth\s*(?:setting|kholo|open)/i.test(l)) {
+      if (/(?:bluetooth|ब्लूटूथ)\s*(?:setting|kholo|open|सेटिंग|खोलो)/i.test(l)) {
         window.IgrisNative?.openSystemSetting?.("bluetooth");
         const msg = "Bluetooth settings khol raha hoon boss.";
         addMessage("assistant", msg, { agent: "phone" }); speak(msg); return true;
@@ -2485,7 +2485,7 @@ body:not(.igris-off){transition:filter .8s ease}`;
         addMessage("assistant", msg, { agent: "phone" }); speak(msg); return true;
       }
       // Gmail open / compose
-      if (/(?:gmail|email|mail)\s*(?:kholo|open|check|padho)/i.test(l)) {
+      if (/(?:gmail|email|mail|जीमेल|ईमेल)\s*(?:kholo|open|check|padho|खोलो|चेक|पढ़ो)?/i.test(l)) {
         if (window.IgrisNative?.openApp) window.IgrisNative.openApp("gmail");
         const msg = "Gmail khol raha hoon boss. Andar ke private emails automatic padhne ke liye notification reader ya OAuth chahiye.";
         addMessage("assistant", msg, { agent: "phone" }); speak("Gmail khol raha hoon boss."); return true;
@@ -2498,7 +2498,7 @@ body:not(.igris-off){transition:filter .8s ease}`;
         addMessage("assistant", msg, { agent: "phone" }); speak(msg); return true;
       }
       // Morning Briefing
-      if (/(?:morning brief|aaj ka brief|daily brief|brief do|subah ka brief)/i.test(l)) {
+      if (/(?:morning brief|aaj ka brief|daily brief|brief do|subah ka brief|मॉर्निंग ब्रीफ|ब्रीफ)/i.test(l)) {
         const t = new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
         const bat = (window.IgrisNative?.getBatteryPercent) ? window.IgrisNative.getBatteryPercent() : "?";
         const news = await getLiveNews("top");
@@ -2509,9 +2509,9 @@ body:not(.igris-off){transition:filter .8s ease}`;
         return true;
       }
       // Live News
-      if (/(?:\bnews\b|khabar|samachar|headlines?)/i.test(l)) {
+      if (/(?:\bnews\b|khabar|samachar|headlines?|न्यूज़|न्यूज|खबर|समाचार)/i.test(l)) {
         let topic = "top";
-        if (/hindi|khabar|samachar/i.test(l)) topic = "hindi";
+        if (/hindi|khabar|samachar|न्यूज़|न्यूज|खबर|समाचार/i.test(l)) topic = "hindi";
         else if (/tech|ai|mobile|gadget/i.test(l)) topic = "tech";
         else if (/sport|cricket|ipl|match/i.test(l)) topic = "sports";
         else if (/business|market|share|stock/i.test(l)) topic = "business";
@@ -3676,7 +3676,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 
     async function executeSingleCommand(rawInput, isBatch = false) {
       // topPriorityNewsV81: handle live news, brief, time, date, Gmail before anything else
-      if (typeof handleV70Superpowers === "function" && /(?:\bnews\b|khabar|samachar|headlines?|morning brief|aaj ka brief|daily brief|time kya|kitne baje|date kya|aaj ki tarikh|gmail|wifi setting|bluetooth setting)/i.test(String(rawInput || ""))) {
+      if (typeof handleV70Superpowers === "function" && /(?:\bnews\b|khabar|samachar|headlines?|न्यूज़|न्यूज|खबर|समाचार|morning brief|aaj ka brief|daily brief|ब्रीफ|time kya|kitne baje|समय|टाइम|कितने बजे|date kya|aaj ki tarikh|तारीख|gmail|जीमेल|ईमेल|wifi setting|वाईफाई|bluetooth setting|ब्लूटूथ)/i.test(String(rawInput || ""))) {
         if (await handleV70Superpowers(rawInput)) return;
       }
 
