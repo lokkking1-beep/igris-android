@@ -3039,7 +3039,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       return chooseFresh([
         `Suna maine "${rawText}" — waise ispe tera kya plan hai ${buddy}?`,
         `Oho, "${rawText}" par baat ho rahi hai! Thoda aur detail bata, sunne me maza aa raha hai.`,
-        `Point sahi hai tera ${buddy}. Agar chahe to "auto learn ${topicHint}" bol de, main internet se pakki jaankari nikal launga.`,
+        `Point sahi hai tera ${buddy}. Thoda aur short naam bolo (jaise sirf ek word topic), main turant internet se poori jaankari nikal launga.`,
         `Accha interesting baat boli tune! Waise kya mujhe yeh yaad rakhna chahiye? ("yad rakh ..." bol dena).`,
         `Haan ${buddy}, samajh raha hoon main. Aur bata, koi app kholun ya iske baare me aur search karun?`,
         `Mast topic pakda hai tune! Seedha bata — solution chahiye ya bas thodi chill baat karni hai?`
@@ -3418,7 +3418,12 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 
       // 10.5) ALWAYS-ON AUTO-LEARN: Automatically learn any new topic/question from the internet & save to memory!
       if (state.alwaysAutoLearn && !isCasualSmallTalk(raw)) {
-        const cleanTopic = raw.replace(/^(?:what is|who is|tell me about|explain|about|kya hai|kaun hai|batao|meaning of)\s+/i, "").replace(/[?!.]+$/, "").trim();
+        const cleanTopic = raw
+          .replace(/^(?:mujhe|zara|bhai|yaar|please|plz)\s+/i, "")
+          .replace(/^(?:what\s+is|what\s+are|who\s+is|who\s+was|tell\s+me\s+about|explain|define|about|meaning\s+of|info\s+on|details\s+of|kya\s+hai|kaun\s+hai|batao)\s+/i, "")
+          .replace(/\s*(?:ke\s+baa?re?\s+mei?n?\s*(?:batao|bata|bataiye|samjhao|jaankari|jankari|detail)?|ke\s+baa?re?\s+mei?n?|kya\s+hot[aei]\s*(?:hai|hain)?|kaun\s+(?:hai|tha|thi|the|hain)|ka\s+matlab\s*(?:kya\s+hai)?|ki\s+(?:jaankari|jankari|detail|details|paribhasha)\s*(?:do|batao|de)?|kise\s+kehte\s*(?:hai|hain)?|samjhao|batao|bata|kya\s+hai)$/i, "")
+          .replace(/[?!.]+$/, "")
+          .trim();
         const memHit = (typeof recallKnowledge === "function") ? recallKnowledge(cleanTopic) : null;
         if (memHit) {
           const reply = `${memHit.topic}: ${memHit.summary}`;
