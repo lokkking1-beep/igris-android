@@ -4134,9 +4134,9 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
             addMessage("assistant", `${bestInfo.text}
 [${label}]`, { agent: "research", toolLogs: [{ tool: "research.multi", input: { q: cleanSearchQuery(raw) }, result: label, ok: true, ms: 1 }] });
             speak(bestInfo.text.slice(0, 220));
-            return done();
+            return (typeof done === "function" ? done() : undefined);
           }
-        } catch (_) {}
+        } catch (e) { try { addMessage("assistant", "Search error: " + e.message, { agent: "research" }); } catch (__) {} }
       }
 
       // 11) Human Hinglish Conversational Brain (replies naturally like a friend even without API key!)

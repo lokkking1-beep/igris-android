@@ -890,7 +890,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     if (title.length > 20) arr.put(JSONObject().put("src", "news").put("text", "Latest news: $title"))
                 } catch (_: Exception) {}
                 val out = arr.toString()
+                val cnt = arr.length()
                 act.runOnUiThread {
+                    Toast.makeText(act, if (cnt > 0) "Info found ($cnt) for: $q" else "No web info for: $q", Toast.LENGTH_SHORT).show()
                     act.sendJs("window.onSmartSearch && window.onSmartSearch(${JSONObject.quote(id)}, ${JSONObject.quote(out)});")
                 }
             }.start()
