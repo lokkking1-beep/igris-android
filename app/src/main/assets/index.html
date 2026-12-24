@@ -948,7 +948,7 @@
         <button class="chip" data-cmd="convert 10 km to miles">unit convert</button>
         <button class="chip" data-cmd="joke sunao">joke & masti</button>
         <button class="chip" data-cmd="whatsapp kholo">open whatsapp</button>
-        <button class="chip" data-cmd="auto learn artificial intelligence">auto learn AI</button>
+        <button class="chip" data-cmd="always auto learn" style="border-color:#22c55e;color:#86efac;">Auto-Learn: ON</button>
         <button class="chip" data-cmd="what have you learned">my knowledge</button>
         <button class="chip" data-cmd="wiki Nikola Tesla">wiki search</button>
         <button class="chip" data-cmd="make me a tip calculator">build app</button>
@@ -2909,6 +2909,17 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       return false;
     }
 
+    // === IGRIS v38 ALWAYS-ON AUTO-LEARN MODE ===
+    if (typeof state !== "undefined" && state.alwaysAutoLearn === undefined) {
+      const savedAL = storage.get("igris_always_autolearn", null);
+      state.alwaysAutoLearn = savedAL === null ? true : Boolean(savedAL);
+    }
+    function isCasualSmallTalk(q) {
+      const low = String(q || "").toLowerCase().trim();
+      if (low.length < 3) return true;
+      return /^(?:hi|hello|hey|yo|namaste|ok|okay|thik|theek|sahi|acha|achha|nice|mast|op|cool|badhiya|thanks|thank you|thx|shukriya|dhanyawad|haan|ha|yes|nahi|nope|na|bye|good night|good morning)\b/i.test(low)
+        || /(?:bhook|khana|dinner|lunch|breakfast|maggi|pizza|chai|coffee|mood off|sad|udaas|tension|stress|pareshan|motivation|himmat|haar|lazy|alas|bor|kya kar raha|kya chal raha|what are you doing|aur bata|naam kya|who are you|kaun ho|apna intro|joke|chutkula|hasao|shayari|roast|masti)/i.test(low);
+    }
     const _igrisLastReplies = [];
     function chooseFresh(arr) {
       if (!arr || !arr.length) return "";
@@ -3048,6 +3059,23 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         speak(g); return;
       }
       if (ww.matched) raw = ww.clean;
+      if (/^(?:always\s+auto\s*learn|auto\s*learn\s+(?:on|hamesha|always)(?:\s+rakho)?)$/i.test(raw)) {
+        state.alwaysAutoLearn = true;
+        storage.set("igris_always_autolearn", true);
+        addMessage("assistant", "Auto-Learn hamesha ke liye ON kar diya hai bhai! Ab jo bhi naya topic puchhoge, main khud seekh kar memory me save karunga.", {
+          agent: "research", toolLogs: [{ tool: "knowledge.mode", input: { alwaysAutoLearn: true }, result: "ON", ok: true, ms: 1 }]
+        });
+        speak("Auto learn hamesha ke liye chalu kar diya hai bhai.");
+        return;
+      }
+      if (/^auto\s*learn\s+off$/i.test(raw)) {
+        state.alwaysAutoLearn = false;
+        storage.set("igris_always_autolearn", false);
+        addMessage("assistant", "Auto-Learn pause kar diya hai. Wapas chalu karne ke liye bolo: auto learn on.", {
+          agent: "research", toolLogs: [{ tool: "knowledge.mode", input: { alwaysAutoLearn: false }, result: "OFF", ok: true, ms: 1 }]
+        });
+        return;
+      }
       if (await handleAutoLearnIntercept(raw)) return;
 
       // 0.0) FAST REAL TASKS: Hinglish hardware/volume/timer FIRST (prevents "torch chalu karo" from opening an app!)
@@ -3386,6 +3414,33 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           });
         }
         return done();
+      }
+
+      // 10.5) ALWAYS-ON AUTO-LEARN: Automatically learn any new topic/question from the internet & save to memory!
+      if (state.alwaysAutoLearn && !isCasualSmallTalk(raw)) {
+        const cleanTopic = raw.replace(/^(?:what is|who is|tell me about|explain|about|kya hai|kaun hai|batao|meaning of)\s+/i, "").replace(/[?!.]+$/, "").trim();
+        const memHit = (typeof recallKnowledge === "function") ? recallKnowledge(cleanTopic) : null;
+        if (memHit) {
+          const reply = `${memHit.topic}: ${memHit.summary}`;
+          addMessage("assistant", reply, {
+            agent: "research",
+            toolLogs: [{ tool: "memory.always_learn_recall", input: { topic: cleanTopic }, result: memHit.topic, ok: true, ms: 2 }]
+          });
+          speak(reply.slice(0, 220));
+          return done();
+        }
+        if (cleanTopic.length >= 3 && cleanTopic.split(/\s+/).length <= 6) {
+          const learned = await autoLearnFromInternet(cleanTopic);
+          if (cancelled) return stop();
+          if (learned && learned.ok) {
+            addMessage("assistant", `[Auto-Learn ON · Saved]\n${learned.text}`, {
+              agent: "research",
+              toolLogs: [{ tool: "knowledge.always_auto_learn", input: { topic: cleanTopic }, result: "saved_to_memory", ok: true, ms: 350 }]
+            });
+            speak(learned.speakText || learned.text.slice(0, 220));
+            return done();
+          }
+        }
       }
 
       // 11) Human Hinglish Conversational Brain (replies naturally like a friend even without API key!)
