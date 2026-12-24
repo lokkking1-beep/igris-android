@@ -1037,6 +1037,7 @@
     let audioCtx = null, analyser = null, freqData = null, micStream = null;
     let rotY = 0, rotX = 0.25, tClock = 0, coreLevel = 0, bassLevel = 0, midLevel = 0, highLevel = 0;
     let dragX = 0, dragY = 0, userTiltX = 0, userTiltY = 0, isDragging = false;
+    let activeIntroAudio = null;
     const shockwaves = [];
     const sparks = [];
     const coreHoloImg = new Image();
@@ -1233,7 +1234,7 @@
         tHigh = Math.min(1, s3 / ((freqData.length - third * 2) * 105));
       }
 
-      const introPlaying = typeof activeIntroAudio !== "undefined" && activeIntroAudio && !activeIntroAudio.paused;
+      const introPlaying = Boolean(activeIntroAudio && !activeIntroAudio.paused);
       const isSpeaking = introPlaying || (("speechSynthesis" in window) && window.speechSynthesis.speaking);
       vfxPulse *= 0.90;
       if (tBass + tMid + tHigh < 0.07) {
@@ -1438,7 +1439,7 @@
       cCtx.restore();
       requestAnimationFrame(animateCore);
     }
-    animateCore();
+    try { animateCore(); } catch (e) { console.error('Core anim err:', e); }
 
     drawWave();
 
@@ -1553,7 +1554,6 @@
     const audioCache = {};
     const audioGainNodes = {};
     const brokenAudioSrc = {};
-    let activeIntroAudio = null;
 
     function getSfxMultiplier() {
       const pct = Math.max(50, Math.min(300, Number(state.sfxVolume || 180)));
@@ -3014,12 +3014,12 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       requestAnimationFrame(animateMiniOrb);
     }
     applyOrbVisibility();
-    animateMiniOrb();
+    try { animateMiniOrb(); } catch (e) { console.error('Mini orb err:', e); }
 
     // Boot
     applyTheme();
     updateChrome();
-    addMessage("assistant", `IGRIS OS v17 BULLETPROOF AUDIO online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
+    addMessage("assistant", `IGRIS OS v18 FIXED & LIVE online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
       agent: "auto",
       toolLogs: [{ tool: "system.boot_v2", input: { wake: state.wakeWord }, result: "all_modules_ready", ok: true, ms: 5 }]
     });
