@@ -602,64 +602,107 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         @JavascriptInterface
         fun openApp(appName: String): String {
             val q = appName.trim().lowercase(Locale.ROOT)
+                .replace(Regex("\\b(app|application|ko|the)\\b"), "")
+                .trim()
             val known = mapOf(
                 "whatsapp" to "com.whatsapp",
+                "wa" to "com.whatsapp",
+                "whatsapp business" to "com.whatsapp.w4b",
                 "youtube" to "com.google.android.youtube",
+                "yt" to "com.google.android.youtube",
+                "youtube music" to "com.google.android.apps.youtube.music",
                 "instagram" to "com.instagram.android",
                 "insta" to "com.instagram.android",
                 "chrome" to "com.android.chrome",
+                "google" to "com.google.android.googlequicksearchbox",
                 "spotify" to "com.spotify.music",
                 "telegram" to "org.telegram.messenger",
                 "maps" to "com.google.android.apps.maps",
                 "google maps" to "com.google.android.apps.maps",
                 "gmail" to "com.google.android.gm",
                 "facebook" to "com.facebook.katana",
+                "fb" to "com.facebook.katana",
                 "snapchat" to "com.snapchat.android",
+                "snap" to "com.snapchat.android",
                 "netflix" to "com.netflix.mediaclient",
                 "flipkart" to "com.flipkart.android",
                 "amazon" to "in.amazon.mShop.android.shopping",
                 "paytm" to "net.one97.paytm",
                 "phonepe" to "com.phonepe.app",
                 "gpay" to "com.google.android.apps.nbu.paisa.user",
+                "google pay" to "com.google.android.apps.nbu.paisa.user",
                 "termux" to "com.termux",
                 "github" to "com.github.android",
+                "play store" to "com.android.vending",
+                "playstore" to "com.android.vending",
+                "photos" to "com.google.android.apps.photos",
+                "gallery" to "com.google.android.apps.photos",
+                "calendar" to "com.google.android.calendar",
+                "contacts" to "com.google.android.contacts",
+                "messages" to "com.google.android.apps.messaging",
+                "sms" to "com.google.android.apps.messaging",
+                "files" to "com.google.android.apps.nbu.files",
+                "calculator" to "com.google.android.calculator",
+                "calc" to "com.google.android.calculator",
+                "clock" to "com.google.android.deskclock",
+                "alarm" to "com.google.android.deskclock",
+                "notes" to "com.google.android.keep",
+                "keep" to "com.google.android.keep",
+                "drive" to "com.google.android.apps.docs",
                 "settings" to "com.android.settings"
             )
             return try {
-                if (q == "camera") {
+                if (q == "camera" || q == "cam") {
                     val cam = Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
                     }
                     ctx.startActivity(cam)
                     return "OK: Camera khol diya!"
                 }
-                if (q == "settings") {
+                if (q == "phone" || q == "dialer" || q == "call app") {
+                    val dial = Intent(Intent.ACTION_DIAL).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    ctx.startActivity(dial)
+                    return "OK: Phone dialer khol diya!"
+                }
+                if (q == "settings" || q == "setting") {
                     ctx.startActivity(Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
                     return "OK: Settings khol diya!"
                 }
                 val pm = ctx.packageManager
-                val pkg = known[q] ?: known.entries.firstOrNull { q.contains(it.key) }?.value
+                // 1) Try known package map first
+                val pkg = known[q] ?: known.entries.firstOrNull { q.contains(it.key) || it.key.contains(q) }?.value
                 if (pkg != null) {
                     val li = pm.getLaunchIntentForPackage(pkg)
                     if (li != null) {
-                        li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
                         ctx.startActivity(li)
                         return "OK: ${appName.trim()} khol diya!"
                     }
                 }
-                // Dynamic fallback: search installed launcher apps by name!
-                val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
-                val match = apps.firstOrNull { info ->
-                    val label = pm.getApplicationLabel(info).toString().lowercase(Locale.ROOT)
-                    label == q || label.contains(q)
+                // 2) Android 11+ safe launcher query: search ALL visible installed launcher apps by label or package!
+                val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+                    addCategory(Intent.CATEGORY_LAUNCHER)
                 }
-                if (match != null) {
-                    val li = pm.getLaunchIntentForPackage(match.packageName)
-                    if (li != null) {
-                        li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        ctx.startActivity(li)
-                        return "OK: ${pm.getApplicationLabel(match)} khol diya!"
+                val resolved = pm.queryIntentActivities(mainIntent, 0)
+                val exact = resolved.firstOrNull {
+                    it.loadLabel(pm).toString().trim().lowercase(Locale.ROOT) == q
+                } ?: resolved.firstOrNull {
+                    val lbl = it.loadLabel(pm).toString().trim().lowercase(Locale.ROOT)
+                    lbl.contains(q) || (q.length >= 4 && q.contains(lbl))
+                } ?: resolved.firstOrNull {
+                    it.activityInfo.packageName.lowercase(Locale.ROOT).contains(q)
+                }
+                if (exact != null) {
+                    val ai = exact.activityInfo
+                    val launch = Intent(Intent.ACTION_MAIN).apply {
+                        addCategory(Intent.CATEGORY_LAUNCHER)
+                        setClassName(ai.packageName, ai.name)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
                     }
+                    ctx.startActivity(launch)
+                    return "OK: ${exact.loadLabel(pm)} khol diya!"
                 }
                 "ERR: '$appName' phone me nahi mila"
             } catch (e: Exception) {
