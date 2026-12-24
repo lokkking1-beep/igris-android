@@ -782,6 +782,69 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
 
     class IgrisBridge(private val act: MainActivity) {
+
+        @JavascriptInterface
+        fun fetchRssNews(id: String, feedUrl: String) {
+            Thread {
+                val resultJson = try {
+                    val conn = (java.net.URL(feedUrl).openConnection() as java.net.HttpURLConnection).apply {
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                        setRequestProperty("User-Agent", "Mozilla/5.0")
+                    }
+                    val xml = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    conn.disconnect()
+                    val items = Regex("<item>([\\s\\S]*?)</item>").findAll(xml).take(5).map { im ->
+                        val block = im.groupValues[1]
+                        val title = Regex("<title><!\\[CDATA\\[([\\s\\S]*?)\\]\\]></title>|<title>([\\s\\S]*?)</title>")
+                            .find(block)?.let { it.groupValues[1].ifBlank { it.groupValues[2] } }.orEmpty()
+                            .replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").trim()
+                        title
+                    }.filter { it.isNotBlank() }.toList()
+                    org.json.JSONArray(items).toString()
+                } catch (_: Exception) { "[]" }
+                act.runOnUiThread {
+                    act.sendJs("window.onRssNews && window.onRssNews(${JSONObject.quote(id)}, ${JSONObject.quote(resultJson)});")
+                }
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun openEmailCompose(toAddr: String, subject: String, body: String) {
+            act.runOnUiThread {
+                try {
+                    val intent = Intent(Intent.ACTION_SENDTO).apply {
+                        data = android.net.Uri.parse("mailto:${toAddr.trim()}")
+                        if (subject.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, subject)
+                        if (body.isNotBlank()) putExtra(Intent.EXTRA_TEXT, body)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    act.startActivity(intent)
+                } catch (_: Exception) {
+                    Toast.makeText(act, "Email app nahi mila", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openSystemSetting(kind: String) {
+            act.runOnUiThread {
+                try {
+                    val action = when (kind.lowercase(Locale.ROOT)) {
+                        "wifi" -> android.provider.Settings.ACTION_WIFI_SETTINGS
+                        "bluetooth" -> android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
+                        "sound" -> android.provider.Settings.ACTION_SOUND_SETTINGS
+                        "display" -> android.provider.Settings.ACTION_DISPLAY_SETTINGS
+                        "battery" -> Intent.ACTION_POWER_USAGE_SUMMARY
+                        else -> android.provider.Settings.ACTION_SETTINGS
+                    }
+                    act.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (_: Exception) {
+                    Toast.makeText(act, "Setting open nahi hui", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
         @JavascriptInterface
         fun speak(text: String) {
             speakEmo(text, 0.80f, 0.94f)

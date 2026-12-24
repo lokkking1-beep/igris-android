@@ -2422,6 +2422,112 @@ body:not(.igris-off){transition:filter .8s ease}`;
       }
     }
 
+    
+    // === v70: LIVE NEWS, MORNING BRIEFING, GMAIL & QUICK SYSTEM ACTIONS ===
+    const rssWaiters = new Map();
+    window.onRssNews = (id, jsonStr) => {
+      const f = rssWaiters.get(id);
+      if (!f) return;
+      rssWaiters.delete(id);
+      try { f(JSON.parse(jsonStr || "[]")); } catch (_) { f([]); }
+    };
+    function getLiveNews(topic = "top") {
+      if (!window.IgrisNative || typeof window.IgrisNative.fetchRssNews !== "function") {
+        return Promise.resolve([]);
+      }
+      const urls = {
+        top: "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en",
+        hindi: "https://news.google.com/rss?hl=hi&gl=IN&ceid=IN:hi",
+        tech: "https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-IN&gl=IN&ceid=IN:en",
+        sports: "https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-IN&gl=IN&ceid=IN:en",
+        business: "https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=en-IN&gl=IN&ceid=IN:en"
+      };
+      const url = urls[topic] || urls.top;
+      return new Promise((resolve) => {
+        const id = "rss" + Date.now() + Math.random().toString(36).slice(2, 6);
+        rssWaiters.set(id, resolve);
+        try { window.IgrisNative.fetchRssNews(id, url); } catch (_) { rssWaiters.delete(id); return resolve([]); }
+        setTimeout(() => { if (rssWaiters.has(id)) { rssWaiters.delete(id); resolve([]); } }, 10000);
+      });
+    }
+    async function handleV70Superpowers(raw) {
+      const s = String(raw || "").trim();
+      const l = s.toLowerCase();
+      // Time / Date
+      if (/(?:time kya|kitne baje|samay kya|what time|current time)/i.test(l)) {
+        const t = new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
+        const msg = `Abhi ${t} ho rahe hain boss.`;
+        addMessage("assistant", msg, { agent: "auto", toolLogs: [{ tool: "clock.time", input: {}, result: t, ok: true, ms: 1 }] });
+        speak(msg);
+        return true;
+      }
+      if (/(?:date kya|aaj ki tarikh|aaj kaun sa din|what date|today date)/i.test(l)) {
+        const d = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+        const msg = `Aaj ${d} hai boss.`;
+        addMessage("assistant", msg, { agent: "auto", toolLogs: [{ tool: "clock.date", input: {}, result: d, ok: true, ms: 1 }] });
+        speak(msg);
+        return true;
+      }
+      // System settings shortcuts
+      if (/(?:wifi|wi-fi)\s*(?:setting|kholo|open)/i.test(l)) {
+        window.IgrisNative?.openSystemSetting?.("wifi");
+        const msg = "Wi-Fi settings khol raha hoon boss.";
+        addMessage("assistant", msg, { agent: "phone" }); speak(msg); return true;
+      }
+      if (/bluetooth\s*(?:setting|kholo|open)/i.test(l)) {
+        window.IgrisNative?.openSystemSetting?.("bluetooth");
+        const msg = "Bluetooth settings khol raha hoon boss.";
+        addMessage("assistant", msg, { agent: "phone" }); speak(msg); return true;
+      }
+      if (/(?:phone|mobile)\s*settings?\s*(?:kholo|open)/i.test(l)) {
+        window.IgrisNative?.openSystemSetting?.("main");
+        const msg = "Phone settings khol di boss.";
+        addMessage("assistant", msg, { agent: "phone" }); speak(msg); return true;
+      }
+      // Gmail open / compose
+      if (/(?:gmail|email|mail)\s*(?:kholo|open|check|padho)/i.test(l)) {
+        if (window.IgrisNative?.openApp) window.IgrisNative.openApp("gmail");
+        const msg = "Gmail khol raha hoon boss. Andar ke private emails automatic padhne ke liye notification reader ya OAuth chahiye.";
+        addMessage("assistant", msg, { agent: "phone" }); speak("Gmail khol raha hoon boss."); return true;
+      }
+      const mailMatch = s.match(/^(?:email|mail)\s+(?:bhejo|send|likho)\s+(\S+@\S+)\s*(.*)$/i);
+      if (mailMatch) {
+        const to = mailMatch[1], subj = (mailMatch[2] || "Message from IGRIS").trim();
+        window.IgrisNative?.openEmailCompose?.(to, subj, "");
+        const msg = `Email compose khol diya ${to} ke liye.`;
+        addMessage("assistant", msg, { agent: "phone" }); speak(msg); return true;
+      }
+      // Morning Briefing
+      if (/(?:morning brief|aaj ka brief|daily brief|brief do|subah ka brief)/i.test(l)) {
+        const t = new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
+        const bat = (window.IgrisNative?.getBatteryPercent) ? window.IgrisNative.getBatteryPercent() : "?";
+        const news = await getLiveNews("top");
+        const top3 = news.slice(0, 3).map((x, i) => `${i + 1}. ${x}`).join(" ");
+        const msg = `Good day boss! Abhi ${t} hain. Battery ${bat} percent hai.` + (top3 ? ` Top news: ${top3}` : " Internet check kar lena news ke liye.");
+        addMessage("assistant", msg, { agent: "research", toolLogs: [{ tool: "jarvis.brief", input: {}, result: "ok", ok: true, ms: 1 }] });
+        speak(msg.slice(0, 320));
+        return true;
+      }
+      // Live News
+      if (/(?:\bnews\b|khabar|samachar|headlines?)/i.test(l)) {
+        let topic = "top";
+        if (/hindi|khabar|samachar/i.test(l)) topic = "hindi";
+        else if (/tech|ai|mobile|gadget/i.test(l)) topic = "tech";
+        else if (/sport|cricket|ipl|match/i.test(l)) topic = "sports";
+        else if (/business|market|share|stock/i.test(l)) topic = "business";
+        const list = await getLiveNews(topic);
+        if (!list.length) {
+          const msg = "Abhi news load nahi hui boss, internet connection check karo.";
+          addMessage("assistant", msg, { agent: "research" }); speak(msg); return true;
+        }
+        const msg = `Top ${list.length} ${topic} news:\n` + list.map((x, i) => `${i + 1}. ${x}`).join("\n");
+        addMessage("assistant", msg, { agent: "research", toolLogs: [{ tool: "news.rss", input: { topic }, result: `${list.length} headlines`, ok: true, ms: 1 }] });
+        speak("Aaj ki top news suno. " + list.slice(0, 3).join(". "));
+        return true;
+      }
+      return false;
+    }
+
     // Core Router
     function runCompoundLocal(raw) {
       const parts = String(raw || "").split(/\s+(?:and|aur)\s+|\s*,\s*/i).filter(Boolean);
