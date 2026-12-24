@@ -174,24 +174,127 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private val hinglishWords = setOf(
+        "bhai", "yaar", "dost", "haan", "ha", "nahi", "na", "hai", "hain", "hoon", "tha", "thi", "the",
+        "ho", "gaya", "gayi", "gaye", "diya", "diye", "liya", "kar", "karo", "kardo", "karna", "karke",
+        "kya", "kaise", "kaisa", "kaisi", "kab", "kahan", "kaun", "kyun", "kitna", "kitni", "kitne",
+        "bata", "batao", "bhej", "bhejo", "khol", "kholo", "chalu", "band", "jalao", "bajao", "chalao",
+        "lagao", "suno", "sun", "bolo", "bol", "dekh", "dekho", "rakh", "rakho", "seekh", "sikh",
+        "yaad", "yad", "abhi", "aaj", "kal", "subah", "shaam", "raat", "dopahar", "baje", "samay",
+        "mera", "meri", "mere", "tera", "teri", "tere", "tumhara", "tumhari", "aapka", "aapki",
+        "main", "mein", "me", "se", "ko", "ke", "ka", "ki", "pe", "par", "aur", "phir", "toh", "bhi",
+        "sab", "kuch", "bahut", "thoda", "zyada", "jyada", "kam", "accha", "achha", "theek", "thik",
+        "mast", "sahi", "badhiya", "bhook", "khana", "chai", "paani", "neend", "tension", "masti",
+        "mazak", "joke", "dimag", "dil", "raha", "rahi", "rahe", "hoga", "hogi", "honge", "sakta",
+        "chahiye", "milega", "milta", "mila", "naam", "kaam", "baat", "scene", "tareeka", "zindagi"
+    )
+
+    private val hindiTtsMap = listOf(
+        "torch on kar diya" to "टॉर्च चालू कर दिया",
+        "torch off kar diya" to "टॉर्च बंद कर दिया",
+        "volume 100% full kar diya" to "वॉल्यूम पूरा सौ प्रतिशत कर दिया",
+        "volume 20% kam kar diya" to "वॉल्यूम कम कर दिया",
+        "volume mute (0%) kar diya" to "वॉल्यूम म्यूट कर दिया",
+        "home screen par aa gaye" to "होम स्क्रीन पर आ गए",
+        "back kar diya" to "बैक कर दिया",
+        "khol diya" to "खोल दिया",
+        "set kar diya" to "सेट कर दिया",
+        "start kar diya" to "शुरू कर दिया",
+        "kar diya" to "कर दिया",
+        "kar raha hoon" to "कर रहा हूँ",
+        "sun raha hoon" to "सुन रहा हूँ",
+        "batao" to "बताओ",
+        "bata" to "बता",
+        "bhai" to "भाई",
+        "yaar" to "यार",
+        "dost" to "दोस्त",
+        "haan" to "हाँ",
+        "nahi" to "नहीं",
+        "hai" to "है",
+        "hain" to "हैं",
+        "hoon" to "हूँ",
+        "gaya" to "गया",
+        "diya" to "दिया",
+        "kya" to "क्या",
+        "abhi" to "अभी",
+        "aaj" to "आज",
+        "subah" to "सुबह",
+        "shaam" to "शाम",
+        "raat" to "रात",
+        "baje" to "बजे",
+        "baj rahe hain" to "बज रहे हैं",
+        "ho rahe hain" to "हो रहे हैं",
+        "mera" to "मेरा",
+        "tera" to "तेरा",
+        "tere" to "तेरे",
+        "main" to "मैं",
+        "mein" to "में",
+        "bahut" to "बहुत",
+        "thoda" to "थोड़ा",
+        "accha" to "अच्छा",
+        "achha" to "अच्छा",
+        "theek" to "ठीक",
+        "thik" to "ठीक",
+        "mast" to "मस्त",
+        "sahi" to "सही",
+        "badhiya" to "बढ़िया",
+        "yaad" to "याद",
+        "yad" to "याद",
+        "seekh liya" to "सीख लिया",
+        "chahiye" to "चाहिए",
+        "khana" to "खाना",
+        "paani" to "पानी",
+        "chai" to "चाय",
+        "masti" to "मस्ती",
+        "naam" to "नाम",
+        "kaam" to "काम",
+        "baat" to "बात",
+        "aur" to "और",
+        "phir" to "फिर",
+        "bhi" to "भी",
+        "sab" to "सब",
+        "kuch" to "कुछ",
+        "kitni" to "कितनी",
+        "kitna" to "कितना",
+        "kitne" to "कितने",
+        "battery" to "बैटरी",
+        "alarm" to "अलार्म",
+        "timer" to "टाइमर",
+        "volume" to "वॉल्यूम",
+        "torch" to "टॉर्च",
+        "phone" to "फ़ोन",
+        "app" to "ऐप"
+    )
+
+    private fun isHindiOrHinglish(text: String): Boolean {
+        if (text.any { it in '\u0900'..'\u097F' }) return true
+        val words = text.lowercase(Locale.ROOT).split(Regex("[^a-z]+")).filter { it.isNotBlank() }
+        if (words.isEmpty()) return false
+        val hits = words.count { it in hinglishWords }
+        return hits >= 1
+    }
+
+    private fun convertHinglishToDevanagariForTts(text: String): String {
+        var out = text
+        for ((rom, dev) in hindiTtsMap) {
+            out = out.replace(Regex("\\b" + Regex.escape(rom) + "\\b", RegexOption.IGNORE_CASE), dev)
+        }
+        return out
+    }
+
     fun speakNative(text: String, lang: String, pitch: Float, rate: Float) {
         if (!ttsReady) return
         val engine = tts ?: return
-        val locale = when {
-            text.any { it in '\u0900'..'\u097F' } || lang.startsWith("hi") -> Locale("hi", "IN")
-            lang.startsWith("en-US") -> Locale.US
-            lang.startsWith("en-GB") -> Locale.UK
-            else -> Locale("en", "IN")
-        }
+        val useHindi = isHindiOrHinglish(text) || lang.startsWith("hi")
+        val locale = if (useHindi) Locale("hi", "IN") else Locale("en", "IN")
+        val spokenText = if (useHindi) convertHinglishToDevanagariForTts(text) else text
         pickBestHumanVoice(engine, locale)
-        // Warm natural MALE voice pitch (never push back up to 1.0f!)
+        // Warm, fluent, calm deep male voice (never English accent on Hindi!)
         val hasKnownMale = (engine.voice != null && isKnownMaleVoice(engine.voice.name))
-        val malePitch = if (hasKnownMale) 0.94f else 0.80f
-        val finalPitch = malePitch.coerceIn(0.75f, 1.05f)
-        val finalRate = rate.coerceIn(0.88f, 1.12f)
-        engine.setPitch(finalPitch)
-        engine.setSpeechRate(finalRate)
-        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "igris_utt")
+        val malePitch = if (hasKnownMale) 0.93f else 0.80f
+        engine.setPitch(malePitch.coerceIn(0.75f, 1.02f))
+        engine.setSpeechRate(rate.coerceIn(0.88f, 1.05f))
+        engine.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null, "igris_utt")
     }
 
     fun stopNativeSpeech() {
