@@ -88,7 +88,7 @@ class IgrisWakeService : Service() {
                             woke = true
                             val rest = best.replace(WAKE_REGEX, " ")
                                 .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
-                            wakeAndLaunchIgris(if (rest.isNotEmpty()) best else "")
+                            wakeAndLaunchIgris(best)
                         }
                         if (running) handler.postDelayed({ startListenOnce() }, if (woke) 8000L else 1200L)
                     }

@@ -3808,7 +3808,24 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       showToast("Wake error: " + msg);
       setStatus("idle", "Wake mic error: " + msg);
     };
-    window.onNativeWakeHeard = (spoken) => {
+    window.onNativeWakeHeard = (raw) => {
+      try {
+        const spoken = String(raw || "").trim();
+        if (!spoken) return;
+        const ww = stripWakeWord(spoken);
+        if (!ww.clean && typeof generateIgrisEmotionalReply === "function") {
+          const wr = generateIgrisEmotionalReply(spoken);
+          if (typeof playSfx === "function") playSfx("reply");
+          addMessage("assistant", wr.text, { agent: "auto", toolLogs: [{ tool: "voice.wake_empty_fix", input: { heard: spoken }, result: "spoken", ok: true, ms: 1 }] });
+          speakWithEmotion(wr);
+          return;
+        }
+        const cmd = ww.clean || spoken;
+        if (typeof runCommand === "function") runCommand(cmd);
+        else if (typeof handleSubmit === "function") handleSubmit(cmd);
+      } catch (e) { console.log("wake err", e); }
+    };
+    window.__oldNativeWakeHeard =  (spoken) => {
       const txt = String(spoken || "").trim();
       if (!txt) return;
       showToast("Suna: " + txt);

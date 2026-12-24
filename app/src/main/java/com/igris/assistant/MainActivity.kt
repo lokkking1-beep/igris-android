@@ -697,17 +697,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun handleWakeIntent(intent: Intent?) {
         if (intent?.getBooleanExtra("from_wake_word", false) != true) return
-        val text = intent.getStringExtra("wake_text")?.trim().orEmpty()
-        if (text.isNotEmpty()) {
-            pendingWakeText = text
-            deliverWakeText()
-        } else {
-            Toast.makeText(this, "IGRIS active! Bolo...", Toast.LENGTH_SHORT).show()
-            playAssetAudioNative("hi_listen.mp3", 1.0f, false)
-            Handler(Looper.getMainLooper()).postDelayed({
-                launchSystemVoiceDialog()
-            }, 600L)
-        }
+        val text = intent.getStringExtra("wake_text")?.trim().orEmpty().ifEmpty { "igris" }
+        Toast.makeText(this, "Suna: $text", Toast.LENGTH_SHORT).show()
+        playAssetAudioNative("hi_listen.mp3", 1.0f, false)
+        // Always speak immediately via native TTS so user gets an instant reply
+        try {
+            if (ttsReady) tts?.speak("Haan boss, sun raha hoon! Bolo kya karna hai?", TextToSpeech.QUEUE_FLUSH, null, "igris_wake")
+        } catch (_: Exception) {}
+        pendingWakeText = text
+        deliverWakeText()
     }
 
     private fun deliverWakeText() {
