@@ -50,7 +50,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestIgrisPermissions()
-        tts = TextToSpeech(this, this)
+        tts = try {
+            TextToSpeech(this, this, "com.google.android.tts")
+        } catch (_: Exception) {
+            TextToSpeech(this, this)
+        }
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -77,26 +81,61 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         setContentView(webView)
     }
 
+    private fun pickBestHumanVoice(engine: TextToSpeech, target: Locale) {
+        try {
+            val all = engine.voices ?: return
+            val langTag = target.language.lowercase(Locale.ROOT)
+            val countryTag = target.country.lowercase(Locale.ROOT)
+            val ranked = all
+                .filter { v ->
+                    v.locale.language.lowercase(Locale.ROOT) == langTag &&
+                    !v.features.contains("notInstalled")
+                }
+                .sortedByDescending { v ->
+                    var score = v.quality
+                    val n = v.name.lowercase(Locale.ROOT)
+                    if (v.locale.country.lowercase(Locale.ROOT) == countryTag) score += 200
+                    if (n.contains("neural") || n.contains("wavenet") || n.contains("natural")) score += 400
+                    if (n.contains("network") || n.contains("-net")) score += 180
+                    if (n.contains("local") && n.contains("legacy")) score -= 200
+                    score
+                }
+            val best = ranked.firstOrNull()
+            if (best != null) {
+                engine.voice = best
+            } else {
+                engine.language = target
+            }
+        } catch (_: Exception) {
+            engine.language = target
+        }
+    }
+
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             ttsReady = true
-            tts?.language = Locale("en", "IN")
-            tts?.setPitch(0.92f)
-            tts?.setSpeechRate(0.96f)
+            pickBestHumanVoice(tts!!, Locale("en", "IN"))
+            tts?.setPitch(1.0f)
+            tts?.setSpeechRate(0.98f)
         }
     }
 
     fun speakNative(text: String, lang: String, pitch: Float, rate: Float) {
         if (!ttsReady) return
+        val engine = tts ?: return
         val locale = when {
             text.any { it in '\u0900'..'\u097F' } || lang.startsWith("hi") -> Locale("hi", "IN")
             lang.startsWith("en-US") -> Locale.US
+            lang.startsWith("en-GB") -> Locale.UK
             else -> Locale("en", "IN")
         }
-        tts?.language = locale
-        tts?.setPitch(pitch.coerceIn(0.6f, 1.5f))
-        tts?.setSpeechRate(rate.coerceIn(0.6f, 1.4f))
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "igris_utt")
+        pickBestHumanVoice(engine, locale)
+        // Natural human cadence (avoid artificially low robotic pitch!)
+        val naturalPitch = if (pitch < 0.94f) 1.0f else pitch.coerceIn(0.85f, 1.25f)
+        val naturalRate = rate.coerceIn(0.85f, 1.15f)
+        engine.setPitch(naturalPitch)
+        engine.setSpeechRate(naturalRate)
+        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "igris_utt")
     }
 
     fun stopNativeSpeech() {
@@ -419,6 +458,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         @JavascriptInterface
         fun isAccessibilityEnabled(): Boolean = IgrisAccessibilityService.instance != null
+
+        @JavascriptInterface
+        fun openTtsSettings() {
+            val intent = Intent("com.android.settings.TTS_SETTINGS").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+        }
 
         @JavascriptInterface
         fun openAccessibilitySettings() {
