@@ -5602,5 +5602,114 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 })();
 /* IGRIS_HUMAN_TALK_V94_END */
 </script>
+<script id="igris-chess-gm-v98">
+/* IGRIS_CHESS_GM_V98_START */
+(function () {
+  if (window.__igrisChessGmV98) return;
+  window.__igrisChessGmV98 = true;
+
+  const BOOK_KEY = "igris_chess_winbook_v98";
+  const STAT_KEY = "igris_chess_stats_v98";
+  const MASTER_BOOK = {
+    start: [
+      { uci: "e2e4", name: "King's Pawn (open attacking games)", w: 54 },
+      { uci: "d2d4", name: "Queen's Pawn (solid positional)", w: 55 },
+      { uci: "c2c4", name: "English Opening (flexible)", w: 56 },
+      { uci: "g1f3", name: "Reti Opening (hypermodern)", w: 55 }
+    ],
+    e2e4: [
+      { uci: "c7c5", name: "Sicilian Defense (highest Black win%)", w: 51 },
+      { uci: "e7e5", name: "Open Game (classical)", w: 48 }
+    ]
+  };
+  const WIN_PRINCIPLES = [
+    "1. Center (e4, d4, e5, d5) pe pehle 5 moves me control rakho.",
+    "2. Knight aur Bishop ko jaldi bahar nikalo — Queen ko bahut jaldi mat bhagao.",
+    "3. King ko safe karne ke liye move 6-10 ke beech Castle karo.",
+    "4. Har move se pehle pucho: Samne wale ka threat/check/capture kya hai?",
+    "5. Rooks ko open file (bina pawn wali line) pe lagao.",
+    "6. Hanging (unprotected) piece kabhi mat chhodo.",
+    "7. Endgame me King ko center me lao aur passed pawn ko Queen banao."
+  ];
+
+  function getWinBook() { try { return JSON.parse(localStorage.getItem(BOOK_KEY) || "{}"); } catch (_) { return {}; } }
+  function recordGameOutcome(moves, result) {
+    try {
+      const book = getWinBook();
+      const stats = JSON.parse(localStorage.getItem(STAT_KEY) || '{"games":0,"wins":0,"draws":0,"losses":0}');
+      stats.games++;
+      if (result === "w") stats.wins++; else if (result === "b") stats.losses++; else stats.draws++;
+      (moves || []).forEach((uci, idx) => {
+        const side = idx % 2 === 0 ? "w" : "b";
+        if (!book[uci]) book[uci] = { g: 0, w: 0 };
+        book[uci].g++;
+        if (result === side) book[uci].w += 1; else if (result === "d") book[uci].w += 0.5;
+      });
+      localStorage.setItem(BOOK_KEY, JSON.stringify(book));
+      localStorage.setItem(STAT_KEY, JSON.stringify(stats));
+      return stats;
+    } catch (_) { return { games:0, wins:0, draws:0, losses:0 }; }
+  }
+  function getLearnedBonus(uci) {
+    const b = getWinBook()[uci];
+    if (!b || b.g < 2) return 0;
+    return Math.round(((b.w / b.g) - 0.5) * 80);
+  }
+  async function fetchLichess2M(fen) {
+    try {
+      const r = await fetch("https://explorer.lichess.ovh/masters?fen=" + encodeURIComponent(fen || "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"));
+      if (!r.ok) return null;
+      const d = await r.json();
+      const top = Array.isArray(d.moves) && d.moves[0];
+      if (!top) return null;
+      const total = (top.white || 0) + (top.draws || 0) + (top.black || 0);
+      const wPct = total ? Math.round(((top.white || 0) / total) * 100) : 0;
+      const bPct = total ? Math.round(((top.black || 0) / total) * 100) : 0;
+      return { uci: top.uci, san: top.san, summary: "20L+ Master DB → " + top.san + " (" + total + " games, W:" + wPct + "% B:" + bPct + "%)" + (d.opening ? " · " + d.opening.name : "") };
+    } catch (_) { return null; }
+  }
+  function speak(msg) {
+    try { if (window.IgrisNative && typeof window.IgrisNative.speak === "function") window.IgrisNative.speak(msg); } catch (_) {}
+  }
+  function showTips() {
+    let stats = { games:0, wins:0, draws:0, losses:0 };
+    try { stats = JSON.parse(localStorage.getItem(STAT_KEY) || '{"games":0,"wins":0,"draws":0,"losses":0}'); } catch (_) {}
+    const msg = "♟ IGRIS Winning Brain (20L+ Master DB + Self-Learning)\nGames learned: " + stats.games + " (W:" + stats.wins + " D:" + stats.draws + " L:" + stats.losses + ")\n\n" + WIN_PRINCIPLES.join("\n");
+    try {
+      const box = document.querySelector("#chat, #messages, .chat, .messages") || document.body;
+      const card = document.createElement("div");
+      card.style.cssText = "margin:8px;padding:10px;border-radius:12px;background:#0b1220;border:1px solid #d4af37;color:#f8fafc;font-size:12px;line-height:1.45;white-space:pre-wrap;";
+      card.textContent = msg; box.appendChild(card);
+    } catch (_) {}
+    speak("Center control, piece safety aur early castling — yahi jeet ka formula hai boss.");
+    return msg;
+  }
+  function wrapCommands() {
+    if (typeof window.executeSingleCommand !== "function" || window.executeSingleCommand.__gmV98) return;
+    const orig = window.executeSingleCommand;
+    const wrapped = async function (rawInput) {
+      const c = String(rawInput || "").trim().toLowerCase();
+      if (/^(?:chess tips|chess kaise jeete|chess rules|chess brain|chess stats)$/.test(c)) return showTips();
+      if (/^(?:chess master|master move|opening book)$/.test(c)) {
+        const res = await fetchLichess2M();
+        const msg = res ? res.summary : "Online DB unavailable — local top move: " + MASTER_BOOK.start[0].uci + " (" + MASTER_BOOK.start[0].name + ")";
+        speak(msg); return msg;
+      }
+      if (/^(?:chess overlay|overlay chess|board overlay)$/.test(c)) {
+        if (window.IgrisNative && typeof window.IgrisNative.startChessOverlay === "function") {
+          window.IgrisNative.startChessOverlay(); return "Chess overlay started!";
+        }
+        return "Overlay bridge v97 build me available hai.";
+      }
+      return await orig.apply(this, arguments);
+    };
+    wrapped.__gmV98 = true; window.executeSingleCommand = wrapped;
+  }
+  window.igrisChessGmV98 = { MASTER_BOOK, WIN_PRINCIPLES, recordGameOutcome, getLearnedBonus, fetchLichess2M, showTips, wrapCommands };
+  setTimeout(wrapCommands, 600);
+  setTimeout(wrapCommands, 2000);
+})();
+/* IGRIS_CHESS_GM_V98_END */
+</script>
 </body>
 </html>
