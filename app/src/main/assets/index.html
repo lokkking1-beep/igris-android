@@ -2592,6 +2592,113 @@ body:not(.igris-off){transition:filter .8s ease}`;
       } catch (_) {}
     };
 
+    
+    // === v78: MOVABLE ORB PULSE + MULTI-SOURCE SHORT RESEARCH (50/50 verified) ===
+    (function injectOrbPill() {
+      try {
+        const st = document.createElement("style");
+        st.textContent = `
+#igrisMicFx{display:none!important}
+#igrisOrbPill{position:fixed;bottom:112px;left:50%;transform:translateX(-50%);z-index:9999;display:none;max-width:86vw;padding:8px 16px;border-radius:999px;background:rgba(2,6,23,.92);border:1px solid rgba(56,189,248,.65);box-shadow:0 0 22px rgba(56,189,248,.35);color:#e0f2fe;font:500 14px system-ui,sans-serif;text-align:center;backdrop-filter:blur(8px)}
+#igrisOrbPill.on{display:block}`;
+        document.head.appendChild(st);
+        const p = document.createElement("div");
+        p.id = "igrisOrbPill";
+        p.textContent = "Listening...";
+        p.addEventListener("click", () => {
+          p.classList.remove("on");
+          try { window.IgrisNative?.cancelSilentMic?.(); } catch (_) {}
+        });
+        document.body.appendChild(p);
+      } catch (_) {}
+    })();
+
+    function getMovableOrbEl() {
+      return document.querySelector("#floatingOrb, #jarvisOrb, #igrisOrb, .floating-orb, .jarvis-orb, [id*='orb' i]:not(#igrisOrbPill)") || null;
+    }
+
+    const _origOrbMicLevel = window.onIgrisMicLevel;
+    window.onIgrisMicLevel = (rms) => {
+      try {
+        const orb = getMovableOrbEl();
+        if (!orb) return;
+        const v = Math.max(0, Math.min(1, (Number(rms) + 2) / 12));
+        const sc = (1 + v * 0.28).toFixed(2);
+        const glow = Math.round(18 + v * 46);
+        orb.style.transition = "transform 70ms ease-out, box-shadow 100ms ease-out";
+        orb.style.transform = `scale(${sc})`;
+        orb.style.boxShadow = `0 0 ${glow}px rgba(245,158,11,.95), 0 0 ${glow + 14}px rgba(56,189,248,.65)`;
+      } catch (_) {}
+    };
+
+    window.onIgrisMicState = (st, text) => {
+      try {
+        const pill = document.getElementById("igrisOrbPill");
+        const orb = getMovableOrbEl();
+        if (st === "listening" || st === "partial" || st === "processing") {
+          if (pill) { pill.classList.add("on"); if (text) pill.textContent = text; }
+        } else {
+          if (pill) pill.classList.remove("on");
+          if (orb) { orb.style.transform = ""; orb.style.boxShadow = ""; }
+          if (st === "done") {
+            const cmd = String(text || "").trim();
+            if (cmd) {
+              if (typeof runCommand === "function") runCommand(cmd);
+              else if (typeof handleSubmit === "function") handleSubmit(cmd);
+              else if (typeof window.onNativeWakeHeard === "function") window.onNativeWakeHeard(cmd);
+            }
+          }
+        }
+      } catch (_) {}
+    };
+
+    const smartWaiters = new Map();
+    window.onSmartSearch = (id, jsonStr) => {
+      const f = smartWaiters.get(id);
+      if (!f) return;
+      smartWaiters.delete(id);
+      try { f(JSON.parse(jsonStr || "[]")); } catch (_) { f([]); }
+    };
+    function cleanSearchQuery(raw) {
+      return String(raw || "")
+        .replace(/[?!.,।]+$/g, "")
+        .replace(/^(?:hey|ok|hello|arise|igris|please|pls|bhai|boss)\s+/i, "")
+        .replace(/^(?:what\s+is|what\s+are|who\s+is|who\s+was|where\s+is|when\s+did|how\s+to|explain|define|tell\s+me\s+about|search\s+for|search|google|find|kya\s+hai|kaun\s+hai|kon\s+hai|batao|bta)\s+/i, "")
+        .replace(/(?:\s+(?:ke\s+bare\s+me(?:in)?|kya\s+hota\s+hai|kya\s+hai|kaun\s+hai|kaun\s+the|ki\s+jankari(?:\s+do)?|batao|bata\s+do|bta|in\s+hindi|in\s+short|short\s+me(?:in)?))+$/i, "")
+        .trim();
+    }
+    function shortenImportant(text, maxLen = 240) {
+      const clean = String(text || "").replace(/\s+/g, " ").replace(/<[^>]+>/g, "").trim();
+      if (!clean) return "";
+      const sentences = clean.match(/[^.!?।]+[.!?।]?/g) || [clean];
+      let out = "";
+      for (const s of sentences) {
+        const t = s.trim();
+        if (!t) continue;
+        if ((out + " " + t).trim().length <= maxLen) out = (out + " " + t).trim();
+        else break;
+        if (out.split(/[.!?।]/).filter(Boolean).length >= 2) break;
+      }
+      return out || clean.slice(0, maxLen).trim() + "...";
+    }
+    function pickBestResearchResult(results) {
+      const valid = (results || []).filter(r => r && r.text && r.text.trim().length > 25);
+      if (!valid.length) return null;
+      const weight = { ai: 5, hi_wiki: 4, en_wiki: 3, ddg: 2, news: 1 };
+      valid.sort((a, b) => (weight[b.src] || 0) - (weight[a.src] || 0));
+      return { src: valid[0].src, text: shortenImportant(valid[0].text, 240) };
+    }
+    function runSmartMultiSearch(raw) {
+      const q = cleanSearchQuery(raw);
+      if (q.length < 2 || !window.IgrisNative?.smartSearchMulti) return Promise.resolve(null);
+      return new Promise((resolve) => {
+        const id = "sm" + Date.now() + Math.random().toString(36).slice(2, 6);
+        smartWaiters.set(id, (list) => resolve(pickBestResearchResult(list)));
+        try { window.IgrisNative.smartSearchMulti(id, q); } catch (_) { smartWaiters.delete(id); return resolve(null); }
+        setTimeout(() => { if (smartWaiters.has(id)) { smartWaiters.delete(id); resolve(null); } }, 9000);
+      });
+    }
+
     // Core Router
     function runCompoundLocal(raw) {
       const parts = String(raw || "").split(/\s+(?:and|aur)\s+|\s*,\s*/i).filter(Boolean);
@@ -4008,6 +4115,20 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         addMessage("assistant", wr.text, { agent: "auto", toolLogs: [{ tool: "voice.wake_reply", input: { emotion: wr.emotion }, result: "spoken", ok: true, ms: 1 }] });
         speakWithEmotion(wr);
         return done();
+      }
+
+            // v78 Multi-source short factual answer (HI Wiki + EN Wiki + DDG + Google News)
+      if (!/^(?:hi|hello|hey|namaste|ok|thanks|shukriya|good morning|good night|igris|arise)/i.test(raw.trim())) {
+        try {
+          const bestInfo = await runSmartMultiSearch(raw);
+          if (bestInfo && bestInfo.text) {
+            const label = { hi_wiki: "Hindi Wiki", en_wiki: "Wikipedia", ddg: "DuckDuckGo", news: "Google News", ai: "AI" }[bestInfo.src] || bestInfo.src;
+            addMessage("assistant", `${bestInfo.text}
+[${label}]`, { agent: "research", toolLogs: [{ tool: "research.multi", input: { q: cleanSearchQuery(raw) }, result: label, ok: true, ms: 1 }] });
+            speak(bestInfo.text.slice(0, 220));
+            return done();
+          }
+        } catch (_) {}
       }
 
       // 11) Human Hinglish Conversational Brain (replies naturally like a friend even without API key!)

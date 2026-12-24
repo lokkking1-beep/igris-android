@@ -835,6 +835,67 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
 
     class IgrisBridge(private val act: MainActivity) {
+
+        @JavascriptInterface
+        fun smartSearchMulti(id: String, rawQuery: String) {
+            Thread {
+                fun fetchUrl(urlStr: String): String {
+                    return try {
+                        val c = (java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection).apply {
+                            connectTimeout = 6000
+                            readTimeout = 6000
+                            setRequestProperty("User-Agent", "IgrisAssistant/1.0")
+                        }
+                        if (c.responseCode !in 200..299) { c.disconnect(); return "" }
+                        val s = c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                        c.disconnect()
+                        s
+                    } catch (_: Exception) { "" }
+                }
+                val q = rawQuery.trim()
+                val enc = java.net.URLEncoder.encode(q, "UTF-8")
+                val slug = java.net.URLEncoder.encode(q.replace(" ", "_"), "UTF-8")
+                val arr = org.json.JSONArray()
+                // 1) Hindi Wikipedia
+                try {
+                    val hiJson = fetchUrl("https://hi.wikipedia.org/api/rest_v1/page/summary/$slug")
+                    if (hiJson.isNotBlank()) {
+                        val ext = JSONObject(hiJson).optString("extract").trim()
+                        if (ext.length > 25) arr.put(JSONObject().put("src", "hi_wiki").put("text", ext))
+                    }
+                } catch (_: Exception) {}
+                // 2) English Wikipedia
+                try {
+                    val enJson = fetchUrl("https://en.wikipedia.org/api/rest_v1/page/summary/$slug")
+                    if (enJson.isNotBlank()) {
+                        val ext = JSONObject(enJson).optString("extract").trim()
+                        if (ext.length > 25) arr.put(JSONObject().put("src", "en_wiki").put("text", ext))
+                    }
+                } catch (_: Exception) {}
+                // 3) DuckDuckGo Instant Answer
+                try {
+                    val ddgJson = fetchUrl("https://api.duckduckgo.com/?q=$enc&format=json&no_html=1&skip_disambig=1")
+                    if (ddgJson.isNotBlank()) {
+                        val obj = JSONObject(ddgJson)
+                        val abs = obj.optString("AbstractText").ifBlank { obj.optString("Answer") }.trim()
+                        if (abs.length > 20) arr.put(JSONObject().put("src", "ddg").put("text", abs))
+                    }
+                } catch (_: Exception) {}
+                // 4) Google News RSS top hit
+                try {
+                    val xml = fetchUrl("https://news.google.com/rss/search?q=$enc&hl=en-IN&gl=IN&ceid=IN:en")
+                    val title = Regex("<item>[\\s\\S]*?(?:<title><!\\[CDATA\\[([\\s\\S]*?)\\]\\]></title>|<title>([\\s\\S]*?)</title>)")
+                        .find(xml)?.let { it.groupValues[1].ifBlank { it.groupValues[2] } }.orEmpty()
+                        .replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").trim()
+                    if (title.length > 20) arr.put(JSONObject().put("src", "news").put("text", "Latest news: $title"))
+                } catch (_: Exception) {}
+                val out = arr.toString()
+                act.runOnUiThread {
+                    act.sendJs("window.onSmartSearch && window.onSmartSearch(${JSONObject.quote(id)}, ${JSONObject.quote(out)});")
+                }
+            }.start()
+        }
+
         @JavascriptInterface
         fun cancelSilentMic() { act.cancelIgrisSilentMic() }
 
