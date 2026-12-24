@@ -412,6 +412,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     fun startNativeListening(lang: String) {
+        wakeRestartRunnable?.let { wakeHandler.removeCallbacks(it) }
         runOnUiThread {
             if (!SpeechRecognizer.isRecognitionAvailable(this)) {
                 sendJs("window.onNativeVoiceError && window.onNativeVoiceError('SpeechRecognizer unavailable');")
@@ -439,8 +440,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     override fun onResults(results: Bundle?) {
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         val best = matches?.firstOrNull() ?: ""
+                        if (best.isNotBlank()) {
+                            Toast.makeText(this@MainActivity, "Suna: $best", Toast.LENGTH_SHORT).show()
+                        }
                         val safe = JSONObject.quote(best)
                         sendJs("window.onNativeVoiceResult && window.onNativeVoiceResult($safe);")
+                        if (wakeLoopActive) scheduleWakeRestart(1200L)
                     }
                     override fun onPartialResults(partialResults: Bundle?) {}
                     override fun onEvent(eventType: Int, params: Bundle?) {}

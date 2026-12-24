@@ -2602,7 +2602,8 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     }
 
     function splitMultiCommands(text) {
-      const t = String(text || "").trim();
+      let t = String(text || "").trim();
+      if (typeof stripWakeWord === "function") { const sw = stripWakeWord(t); if (sw.matched && sw.clean) t = sw.clean; }
       if (!t) return [];
       // Don't split explicit teach/create/note/script payloads that naturally contain commas/"and"
       if (/^(?:teach|learn|remember|note|task|remind|make me|build|create|script|reel)/i.test(t)) return [t];
@@ -3511,7 +3512,8 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         playSfx("wake");
         if (ww.clean) {
           awaitCmd = false;
-          handleSend(`${state.wakeWord}, ${ww.clean}`);
+          // Pass ww.clean DIRECTLY (no "Igris, " prefix that breaks comma-splitting!)
+          handleSend(ww.clean);
         } else {
           awaitCmd = true;
           showToast(`${state.assistantName} active! Command bolo...`);
@@ -3519,6 +3521,9 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         }
       } else if (awaitCmd && txt.length > 1) {
         awaitCmd = false;
+        handleSend(txt);
+      } else if (/^(?:call|dial|phone|कॉल|फोन|open|torch|flashlight)\b/i.test(txt)) {
+        // Direct hands-free action command even if wake word was missed!
         handleSend(txt);
       }
     };
