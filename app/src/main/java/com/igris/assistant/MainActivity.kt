@@ -566,7 +566,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun requestIgrisPermissions() {
         val needed = mutableListOf(
             Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.READ_PHONE_STATE
+            Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.CALL_PHONE,
+            Manifest.permission.READ_CONTACTS
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             needed.add(Manifest.permission.ANSWER_PHONE_CALLS)
@@ -951,12 +953,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 ctx, Manifest.permission.READ_CONTACTS
             ) == PackageManager.PERMISSION_GRANTED
             if (!hasContactsPerm) {
-                return try {
-                    ctx.startActivity(Intent(Intent.ACTION_DIAL).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
-                    "ERR: Contacts permission OFF hai! Settings → Apps → IGRIS → Permissions → Contacts ON karo."
-                } catch (_: Exception) {
-                    "ERR: Contacts permission OFF hai! Settings me jaakar ON karo."
+                act.runOnUiThread {
+                    ActivityCompat.requestPermissions(
+                        act,
+                        arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE),
+                        102
+                    )
                 }
+                return "ERR: Contacts & Phone permission ka popup bhej diya hai — Allow dabao aur phir se 'call $q' bolo!"
             }
             return try {
                 val cr = ctx.contentResolver
