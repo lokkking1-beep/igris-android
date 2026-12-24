@@ -2473,6 +2473,25 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
         return true;
       }
 
+      const shortWa = msgClean.match(/^(?:whatsapp|wa|व्हाट्सएप)\s+(?:to\s+|pe\s+|par\s+)?([a-zA-Z0-9 ._-]{2,28})$/i)
+        || msgClean.match(/^([a-zA-Z0-9 ._-]{2,28})\s+ko\s+whatsapp(?:\s+(?:karo|bhejo|kholo))?$/i);
+      if (shortWa) {
+        const who = shortWa[1].trim();
+        let msg = `WhatsApp par ${who} ka chat khol diya!`;
+        if (window.IgrisNative && typeof window.IgrisNative.sendWhatsAppTo === "function") msg = window.IgrisNative.sendWhatsAppTo(who, "");
+        addMessage("assistant", msg, { agent: "phone", toolLogs: [{ tool: "phone.whatsapp_open_chat", input: { who }, result: msg, ok: !String(msg).startsWith("ERR:"), ms: 18 }] });
+        playSfx("confirm"); return true;
+      }
+      const shortSms = msgClean.match(/^(?:message|msg|sms|text|मैसेज)\s+(?:to\s+)?([a-zA-Z0-9 ._-]{2,28})$/i)
+        || msgClean.match(/^([a-zA-Z0-9 ._-]{2,28})\s+ko\s+(?:message|msg|sms|text|मैसेज)(?:\s+(?:karo|bhejo))?$/i);
+      if (shortSms) {
+        const who = shortSms[1].trim();
+        let msg = `SMS app me ${who} ka chat khol diya!`;
+        if (window.IgrisNative && typeof window.IgrisNative.sendSmsTo === "function") msg = window.IgrisNative.sendSmsTo(who, "");
+        addMessage("assistant", msg, { agent: "phone", toolLogs: [{ tool: "phone.sms_open_chat", input: { who }, result: msg, ok: !String(msg).startsWith("ERR:"), ms: 18 }] });
+        playSfx("confirm"); return true;
+      }
+
       // 6c) "telegram pe hello bhejo" / "insta pe hi bhejo" / "whatsapp pe hello bhejo"
       const appShare = msgClean.match(/^(whatsapp|telegram|insta|instagram|gmail)\s+(?:pe|par|me|mein)\s+(.+?)\s+(?:bhejo|send\s+karo|message\s+karo|share\s+karo)$/i);
       if (appShare) {
@@ -3487,7 +3506,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       }
 
       // 10.5) ALWAYS-ON AUTO-LEARN: Automatically learn any new topic/question from the internet & save to memory!
-      if (state.alwaysAutoLearn && !isCasualSmallTalk(raw)) {
+      if (state.alwaysAutoLearn && !isCasualSmallTalk(raw) && !/^(?:message|msg|sms|text|whatsapp|wa|call|dial|phone|open|launch|torch|flashlight|alarm|timer|volume|brightness|play|telegram|insta|instagram)\b/i.test(raw)) {
         const cleanTopic = raw
           .replace(/^(?:mujhe|mjhe|zara|bhai|yaar|please|plz)\s+/i, "")
           .replace(/^(?:what\s+is|what\s+are|who\s+is|who\s+was|tell\s+me\s+about|explain|define|about|meaning\s+of|info\s+on|details\s+of|ky[ae]?\s+h(?:ai|e)|k(?:au|o)n\s+h(?:ai|e)|bta(?:o)?)\s+/i, "")
