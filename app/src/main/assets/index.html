@@ -1088,7 +1088,7 @@
 
     const state = {
       assistantName: storage.get("igris_name", "IGRIS"),
-      wakeWord: storage.get("igris_wake", "igris"),
+      wakeWord: storage.get("igris_wake", "arise"),
       theme: storage.get("igris_theme", "ironman"),
       activeAgent: "auto",
       geminiKey: storage.get("igris_gemini_key", ""),
@@ -1880,8 +1880,8 @@
 
     function stripWakeWord(text) {
       const ww = (state.wakeWord || "igris").trim().toLowerCase();
-      const variants = [ww, "igrees", "egres", "eagres", "igras", "egris", "iris", "igress", "aigris", "hi gris", "i guess", "agree"].map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-      const re = new RegExp("^(?:hey\\s+|ok\\s+|hello\\s+)?(?:" + variants.join("|") + ")[,\\s:;-]*", "i");
+      const variants = [ww, "arise", "arice", "arize", "ariz", "a rise", "a-rise", "igris", "igrees", "egres", "eagres", "igras", "egris", "igress", "aigris", "hi gris"].map((v) => v.replace(/[.*+?^${}()|[\]\]/g, "\$&"));
+      const re = new RegExp("^(?:hey\s+|ok\s+|hello\s+)?(?:" + variants.join("|") + ")(?=[\s,:;.!?-]|$)[,\s:;.!?-]*", "i");
       return { matched: re.test(text.trim()), clean: text.trim().replace(re, "").trim() };
     }
 
@@ -2076,6 +2076,8 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
         const on = Boolean(value);
         state.device[key] = on;
         updateChrome();
+    playPowerAnimation("IGRIS BOOT");
+    setTimeout(() => { try { speak("Igris online. Bolo, kya karna hai?"); } catch (_) {} }, 1100);
         let msg = `${key.toUpperCase()} → ${on ? "ON" : "OFF"}`;
         try {
           if (key === "torch" && window.IgrisNative && typeof window.IgrisNative.setTorch === "function") {
@@ -2207,6 +2209,67 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
         } catch (e) { errors.push(`Groq: ${e.message}`); }
       }
       throw new Error(errors.length ? errors.join(" | ") : "No API keys configured");
+    }
+
+    
+    // === v59: POWER-ON / SCREEN-STATE ANIMATION + LIVE ANSWER WITHOUT API KEY ===
+    (function injectPowerFx() {
+      try {
+        const st = document.createElement("style");
+        st.textContent = `
+#igrisPowerFx{position:fixed;inset:0;z-index:9998;pointer-events:none;display:none;align-items:center;justify-content:center;flex-direction:column;background:radial-gradient(circle,rgba(0,170,255,.28),rgba(0,0,0,.94) 70%)}
+#igrisPowerFx.on{display:flex;animation:pfxFade 1.7s ease-out forwards}
+#igrisPowerFx .pfx-ring{width:230px;height:230px;border-radius:50%;border:3px solid #38bdf8;box-shadow:0 0 42px #38bdf8,inset 0 0 30px #0ea5e9;animation:pfxRing 1.7s ease-out forwards}
+#igrisPowerFx .pfx-lbl{margin-top:22px;color:#7dd3fc;font:600 14px monospace;letter-spacing:5px;text-shadow:0 0 10px #38bdf8}
+@keyframes pfxFade{0%{opacity:0}18%{opacity:1}85%{opacity:1}100%{opacity:0}}
+@keyframes pfxRing{0%{transform:scale(.2);opacity:0}55%{transform:scale(1.08);opacity:1}100%{transform:scale(1.6);opacity:0}}
+body.igris-off{filter:brightness(.3) saturate(.5);transition:filter .8s ease}
+body:not(.igris-off){transition:filter .8s ease}`;
+        document.head.appendChild(st);
+        const d = document.createElement("div");
+        d.id = "igrisPowerFx";
+        d.innerHTML = '<div class="pfx-ring"></div><div class="pfx-lbl">IGRIS ONLINE</div>';
+        document.body.appendChild(d);
+      } catch (_) {}
+    })();
+
+    function playPowerAnimation(label) {
+      try {
+        const el = document.getElementById("igrisPowerFx");
+        if (!el) return;
+        el.querySelector(".pfx-lbl").textContent = label;
+        el.classList.remove("on");
+        void el.offsetWidth;
+        el.classList.add("on");
+        setTimeout(() => el.classList.remove("on"), 1800);
+      } catch (_) {}
+    }
+
+    window.onScreenState = (on) => {
+      try {
+        if (on) {
+          document.body.classList.remove("igris-off");
+          playPowerAnimation("IGRIS ONLINE");
+          setStatus("idle", "Ready.");
+        } else {
+          document.body.classList.add("igris-off");
+          setStatus("idle", "Screen off · wake word ready");
+        }
+      } catch (_) {}
+    };
+
+    async function answerFromWikipedia(raw) {
+      const topic = String(raw || "")
+        .replace(/[?!.।]+$/g, "")
+        .replace(/^(?:what\s+is|what\s+are|who\s+is|who\s+was|tell\s+me\s+about|explain|define|kya\s+hai|kaun\s+hai|kon\s+hai|batao|bata(?:o)?|bta(?:o)?)\s+/i, "")
+        .replace(/\s+(?:kya\s+hai|kaun\s+hai|kon\s+hai|ke\s+bare\s+me.*)$/i, "")
+        .trim();
+      if (topic.length < 3) return null;
+      const fn = (typeof fetchWikiSummary === "function") ? fetchWikiSummary : (typeof fetchWiki === "function" ? fetchWiki : null);
+      if (!fn) return null;
+      const r = await fn(topic.replace(/\s+/g, "_"));
+      if (!r || !r.ok || !r.text) return null;
+      return r.text.slice(0, 420);
     }
 
     // Core Router
