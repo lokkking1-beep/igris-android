@@ -655,6 +655,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent?.getBooleanExtra("from_wake_word", false) == true) {
+            Toast.makeText(this, "IGRIS active! Bolo...", Toast.LENGTH_SHORT).show()
+            playAssetAudioNative("hi_listen.mp3", 1.0f, false)
+            Handler(Looper.getMainLooper()).postDelayed({
+                launchSystemVoiceDialog()
+            }, 600L)
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         speechRecognizer?.destroy()
