@@ -35,7 +35,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var speechRecognizer: SpeechRecognizer? = null
-    private var sfxPlayer: MediaPlayer? = null
+    private val sfxPlayers = mutableListOf<MediaPlayer>()
     private var introPlayer: MediaPlayer? = null
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -147,8 +147,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             start()
                         }
                     } else {
-                        sfxPlayer?.release()
-                        sfxPlayer = MediaPlayer().apply {
+                        // Polyphonic pool: allow up to 6 simultaneous overlapping SFX!
+                        while (sfxPlayers.size >= 6) {
+                            val oldest = sfxPlayers.removeAt(0)
+                            try { oldest.stop(); oldest.release() } catch (_: Exception) {}
+                        }
+                        val mp = MediaPlayer().apply {
                             setAudioAttributes(
                                 AudioAttributes.Builder()
                                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -157,19 +161,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             )
                             setDataSource(audioFile.absolutePath)
                             setVolume(vol, vol)
-                            setOnCompletionListener {
-                                it.release()
-                                if (sfxPlayer === it) sfxPlayer = null
+                            setOnCompletionListener { done ->
+                                sfxPlayers.remove(done)
+                                try { done.release() } catch (_: Exception) {}
                             }
-                            setOnErrorListener { mp, what, extra ->
-                                mp.release()
-                                if (sfxPlayer === mp) sfxPlayer = null
+                            setOnErrorListener { errMp, what, extra ->
+                                sfxPlayers.remove(errMp)
+                                try { errMp.release() } catch (_: Exception) {}
                                 Toast.makeText(this@MainActivity, "SFX audio err: $what/$extra", Toast.LENGTH_SHORT).show()
                                 true
                             }
                             prepare()
                             start()
                         }
+                        sfxPlayers.add(mp)
                     }
                 } catch (e: Exception) {
                     Toast.makeText(this@MainActivity, "Audio play fail: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -188,8 +193,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         runOnUiThread {
             try { introPlayer?.stop(); introPlayer?.release() } catch (_: Exception) {}
             introPlayer = null
-            try { sfxPlayer?.stop(); sfxPlayer?.release() } catch (_: Exception) {}
-            sfxPlayer = null
+            sfxPlayers.toList().forEach { mp ->
+                try { mp.stop(); mp.release() } catch (_: Exception) {}
+            }
+            sfxPlayers.clear()
         }
     }
 
@@ -266,7 +273,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         super.onDestroy()
         speechRecognizer?.destroy()
         try { introPlayer?.release() } catch (_: Exception) {}
-        try { sfxPlayer?.release() } catch (_: Exception) {}
+        sfxPlayers.toList().forEach { try { it.release() } catch (_: Exception) {} }; sfxPlayers.clear()
         tts?.shutdown()
     }
 

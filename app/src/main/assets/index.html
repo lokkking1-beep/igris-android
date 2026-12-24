@@ -1687,14 +1687,9 @@
       // 2) Browser/Canvas fallback: skip broken missing local mp3 immediately
       if (brokenAudioSrc[src]) { playSynthSfx(kind); return; }
       try {
-        let a = audioCache[src];
-        if (!a) {
-          a = new Audio(src);
-          a.onerror = () => { brokenAudioSrc[src] = true; playSynthSfx(kind); };
-          audioCache[src] = a;
-        }
-        a.currentTime = 0;
+        const a = new Audio(src);
         a.volume = vol;
+        a.onerror = () => { brokenAudioSrc[src] = true; playSynthSfx(kind); };
         const p = a.play();
         if (p && typeof p.catch === "function") {
           p.catch(() => { brokenAudioSrc[src] = true; playSynthSfx(kind); });
@@ -2218,12 +2213,42 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       return { stopped: false, logs };
     }
 
+    function splitMultiCommands(text) {
+      const t = String(text || "").trim();
+      if (!t) return [];
+      // Don't split explicit teach/create/note/script payloads that naturally contain commas/"and"
+      if (/^(?:teach|learn|remember|note|task|remind|make me|build|create|script|reel)/i.test(t)) return [t];
+      // Split on ;, +, &, " and ", " aur ", or comma followed by action word
+      const parts = t
+        .split(/(?:\s*;\s*|\s*\+\s*|\s*&\s*|\s+(?:and|aur)\s+|\s*,\s+(?=[a-zA-Z@]))/i)
+        .map((x) => x.trim())
+        .filter((x) => x.length >= 2);
+      return parts.length > 1 ? parts : [t];
+    }
+
     async function handleSend(textOverride) {
       const input = $("chatInput");
-      let raw = (textOverride ?? input.value).trim();
-      if (!raw) return;
+      const orig = (textOverride ?? input.value).trim();
+      if (!orig) return;
       input.value = "";
-      addMessage("user", raw);
+      const cmds = splitMultiCommands(orig);
+      if (cmds.length > 1) {
+        addMessage("user", orig);
+        addMessage("assistant", `Parallel execution started (${cmds.length} commands ek saath): ${cmds.join("  |  ")}`, {
+          agent: "auto",
+          toolLogs: [{ tool: "multi.parallel_dispatch", input: { count: cmds.length, cmds }, result: "launched", ok: true, ms: 1 }]
+        });
+        playSfx("scan");
+        await Promise.allSettled(cmds.map((c) => executeSingleCommand(c, true)));
+        return;
+      }
+      return executeSingleCommand(orig, false);
+    }
+
+    async function executeSingleCommand(rawInput, isBatch = false) {
+      let raw = String(rawInput || "").trim();
+      if (!raw) return;
+      if (!isBatch) addMessage("user", raw);
 
       const ww = stripWakeWord(raw);
       if (ww.matched && !ww.clean) {
@@ -3059,7 +3084,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     // Boot
     applyTheme();
     updateChrome();
-    addMessage("assistant", `IGRIS OS v19 HARDWARE FIX online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
+    addMessage("assistant", `IGRIS OS v20 PARALLEL MULTI-CMD online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
       agent: "auto",
       toolLogs: [{ tool: "system.boot_v2", input: { wake: state.wakeWord }, result: "all_modules_ready", ok: true, ms: 5 }]
     });
