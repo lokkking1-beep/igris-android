@@ -83,21 +83,56 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         setContentView(webView)
     }
 
+    private fun isKnownFemaleVoice(name: String): Boolean {
+        val n = name.lowercase(Locale.ROOT)
+        return n.contains("#female") ||
+            n.contains("female") ||
+            n.contains("hi-in-x-hia") ||
+            n.contains("hi-in-x-cfn") ||
+            n.contains("en-in-x-ahp") ||
+            n.contains("en-in-x-cxx") ||
+            n.contains("en-in-x-ena") ||
+            n.contains("en-in-x-enc") ||
+            n.contains("en-gb-x-gba") ||
+            n.contains("en-gb-x-gbc") ||
+            n.contains("en-us-x-sfg") && n.contains("female")
+    }
+
+    private fun isKnownMaleVoice(name: String): Boolean {
+        val n = name.lowercase(Locale.ROOT)
+        return n.contains("#male") ||
+            n.contains("hi-in-x-hie") ||
+            n.contains("hi-in-x-hid") ||
+            n.contains("hi-in-x-hif") ||
+            n.contains("en-in-x-ene") ||
+            n.contains("en-in-x-end") ||
+            n.contains("en-in-x-eng") ||
+            n.contains("en-gb-x-gbb") ||
+            n.contains("en-gb-x-gbd") ||
+            n.contains("en-us-x-tpd") ||
+            n.contains("en-us-x-iom") ||
+            n.contains("en-us-x-iol")
+    }
+
     private fun findBestStableVoice(engine: TextToSpeech, target: Locale): android.speech.tts.Voice? {
         return try {
             val all = engine.voices ?: return null
             val langTag = target.language.lowercase(Locale.ROOT)
             val countryTag = target.country.lowercase(Locale.ROOT)
-            all.filter { v ->
+            val candidates = all.filter { v ->
                 v.locale.language.lowercase(Locale.ROOT) == langTag &&
                 !v.features.contains("notInstalled")
-            }.sortedByDescending { v ->
+            }
+            if (candidates.isEmpty()) return null
+            candidates.sortedByDescending { v ->
                 var score = v.quality
                 val n = v.name.lowercase(Locale.ROOT)
-                if (v.locale.country.lowercase(Locale.ROOT) == countryTag) score += 220
-                if (n.contains("neural") || n.contains("wavenet") || n.contains("natural")) score += 320
-                // Prefer installed offline/local HD voices for rock-solid zero-lag stability!
-                if (!v.isNetworkConnectionRequired) score += 260
+                // STRICT MALE PRIORITY — remove female voices!
+                if (isKnownMaleVoice(n)) score += 2000
+                if (isKnownFemaleVoice(n)) score -= 3000
+                if (v.locale.country.lowercase(Locale.ROOT) == countryTag) score += 200
+                if (n.contains("neural") || n.contains("wavenet") || n.contains("natural")) score += 280
+                if (!v.isNetworkConnectionRequired) score += 220
                 if (n.contains("legacy")) score -= 250
                 score
             }.firstOrNull()
@@ -132,9 +167,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             )
             lockedEnVoice = findBestStableVoice(tts!!, Locale("en", "IN"))
             lockedHiVoice = findBestStableVoice(tts!!, Locale("hi", "IN"))
-            if (lockedEnVoice != null) tts?.voice = lockedEnVoice
-            tts?.setPitch(1.0f)
-            tts?.setSpeechRate(0.98f)
+            if (lockedHiVoice != null) tts?.voice = lockedHiVoice
+            else if (lockedEnVoice != null) tts?.voice = lockedEnVoice
+            tts?.setPitch(0.88f)
+            tts?.setSpeechRate(0.96f)
         }
     }
 
@@ -148,11 +184,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             else -> Locale("en", "IN")
         }
         pickBestHumanVoice(engine, locale)
-        // Natural human cadence (avoid artificially low robotic pitch!)
-        val naturalPitch = if (pitch < 0.94f) 1.0f else pitch.coerceIn(0.85f, 1.25f)
-        val naturalRate = rate.coerceIn(0.85f, 1.15f)
-        engine.setPitch(naturalPitch)
-        engine.setSpeechRate(naturalRate)
+        // Warm natural MALE voice pitch (never push back up to 1.0f!)
+        val hasKnownMale = (engine.voice != null && isKnownMaleVoice(engine.voice.name))
+        val malePitch = if (hasKnownMale) 0.94f else 0.80f
+        val finalPitch = malePitch.coerceIn(0.75f, 1.05f)
+        val finalRate = rate.coerceIn(0.88f, 1.12f)
+        engine.setPitch(finalPitch)
+        engine.setSpeechRate(finalRate)
         engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "igris_utt")
     }
 

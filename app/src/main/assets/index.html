@@ -2670,37 +2670,50 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 
     async function autoLearnFromInternet(topic) {
       const clean = String(topic || "").trim();
-      if (!clean) return { ok: false, text: "Topic batao kya sikhna hai." };
+      if (!clean) return { ok: false, text: "Topic likho ya bolo, jaise: auto learn quantum computing." };
+      // 1) Try Wikipedia opensearch + REST summary
       try {
-        const searchUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(clean)}&limit=3&namespace=0&format=json&origin=*`;
-        const sRes = await fetch(searchUrl);
+        const sRes = await fetch(`https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(clean)}&limit=1&namespace=0&format=json&origin=*`);
         const sData = await sRes.json();
-        const titles = (Array.isArray(sData) && Array.isArray(sData[1]) && sData[1].length) ? sData[1] : [clean];
-        const learned = [];
-        for (const title of titles.slice(0, 3)) {
-          try {
-            const sumUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`;
-            const r = await fetch(sumUrl);
-            if (!r.ok) continue;
-            const d = await r.json();
-            if (d && d.extract) {
-              const e = saveKnowledgeEntry(d.title || title, d.extract, d.content_urls?.desktop?.page || "Wikipedia");
-              if (e) learned.push(e);
-            }
-          } catch {}
+        const title = (sData && sData[1] && sData[1][0]) ? sData[1][0] : clean;
+        const pRes = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`);
+        if (pRes.ok) {
+          const p = await pRes.json();
+          if (p && p.extract) {
+            const sum = p.extract.slice(0, 650);
+            saveKnowledgeEntry(p.title || title, sum, "internet_wiki");
+            return {
+              ok: true,
+              text: `Seekh liya "${p.title || title}" (Wikipedia):\n${sum}`,
+              speakText: `Maine ${p.title || title} ke baare me seekh liya. ${sum.slice(0, 180)}`
+            };
+          }
         }
-        if (!learned.length) return { ok: false, text: `"${clean}" par internet se data nahi mila.` };
-        const lead = learned[0];
-        const extra = learned.length > 1 ? `\n\n+ Saath me ${learned.length - 1} related topics bhi yaad rakh liye: ${learned.slice(1).map((x) => x.topic).join(", ")}.` : "";
-        return {
-          ok: true,
-          text: `Internet se sikh kar yaad rakh liya (${learned.length} topic):\n• ${lead.topic}: ${lead.summary}${extra}`,
-          speakText: `${lead.topic} ke baare me internet se sikh kar yaad rakh liya. ${lead.summary.slice(0, 180)}`,
-          learned
-        };
-      } catch (e) {
-        return { ok: false, text: `Auto-learn internet error: ${e.message}` };
-      }
+      } catch (_) {}
+
+      // 2) Fallback: DuckDuckGo Instant Answer API
+      try {
+        const dRes = await fetch(`https://api.duckduckgo.com/?q=${encodeURIComponent(clean)}&format=json&no_html=1&skip_disambig=1`);
+        if (dRes.ok) {
+          const d = await dRes.json();
+          const ans = d.AbstractText || d.Answer || (d.RelatedTopics && d.RelatedTopics[0] && d.RelatedTopics[0].Text);
+          if (ans) {
+            const sum = String(ans).slice(0, 600);
+            saveKnowledgeEntry(clean, sum, "internet_ddg");
+            return {
+              ok: true,
+              text: `Seekh liya "${clean}" (Web):\n${sum}`,
+              speakText: `Maine ${clean} ke baare me seekh liya. ${sum.slice(0, 180)}`
+            };
+          }
+        }
+      } catch (_) {}
+
+      return {
+        ok: false,
+        text: `"${clean}" internet se abhi nahi mila (net check karo). Khud sikhana ho to bolo: yad rakh ${clean} ka matlab ...`,
+        speakText: `${clean} abhi internet se nahi mila. Aap khud bata do, main yaad rakh lunga.`
+      };
     }
 
     async function handleAutoLearnIntercept(raw) {
@@ -2896,44 +2909,129 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       return false;
     }
 
+    const _igrisLastReplies = [];
+    function chooseFresh(arr) {
+      if (!arr || !arr.length) return "";
+      const fresh = arr.filter((line) => !_igrisLastReplies.includes(line));
+      const pool = fresh.length ? fresh : arr;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      _igrisLastReplies.push(pick);
+      if (_igrisLastReplies.length > 8) _igrisLastReplies.shift();
+      return pick;
+    }
+
     function buildHumanChatReply(rawText) {
       const q = String(rawText || "").toLowerCase().trim();
-      const choose = (arr) => arr[Math.floor(Math.random() * arr.length)];
       const now = new Date();
       const hr = now.getHours();
-      const timeStr = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      const userNameHit = (state.knowledgeBase || []).find((x) => /mera naam|my name is/i.test(x.summary));
+      const timeStr = now.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
+      const kb = Array.isArray(state.knowledgeBase) ? state.knowledgeBase : [];
+      const userNameHit = kb.find((x) => /mera naam|my name is/i.test(x.summary));
       const buddy = userNameHit ? (userNameHit.summary.match(/(?:mera naam|my name is)\s+([a-zA-Z]+)/i)?.[1] || "bhai") : "bhai";
 
-      if (/^(?:thanks|thank you|thx|shukriya|dhanyawad)/i.test(q))
-        return choose([`Koi baat nahi ${buddy}! Tere liye hamesha ready hoon.`, `Are mention not ${buddy}, apni hi baat hai!`]);
-      if (/^(?:ok|okay|thik hai|theek hai|sahi hai|acha|achha|nice|mast|op|cool|badhiya)\b/i.test(q))
-        return choose([`Haan ${buddy}! Aur bata, aage kya plan hai?`, `Ekdam set! Koi aur idea ya masti karni ho to bol.`]);
-      if (/(?:bhook|khana|dinner|lunch|breakfast|maggi|pizza|chai|coffee)/i.test(q))
-        return choose([`Arre ${buddy}, pehle kuch achha khaa le! Main hoon na — chai/coffee ka time lag raha hai.`, `Mujhe bhi light electricity ki bhook lagi hai 😄 Tu bata, aaj paneer ya maggi?`]);
-      if (/(?:mood off|sad|udaas|tension|stress|pareshan|dar lag)/i.test(q))
-        return choose([`Arre ${buddy}, tension mat le — jo bhi chal raha hai mujhse share kar, ya ek light joke sunaun?`, `Main yahin hoon ${buddy}. Ek lambi saans le, paani pi — thoda halka feel hoga.`]);
-      if (/(?:motivation|himmat|haar|man nahi lag|lazy|alas)/i.test(q))
-        return choose([`Sun ${buddy} — sirf 5 minute ka chhota step le, baaki momentum khud ban jayega! Chal main 25 min timer laga doon?`, `Tu already itna aage aa gaya hai ${buddy}, bas thoda sa push aur!`]);
-      if (/(?:padhai|exam|study|python|coding|bug|error|project|kaam)/i.test(q))
-        return choose([`Coding ya padhai me atka hai ${buddy}? Topic bol, main aasaan language me samjha deta hoon!`, `Bug to hote rehte hain ${buddy}, par hum fix kar lenge! Bata exact kya aa raha hai?`]);
-      if (/(?:time|kitne baje|samay|date|tarikh)/i.test(q))
-        return `Abhi ${timeStr} ho rahe hain ${buddy}! ${hr < 12 ? "Subah ka mast time hai." : hr < 17 ? "Dopahar chal rahi hai." : hr < 21 ? "Shaam ka relax time hai." : "Raat ho gayi hai, thoda rest bhi lena!"}`;
-      if (/(?:kya kar raha|kya chal raha|what are you doing)/i.test(q))
-        return choose([`Bas tera wait kar raha tha ${buddy}, CPU me thoda ghoom raha tha! Tu bata?`, `Tere phone ko guard kar raha hoon ${buddy} — koi boring kaam ho to de de!`]);
-      if (/(?:fact|kuch naya|story|kahani|bata kuch)/i.test(q))
-        return choose([
-          `Mast fact sun ${buddy}: Octopus ke paas 3 dil aur neela khoon hota hai — ek dil sirf coding ki tarah stress sambhalta hai!`,
-          `Sun: Space me bilkul shanti hoti hai kyunki wahan hawa nahi hoti, matlab wahan DJ baja bhi do to koi sunega nahi!`
-        ]);
-      if (/(?:haan|ha|yes|nahi|nope|na)/i.test(q) && q.length < 12)
-        return choose([`Samjha ${buddy}! Thoda aur detail me bata kya karna hai?`, `Thik hai ${buddy}, bol phir kya scene hai?`]);
+      // Check learned memory FIRST so Auto-Learn facts actually show up in normal chat!
+      if (q.length >= 4 && typeof recallKnowledge === "function") {
+        const memHit = recallKnowledge(q);
+        if (memHit) {
+          const intros = [
+            `Arey ${buddy}, yeh to maine pehle hi seekh rakha hai (${memHit.topic}): `,
+            `Yaad hai mujhe! ${memHit.topic} ke baare me: `,
+            `Haan ${buddy}, meri memory me hai — `
+          ];
+          return chooseFresh(intros) + memHit.summary;
+        }
+      }
 
-      // Smart conversational fallback — feels human, never prints a dry command manual!
-      return choose([
-        `Suna maine "${rawText}" — interesting baat hai ${buddy}! Thoda aur bata iske baare me, ya bol 'auto learn ${rawText.split(/\s+/).slice(0,2).join(" ")}' taaki main internet se detail le aaun.`,
-        `Haan ${buddy}, point samajh aa raha hai. Waise ispe mera simple take yahi hai — aaram se decide karte hain! Full genius AI jawab ke liye Settings me free Gemini key daal dena.`,
-        `Arre wah ${buddy}, "${rawText}" par baat karne me maza aayega! Bata aur kya soch raha hai tu?`
+      if (/^(?:thanks|thank you|thx|shukriya|dhanyawad)/i.test(q))
+        return chooseFresh([
+          `Koi baat nahi ${buddy}! Apna hi scene hai.`,
+          `Mention not yaar, jab chahiye tab bula lena.`,
+          `Khushi hui kaam aakar ${buddy}! Aur kuch chahiye?`,
+          `Are tu dost hai ${buddy}, thank you kaisa!`
+        ]);
+
+      if (/^(?:ok|okay|thik hai|theek hai|sahi hai|acha|achha|nice|mast|op|cool|badhiya|great|super)/i.test(q))
+        return chooseFresh([
+          `Ekdam solid ${buddy}! Ab next kya plan hai?`,
+          `Sahi baat hai! Waise kuch naya sikhaun ya koi task karu?`,
+          `Badhiya scene hai ${buddy}, bol aur kya chal raha hai?`,
+          `Full power! Koi app kholna ho ya joke sunna ho to seedha bol.`
+        ]);
+
+      if (/(?:bhook|khana|dinner|lunch|breakfast|maggi|pizza|chai|coffee|nashta)/i.test(q))
+        return chooseFresh([
+          `Arre ${buddy}, pehle kuch badhiya khaa le! Chai ya coffee mil jaye to maza aa jaye.`,
+          `Mujhe bhi 100% battery wali chai peeni hai 😄 Tu bata aaj kya bana hai?`,
+          `Khana skip mat karna yaar — dimag aur code dono khaali pet hang ho jaate hain!`,
+          `Poha, maggi ya paneer? Jaldi choose kar ${buddy}, mujhe bhi sunke bhook lag gayi!`
+        ]);
+
+      if (/(?:mood off|sad|udaas|tension|stress|pareshan|dar lag|akela)/i.test(q))
+        return chooseFresh([
+          `Arre ${buddy}, zyada load mat le. Jo dimag me hai seedha bol de, halka feel hoga.`,
+          `Main yahin hoon yaar. Ek glass paani pi, 2 minute aankh band kar — phir solve karte hain.`,
+          `Har din ek jaisa nahi hota ${buddy}. Chal ek mast joke sunaun ya koi gaana chala du?`,
+          `Sun bhai, tu strong hai — chhoti si break le aur wapas full form me aa ja.`
+        ]);
+
+      if (/(?:motivation|himmat|haar|man nahi lag|lazy|alas|bor)/i.test(q))
+        return chooseFresh([
+          `Sun ${buddy} — sirf 5 minute start kar, baaki mood apne aap ban jayega!`,
+          `Bada goal chhod, bas abhi ka ek chhota step le. Timer laga du 25 minute ka?`,
+          `Aalas sabko aata hai yaar, par jo aaj thoda push kar leta hai wahi aage nikalta hai!`,
+          `Ek kaam kar, paani pi aur kursi seedhi kar — chalo 10 minute ka sprint maarte hain!`
+        ]);
+
+      if (/(?:padhai|exam|study|python|coding|bug|error|project|kaam)/i.test(q))
+        return chooseFresh([
+          `Code ya padhai me kahin atka hai ${buddy}? Exact line bata, ek saath todte hain!`,
+          `Bug to developer ka asli dost hota hai yaar 😄 Bata kaun sa error dimag kha raha hai?`,
+          `Padhai boring lag rahi hai? Topic bol, main story ki tarah simple samjha deta hoon!`,
+          `Chal ek kaam karte hain — "auto learn <topic>" bol de, main crisp summary le aata hoon.`
+        ]);
+
+      if (/(?:time|kitne baje|samay|date|tarikh)/i.test(q))
+        return `Abhi ${timeStr} ho rahe hain ${buddy}! ${hr < 12 ? "Fresh subah hai." : hr < 17 ? "Dopahar chal rahi hai." : hr < 21 ? "Shaam ka mast time hai." : "Raat ho gayi hai, neend poori karna!"}`;
+
+      if (/(?:kya kar raha|kya chal raha|what are you doing|aur bata)/i.test(q))
+        return chooseFresh([
+          `Bas tere agle command ke wait me baitha tha ${buddy}. Tu bata, aaj ka mood kaisa hai?`,
+          `Phone ke andar chill kar raha hoon yaar, battery ki hawa kha raha hoon!`,
+          `Teri memory fresh rakh raha tha aur naye shortcuts yaad kar raha tha. Kya scene hai?`,
+          `Kuch khaas nahi, bas tere dost ban ke ready hoon! Koi kaam de ya masti karein?`
+        ]);
+
+      if (/(?:naam kya|who are you|kaun ho|tu kaun|apna intro)/i.test(q))
+        return chooseFresh([
+          `Main Igris hoon ${buddy} — tera personal AI dost, phone operator aur thoda sa joker bhi!`,
+          `Naam Igris, kaam tera phone sambhalna aur tujhse insano ki tarah bakbak karna!`,
+          `Tera apna AI bhai hoon yaar — apps kholna, torch jalana, alarm lagana aur masti karna sab aata hai.`
+        ]);
+
+      if (/(?:fact|kuch naya|story|kahani|bata kuch)/i.test(q))
+        return chooseFresh([
+          `Sun ek mast fact ${buddy}: Octopus ke paas 3 dil aur neela khoon hota hai!`,
+          `Jaanta hai? Space me bilkul shanti hoti hai kyunki wahan awaaz travel karne ke liye hawa hi nahi hoti.`,
+          `Ek ajeeb fact: Shahad (honey) hazaaron saal tak kharab nahi hota!`,
+          `Interesting baat: Insaan ke dimag me jitni electricity banti hai, usse ek chhota LED bulb jal sakta hai.`
+        ]);
+
+      if (/(?:haan|ha|yes|nahi|nope|na)/i.test(q) && q.length < 14)
+        return chooseFresh([
+          `Samajh gaya ${buddy}! Thoda aur khul ke bata kya scene hai?`,
+          `Thik hai bhai, ab aage kya karna hai?`,
+          `Accha ji! Phir bol, main kya help karu?`
+        ]);
+
+      // Dynamic non-repeating conversational fallback — feels alive, never prints the same line!
+      const topicHint = rawText.split(/\s+/).slice(0, 3).join(" ");
+      return chooseFresh([
+        `Suna maine "${rawText}" — waise ispe tera kya plan hai ${buddy}?`,
+        `Oho, "${rawText}" par baat ho rahi hai! Thoda aur detail bata, sunne me maza aa raha hai.`,
+        `Point sahi hai tera ${buddy}. Agar chahe to "auto learn ${topicHint}" bol de, main internet se pakki jaankari nikal launga.`,
+        `Accha interesting baat boli tune! Waise kya mujhe yeh yaad rakhna chahiye? ("yad rakh ..." bol dena).`,
+        `Haan ${buddy}, samajh raha hoon main. Aur bata, koi app kholun ya iske baare me aur search karun?`,
+        `Mast topic pakda hai tune! Seedha bata — solution chahiye ya bas thodi chill baat karni hai?`
       ]);
     }
 
