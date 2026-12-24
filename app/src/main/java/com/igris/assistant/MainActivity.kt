@@ -715,6 +715,41 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         sendJs("window.onNativeWakeHeard && window.onNativeWakeHeard(${JSONObject.quote(text)});")
     }
 
+
+    private fun pickIgrisDeepVoice(text: String) {
+        try {
+            val engine = tts ?: return
+            val hasDevanagari = text.any { it in '\u0900'..'\u097F' }
+            val lower = text.lowercase(Locale.ROOT)
+            val hinglishHints = listOf("haan", "bhai", "boss", "karo", "mera", "tera", "nahi", "kya", "hai", "hoon", "batao", "sun", "aaj", "abhi", "thik", "mast")
+            val isHindi = hasDevanagari || hinglishHints.any { Regex("\\b$it\\b").containsMatchIn(lower) }
+            val targetLocale = if (isHindi) Locale("hi", "IN") else Locale("en", "GB")
+            val res = engine.setLanguage(targetLocale)
+            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                engine.setLanguage(Locale("en", "IN"))
+            }
+            val voices = engine.voices ?: return
+            val femaleHints = listOf("hia", "cfn", "ahp", "cxx", "ena", "female", "woman", "sfg", "gba", "gbc")
+            val malePrefs = listOf("hie", "hid", "gbb", "gbd", "ene", "end", "tpd", "iom", "iol", "male")
+            val lang = targetLocale.language.lowercase(Locale.ROOT)
+            val candidates = voices.filter {
+                it.locale.language.lowercase(Locale.ROOT) == lang &&
+                femaleHints.none { f -> it.name.lowercase(Locale.ROOT).contains(f) }
+            }
+            val best = candidates.firstOrNull { v ->
+                malePrefs.any { mp -> v.name.lowercase(Locale.ROOT).contains(mp) }
+            } ?: candidates.firstOrNull()
+            if (best != null) engine.voice = best
+        } catch (_: Exception) {}
+    }
+
+    private fun shapeIgrisCadence(raw: String): String {
+        return raw.replace("!", ".")
+            .replace(" — ", ", ")
+            .replace("...", ", ")
+            .trim()
+    }
+
     override fun onDestroy() {
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
 
@@ -728,7 +763,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     class IgrisBridge(private val act: MainActivity) {
         @JavascriptInterface
         fun speak(text: String) {
-            speakEmo(text, 0.92f, 1.0f)
+            speakEmo(text, 0.80f, 0.94f)
         }
 
         @JavascriptInterface
@@ -750,9 +785,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         }, 600L)
                         return@runOnUiThread
                     }
-                    act.tts?.setPitch(pitch.coerceIn(0.75f, 1.25f))
-                    act.tts?.setSpeechRate(rate.coerceIn(0.75f, 1.25f))
-                    act.tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "igris_tts")
+                    act.pickIgrisDeepVoice(clean)
+                    val shaped = act.shapeIgrisCadence(clean)
+                    act.tts?.setPitch((pitch - 0.08f).coerceIn(0.72f, 1.02f))
+                    act.tts?.setSpeechRate((rate - 0.04f).coerceIn(0.84f, 1.06f))
+                    act.tts?.speak(shaped, TextToSpeech.QUEUE_FLUSH, null, "igris_tts")
                 } catch (e: Exception) {
                     Toast.makeText(act, "TTS err: ${e.message}", Toast.LENGTH_SHORT).show()
                 }

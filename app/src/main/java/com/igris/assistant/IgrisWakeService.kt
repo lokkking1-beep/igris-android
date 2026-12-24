@@ -72,13 +72,32 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener {
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
-                tts?.setPitch(0.88f)
-                tts?.setSpeechRate(0.98f)
+                pickDeepMaleVoice(Locale("hi", "IN"))
+                tts?.setPitch(0.80f)
+                tts?.setSpeechRate(0.94f)
                 ttsReady = true
             } catch (_: Exception) {
                 ttsReady = true
             }
         }
+    }
+
+
+    private fun pickDeepMaleVoice(locale: Locale) {
+        try {
+            val voices = tts?.voices ?: return
+            val femaleHints = listOf("hia", "cfn", "ahp", "cxx", "ena", "female", "woman", "sfg", "gba", "gbc")
+            val malePrefs = listOf("hie", "hid", "gbb", "gbd", "ene", "end", "tpd", "iom", "iol", "male")
+            val lang = locale.language.lowercase(Locale.ROOT)
+            val candidates = voices.filter {
+                it.locale.language.lowercase(Locale.ROOT) == lang &&
+                femaleHints.none { f -> it.name.lowercase(Locale.ROOT).contains(f) }
+            }
+            val best = candidates.firstOrNull { v ->
+                malePrefs.any { m -> v.name.lowercase(Locale.ROOT).contains(m) }
+            } ?: candidates.firstOrNull()
+            if (best != null) tts?.voice = best
+        } catch (_: Exception) {}
     }
 
     private fun speakFromService(text: String) {
