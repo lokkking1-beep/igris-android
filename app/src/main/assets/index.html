@@ -2427,19 +2427,66 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
         return true;
       }
 
-      // 6) WhatsApp Quick Send (share text to WhatsApp)
-      const waSend = raw.match(/^whatsapp\s+(?:pe|par|me|mein)\s+(.+?)\s+(?:bhejo|send\s+karo|message\s+karo)$/i);
-      if (waSend) {
-        const body = waSend[1].trim();
-        let msg = `WhatsApp share me "${body}" open hoga (APK me).`;
+      // 6) REAL Multi-App Messaging: WhatsApp, SMS, Telegram, Instagram, Share (by contact name or number!)
+      const msgClean = String(raw || "").trim().replace(/[.!?,।]+$/g, "").trim();
+
+      // 6a) "whatsapp pe mummy ko hello bhejo" / "mummy ko whatsapp pe hello bhejo" / "whatsapp mummy: hello"
+      const waDirect = msgClean.match(/^whatsapp\s+(?:pe|par|me|mein)\s+(.+?)\s+ko\s+(.+?)(?:\s+(?:bhejo|send\s+karo|message\s+karo|msg\s+karo))?$/i)
+        || msgClean.match(/^(.+?)\s+ko\s+whatsapp\s+(?:pe|par|me|mein)\s+(.+?)(?:\s+(?:bhejo|send\s+karo|message\s+karo|msg\s+karo))?$/i)
+        || msgClean.match(/^(?:whatsapp|wa)\s+([^:]+):\s*(.+)$/i)
+        || msgClean.match(/^send\s+whatsapp\s+(?:to\s+)?([^:]+?)\s+saying\s+(.+)$/i);
+      if (waDirect) {
+        const who = waDirect[1].trim();
+        const body = waDirect[2].trim();
+        let msg = `WhatsApp par ${who} ko "${body}" ready hai!`;
         let ok = true;
-        if (window.IgrisNative && typeof window.IgrisNative.openWhatsAppSend === "function") {
-          msg = window.IgrisNative.openWhatsAppSend(body);
+        if (window.IgrisNative && typeof window.IgrisNative.sendWhatsAppTo === "function") {
+          msg = window.IgrisNative.sendWhatsAppTo(who, body);
           ok = String(msg).startsWith("OK:");
         }
         addMessage("assistant", msg, {
           agent: "phone",
-          toolLogs: [{ tool: "phone.whatsapp_send", input: { text: body }, result: msg, ok, ms: 16 }]
+          toolLogs: [{ tool: "phone.whatsapp_to", input: { who, body }, result: msg, ok, ms: 22 }]
+        });
+        playSfx(ok ? "confirm" : "stop");
+        return true;
+      }
+
+      // 6b) "mummy ko message bhejo hello" / "mummy ko sms karo hello" / "message mummy: hello" / "text rahul: hi"
+      const smsDirect = msgClean.match(/^(.+?)\s+ko\s+(?:sms|message|msg|text|मैसेज)\s+(?:bhejo|karo|kar\s*do|भेजो|करो)\s+(.+)$/i)
+        || msgClean.match(/^(.+?)\s+ko\s+(.+?)\s+(?:sms|message|msg|text|मैसेज)\s+(?:bhejo|karo|kar\s*do|भेजो|करो)$/i)
+        || msgClean.match(/^(?:sms|message|text|msg)\s+([^:]+):\s*(.+)$/i);
+      if (smsDirect) {
+        const who = smsDirect[1].trim();
+        const body = smsDirect[2].trim();
+        let msg = `SMS par ${who} ko "${body}" ready hai!`;
+        let ok = true;
+        if (window.IgrisNative && typeof window.IgrisNative.sendSmsTo === "function") {
+          msg = window.IgrisNative.sendSmsTo(who, body);
+          ok = String(msg).startsWith("OK:");
+        }
+        addMessage("assistant", msg, {
+          agent: "phone",
+          toolLogs: [{ tool: "phone.sms_to", input: { who, body }, result: msg, ok, ms: 22 }]
+        });
+        playSfx(ok ? "confirm" : "stop");
+        return true;
+      }
+
+      // 6c) "telegram pe hello bhejo" / "insta pe hi bhejo" / "whatsapp pe hello bhejo"
+      const appShare = msgClean.match(/^(whatsapp|telegram|insta|instagram|gmail)\s+(?:pe|par|me|mein)\s+(.+?)\s+(?:bhejo|send\s+karo|message\s+karo|share\s+karo)$/i);
+      if (appShare) {
+        const appName = appShare[1].trim();
+        const body = appShare[2].trim();
+        let msg = `${appName} me "${body}" share karne ke liye ready hai!`;
+        let ok = true;
+        if (window.IgrisNative && typeof window.IgrisNative.shareTextToApp === "function") {
+          msg = window.IgrisNative.shareTextToApp(appName, body);
+          ok = String(msg).startsWith("OK:");
+        }
+        addMessage("assistant", msg, {
+          agent: "phone",
+          toolLogs: [{ tool: "phone.share_to_app", input: { appName, body }, result: msg, ok, ms: 20 }]
         });
         playSfx(ok ? "confirm" : "stop");
         return true;
@@ -3522,7 +3569,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       } else if (awaitCmd && txt.length > 1) {
         awaitCmd = false;
         handleSend(txt);
-      } else if (/^(?:call|dial|phone|कॉल|फोन|open|torch|flashlight)\b/i.test(txt)) {
+      } else if (/^(?:call|dial|phone|कॉल|फोन|open|torch|flashlight|whatsapp|message|sms|text|telegram)\b/i.test(txt)) {
         // Direct hands-free action command even if wake word was missed!
         handleSend(txt);
       }

@@ -1054,6 +1054,158 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         }
 
+        private fun resolveContactNumber(nameOrNumber: String): Pair<String, String>? {
+            val raw = nameOrNumber.trim().replace(Regex("[.!?,।]+$"), "").trim()
+            if (raw.isBlank()) return null
+            val digitsOnly = raw.replace(Regex("[^0-9+]"), "")
+            if (digitsOnly.length >= 10 && raw.all { it.isDigit() || it in "+- ()" }) {
+                return Pair(raw, digitsOnly)
+            }
+            val hasContactsPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+                ctx, Manifest.permission.READ_CONTACTS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasContactsPerm) return null
+            val ql = raw.lowercase(Locale.ROOT)
+            val terms = when {
+                ql in listOf("mummy", "mom", "maa", "mother", "ammi", "aai", "मम्मी", "माँ", "मां", "आई") ->
+                    listOf(raw, "mummy", "mom", "maa", "mother", "aai", "ammi")
+                ql in listOf("papa", "dad", "father", "baba", "abbu", "पापा", "डैड", "बाबा") ->
+                    listOf(raw, "papa", "dad", "father", "baba", "abbu")
+                ql in listOf("bhai", "brother", "bhaiya", "भाई", "भैया") ->
+                    listOf(raw, "bhai", "brother", "bhaiya")
+                else -> listOf(raw)
+            }.distinct()
+            val cr = ctx.contentResolver
+            val uri = android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+            val proj = arrayOf(
+                android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
+            )
+            for (term in terms) {
+                cr.query(uri, proj, "${android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?", arrayOf("%$term%"), null)?.use { c ->
+                    var bestName = ""
+                    var bestNum = ""
+                    while (c.moveToNext()) {
+                        val name = c.getString(0) ?: continue
+                        val num = c.getString(1) ?: continue
+                        if (name.equals(term, ignoreCase = true)) return Pair(name, num)
+                        if (bestNum.isBlank()) { bestName = name; bestNum = num }
+                    }
+                    if (bestNum.isNotBlank()) return Pair(bestName, bestNum)
+                }
+            }
+            return null
+        }
+
+        private fun normalizeIndianPhone(num: String): String {
+            var d = num.replace(Regex("[^0-9]"), "")
+            if (d.length == 10) d = "91$d"
+            else if (d.length == 11 && d.startsWith("0")) d = "91${d.substring(1)}"
+            return d
+        }
+
+        @JavascriptInterface
+        fun sendWhatsAppTo(target: String, message: String): String {
+            return try {
+                val enc = java.net.URLEncoder.encode(message.trim(), "UTF-8")
+                val resolved = resolveContactNumber(target)
+                if (resolved != null) {
+                    val phone = normalizeIndianPhone(resolved.second)
+                    val url = "https://api.whatsapp.com/send?phone=$phone&text=$enc"
+                    val i = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    act.runOnUiThread {
+                        try { ctx.startActivity(i) } catch (_: Exception) {}
+                    }
+                    "OK: WhatsApp par ${resolved.first} ka chat message ke saath khol diya!"
+                } else {
+                    val i = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, message)
+                        setPackage("com.whatsapp")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    act.runOnUiThread {
+                        try { ctx.startActivity(i) } catch (_: Exception) {
+                            try {
+                                ctx.startActivity(Intent.createChooser(i, "Send message").apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                })
+                            } catch (_: Exception) {}
+                        }
+                    }
+                    "OK: WhatsApp share open kar diya — '$target' ko select karke Send dabao!"
+                }
+            } catch (e: Exception) {
+                "ERR: WhatsApp message fail (${e.message})"
+            }
+        }
+
+        @JavascriptInterface
+        fun sendSmsTo(target: String, message: String): String {
+            return try {
+                val resolved = resolveContactNumber(target)
+                val phone = resolved?.second?.replace(Regex("[^0-9+]"), "") ?: ""
+                val uri = if (phone.isNotBlank()) "smsto:$phone" else "smsto:"
+                val i = Intent(Intent.ACTION_SENDTO, android.net.Uri.parse(uri)).apply {
+                    putExtra("sms_body", message)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                act.runOnUiThread {
+                    try { ctx.startActivity(i) } catch (_: Exception) {}
+                }
+                if (resolved != null) {
+                    "OK: SMS me ${resolved.first} ($phone) aur message ready hai!"
+                } else {
+                    "OK: SMS app message ke saath khol diya — '$target' choose karo!"
+                }
+            } catch (e: Exception) {
+                "ERR: SMS fail (${e.message})"
+            }
+        }
+
+        @JavascriptInterface
+        fun shareTextToApp(appName: String, message: String): String {
+            return try {
+                val q = appName.trim().lowercase(Locale.ROOT)
+                val pkg = when {
+                    q.contains("whatsapp") || q == "wa" -> "com.whatsapp"
+                    q.contains("telegram") || q == "tg" -> "org.telegram.messenger"
+                    q.contains("insta") -> "com.instagram.android"
+                    q.contains("gmail") || q.contains("mail") -> "com.google.android.gm"
+                    else -> null
+                }
+                val i = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, message)
+                    if (pkg != null) setPackage(pkg)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                act.runOnUiThread {
+                    try {
+                        ctx.startActivity(if (pkg != null) i else Intent.createChooser(i, "Share via").apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        })
+                    } catch (_: Exception) {
+                        try {
+                            val fb = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, message)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            ctx.startActivity(Intent.createChooser(fb, "Share message").apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            })
+                        } catch (_: Exception) {}
+                    }
+                }
+                "OK: ${appName.ifBlank { "Share" }} me message ready kar diya!"
+            } catch (e: Exception) {
+                "ERR: Share fail (${e.message})"
+            }
+        }
+
         @JavascriptInterface
         fun openWhatsAppSend(text: String): String {
             return try {
