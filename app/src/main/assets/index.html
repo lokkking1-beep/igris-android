@@ -2595,12 +2595,56 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       recognition.onerror = () => { showToast("Mic unavailable/denied."); setStatus("idle", "Ready."); };
       recognition.onend = () => { $("micBtn").classList.remove("recording"); if (!state.runningTask) setStatus("idle", "Ready."); };
     }
+    window.onNativeWakeState = (active) => {
+      state.wakeEnabled = Boolean(active);
+      updateChrome();
+      if (active) setStatus("listening", `"${state.wakeWord}" bolne par chalu hoga (Native)...`);
+      else setStatus("idle", "Wake listener off.");
+    };
+    window.onNativeWakeError = (msg) => {
+      state.wakeEnabled = false;
+      updateChrome();
+      showToast("Wake error: " + msg);
+      setStatus("idle", "Wake mic error: " + msg);
+    };
+    window.onNativeWakeHeard = (spoken) => {
+      const txt = String(spoken || "").trim();
+      if (!txt) return;
+      const ww = stripWakeWord(txt);
+      if (ww.matched) {
+        playSfx("wake");
+        if (ww.clean) {
+          awaitCmd = false;
+          handleSend(`${state.wakeWord}, ${ww.clean}`);
+        } else {
+          awaitCmd = true;
+          showToast(`${state.assistantName} active! Command bolo...`);
+          speak("Haan, sun raha hoon");
+        }
+      } else if (awaitCmd && txt.length > 1) {
+        awaitCmd = false;
+        handleSend(txt);
+      }
+    };
+
     function stopWake() {
       state.wakeEnabled = false; awaitCmd = false;
+      if (window.IgrisNative && typeof window.IgrisNative.stopNativeWake === "function") {
+        try { window.IgrisNative.stopNativeWake(); } catch {}
+      }
       if (wakeRec) { try { wakeRec.onend = null; wakeRec.stop(); } catch {} wakeRec = null; }
       setStatus("idle", "Wake listener off."); updateChrome();
     }
     function startWake() {
+      if (window.IgrisNative && typeof window.IgrisNative.startNativeWake === "function") {
+        try {
+          playSfx("wake");
+          window.IgrisNative.startNativeWake(state.voiceLang || "en-IN");
+          return;
+        } catch (e) {
+          showToast("Native wake err: " + e.message);
+        }
+      }
       enableLiveMic();
       if (!SR) return showToast("Browser SpeechRecognition unavailable.");
       state.wakeEnabled = true; updateChrome();
@@ -3084,7 +3128,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     // Boot
     applyTheme();
     updateChrome();
-    addMessage("assistant", `IGRIS OS v20 PARALLEL MULTI-CMD online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
+    addMessage("assistant", `IGRIS OS v21 NATIVE WAKE online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
       agent: "auto",
       toolLogs: [{ tool: "system.boot_v2", input: { wake: state.wakeWord }, result: "all_modules_ready", ok: true, ms: 5 }]
     });

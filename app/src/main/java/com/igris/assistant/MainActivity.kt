@@ -13,6 +13,8 @@ import android.widget.Toast
 import java.io.File
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -35,6 +37,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var speechRecognizer: SpeechRecognizer? = null
+    private var wakeLoopActive = false
+    private var wakeLang = "en-IN"
+    private val wakeHandler = Handler(Looper.getMainLooper())
+    private var wakeRestartRunnable: Runnable? = null
     private val sfxPlayers = mutableListOf<MediaPlayer>()
     private var introPlayer: MediaPlayer? = null
 
@@ -249,6 +255,105 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    fun startNativeWakeLoop(lang: String) {
+        wakeLang = if (lang.isBlank()) "en-IN" else lang
+        wakeLoopActive = true
+        sendJs("window.onNativeWakeState && window.onNativeWakeState(true);")
+        runWakeListenOnce()
+    }
+
+    fun stopNativeWakeLoop() {
+        wakeLoopActive = false
+        wakeRestartRunnable?.let { wakeHandler.removeCallbacks(it) }
+        wakeRestartRunnable = null
+        runOnUiThread {
+            try { speechRecognizer?.cancel() } catch (_: Exception) {}
+            try { speechRecognizer?.destroy() } catch (_: Exception) {}
+            speechRecognizer = null
+        }
+        sendJs("window.onNativeWakeState && window.onNativeWakeState(false);")
+    }
+
+    private fun scheduleWakeRestart(delayMs: Long = 550L) {
+        if (!wakeLoopActive) return
+        wakeRestartRunnable?.let { wakeHandler.removeCallbacks(it) }
+        val r = Runnable {
+            if (wakeLoopActive) runWakeListenOnce()
+        }
+        wakeRestartRunnable = r
+        wakeHandler.postDelayed(r, delayMs)
+    }
+
+    private fun runWakeListenOnce() {
+        runOnUiThread {
+            if (!wakeLoopActive) return@runOnUiThread
+            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                wakeLoopActive = false
+                sendJs("window.onNativeWakeError && window.onNativeWakeError('SpeechRecognizer unavailable');")
+                return@runOnUiThread
+            }
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                wakeLoopActive = false
+                sendJs("window.onNativeWakeError && window.onNativeWakeError('Mic permission missing');")
+                return@runOnUiThread
+            }
+            try { speechRecognizer?.destroy() } catch (_: Exception) {}
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+                setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        sendJs("window.onNativeVoiceState && window.onNativeVoiceState('listening');")
+                    }
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {
+                        val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                        sendJs("window.onNativeVoiceLevel && window.onNativeVoiceLevel($norm);")
+                    }
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {}
+                    override fun onError(error: Int) {
+                        if (!wakeLoopActive) return
+                        // Normal silence/no-match errors: silently restart loop!
+                        if (error == SpeechRecognizer.ERROR_NO_MATCH ||
+                            error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                            error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                            error == SpeechRecognizer.ERROR_CLIENT) {
+                            scheduleWakeRestart(600L)
+                        } else if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                            wakeLoopActive = false
+                            sendJs("window.onNativeWakeError && window.onNativeWakeError('Mic permission denied');")
+                        } else {
+                            scheduleWakeRestart(900L)
+                        }
+                    }
+                    override fun onResults(results: Bundle?) {
+                        val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        val best = matches?.firstOrNull() ?: ""
+                        if (best.isNotBlank()) {
+                            val safe = JSONObject.quote(best)
+                            sendJs("window.onNativeWakeHeard && window.onNativeWakeHeard($safe);")
+                        }
+                        if (wakeLoopActive) scheduleWakeRestart(850L)
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) {}
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+            }
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, wakeLang)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 800L)
+            }
+            try {
+                speechRecognizer?.startListening(intent)
+            } catch (_: Exception) {
+                scheduleWakeRestart(1000L)
+            }
+        }
+    }
+
     private fun sendJs(js: String) {
         runOnUiThread { webView.evaluateJavascript(js, null) }
     }
@@ -298,6 +403,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         @JavascriptInterface
         fun startNativeVoice(lang: String) { act.startNativeListening(lang) }
+
+        @JavascriptInterface
+        fun startNativeWake(lang: String) { act.startNativeWakeLoop(lang) }
+
+        @JavascriptInterface
+        fun stopNativeWake() { act.stopNativeWakeLoop() }
 
         @JavascriptInterface
         fun isAccessibilityEnabled(): Boolean = IgrisAccessibilityService.instance != null
