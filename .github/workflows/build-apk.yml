@@ -22,6 +22,17 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Download Vosk offline Indian English model
+        run: |
+          if [ ! -f app/src/main/assets/model/uuid ]; then
+            mkdir -p /tmp/vosk_dl app/src/main/assets/model
+            curl -L -o /tmp/vosk_dl/model.zip https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip
+            unzip -q /tmp/vosk_dl/model.zip -d /tmp/vosk_dl
+            cp -r /tmp/vosk_dl/vosk-model-small-en-in-0.4/* app/src/main/assets/model/
+            echo "igris-en-in-0.4" > app/src/main/assets/model/uuid
+            rm -rf /tmp/vosk_dl
+            echo "Vosk model ready!"
+          fi
       - name: Restore permanent signing keystore
         env:
           KS_B64: ${{ secrets.IGRIS_KEYSTORE_B64 }}

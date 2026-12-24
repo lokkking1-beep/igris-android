@@ -9,25 +9,27 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
-import android.media.AudioManager
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import org.json.JSONObject
+import org.vosk.Model
+import org.vosk.Recognizer
+import org.vosk.android.RecognitionListener
+import org.vosk.android.SpeechService
+import org.vosk.android.StorageService
+import java.io.IOException
 import java.util.Locale
 import kotlin.random.Random
 
-class IgrisWakeService : Service(), TextToSpeech.OnInitListener {
+class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionListener {
     companion object {
         const val CHANNEL_ID = "igris_wake_channel"
         const val ACTION_STOP = "com.igris.assistant.STOP_WAKE"
-        private val WAKE_REGEX = Regex("(?<![a-z])(arise|arice|arize|a rise|igris|igrees|egres|egris|igress|aigris|hi gris)(?![a-z])")
+        private val WAKE_REGEX = Regex("(?<![a-z])(arise|arice|arize|a rise|igris|igrees|egres|egris|igress|aigris|hi gris|iris|agree)(?![a-z])")
         private val WAKE_REPLIES = listOf(
             "Haan boss, sun raha hoon! Bolo kya karna hai?",
             "Active hoon bhai, hukm karo!",
@@ -38,13 +40,15 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener {
         )
     }
 
-    private var recognizer: SpeechRecognizer? = null
+    private var model: Model? = null
+    private var speechService: SpeechService? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private val handler = Handler(Looper.getMainLooper())
     private var running = false
     private var isSpeaking = false
     private var awaitingCommandUntil = 0L
+    private var lastTriggerMs = 0L
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -109,7 +113,7 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener {
                 tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "igris_svc_tts")
             }
         } catch (_: Exception) {}
-        handler.postDelayed({ isSpeaking = false }, 3500L)
+        handler.postDelayed({ isSpeaking = false }, 3200L)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -127,102 +131,95 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener {
         try { wakeLock?.acquire(60 * 60 * 1000L) } catch (_: Exception) {}
         if (!running) {
             running = true
-            handler.postDelayed({
-                speakFromService("IGRIS wake word active. Arise ya Igris bolo.")
-            }, 900L)
-            handler.postDelayed({ startListenOnce() }, 3500L)
+            initVoskModel()
         }
         return START_STICKY
     }
 
-
-    private fun muteBeepStreams(mute: Boolean) {
-        try {
-            if (mute && isSpeaking) return
-            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val flag = if (mute) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, flag, 0)
-                am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, flag, 0)
-                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, flag, 0)
+    private fun initVoskModel() {
+        StorageService.unpack(
+            this,
+            "model",
+            "model",
+            { unpackedModel ->
+                model = unpackedModel
+                startVoskListening()
+                handler.postDelayed({
+                    speakFromService("IGRIS offline voice ready. Zero beep mode active.")
+                }, 700L)
+            },
+            { exception ->
+                android.util.Log.e("IGRIS_VOSK", "Model unpack failed: ${exception?.message}")
+                speakFromService("Offline voice model load nahi hua.")
+                stopSelf()
             }
-        } catch (_: Exception) {}
+        )
     }
 
-    private fun startListenOnce() {
-        handler.post {
-            if (!running) return@post
-            if (isSpeaking) {
-                handler.postDelayed({ startListenOnce() }, 1200L)
-                return@post
+    private fun startVoskListening() {
+        val m = model ?: return
+        try {
+            speechService?.stop()
+            speechService?.shutdown()
+            val rec = Recognizer(m, 16000.0f)
+            speechService = SpeechService(rec, 16000.0f).apply {
+                startListening(this@IgrisWakeService)
             }
-            try { recognizer?.destroy() } catch (_: Exception) {}
-            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-                stopSelf()
-                return@post
-            }
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-                setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) { handler.postDelayed({ muteBeepStreams(false) }, 120L) }
-                    override fun onBeginningOfSpeech() {}
-                    override fun onRmsChanged(rmsdB: Float) {}
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {}
-                    override fun onError(error: Int) {
-                        muteBeepStreams(false)
-                        if (running) handler.postDelayed({ startListenOnce() }, 2800L)
-                    }
-                    override fun onResults(results: Bundle?) {
-                        muteBeepStreams(false)
-                        val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                        val now = System.currentTimeMillis()
-                        val hit = matches.firstOrNull { WAKE_REGEX.containsMatchIn(it.lowercase(Locale.ROOT)) }
-                        var delayMs = 2800L
-                        if (hit != null) {
-                            val spoken = hit.lowercase(Locale.ROOT).trim()
-                            val rest = spoken.replace(WAKE_REGEX, " ")
-                                .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
-                            if (rest.isEmpty()) {
-                                awaitingCommandUntil = now + 15000L
-                                val reply = WAKE_REPLIES[Random.nextInt(WAKE_REPLIES.size)]
-                                speakFromService(reply)
-                                delayMs = 3600L
-                            } else {
-                                awaitingCommandUntil = 0L
-                                speakFromService("Samajh gaya boss, kar raha hoon.")
-                                wakeAndLaunchIgris(spoken)
-                                delayMs = 5500L
-                            }
-                        } else if (now < awaitingCommandUntil && matches.isNotEmpty()) {
-                            val cmd = matches.first().lowercase(Locale.ROOT).trim()
-                            if (cmd.isNotBlank()) {
-                                awaitingCommandUntil = 0L
-                                speakFromService("Theek hai boss, kar raha hoon.")
-                                wakeAndLaunchIgris("igris $cmd")
-                                delayMs = 5500L
-                            }
-                        }
-                        if (running) handler.postDelayed({ startListenOnce() }, delayMs)
-                    }
-                    override fun onPartialResults(partialResults: Bundle?) {}
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                })
-            }
-            val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            }
-            try {
-                muteBeepStreams(true)
-                recognizer?.startListening(recIntent)
-                handler.postDelayed({ muteBeepStreams(false) }, 450L)
-            } catch (_: Exception) {
-                if (running) handler.postDelayed({ startListenOnce() }, 1600L)
-            }
+        } catch (e: IOException) {
+            android.util.Log.e("IGRIS_VOSK", "Start listening failed: ${e.message}")
         }
+    }
+
+    private fun handleHeardText(text: String, isFinal: Boolean) {
+        if (!running || isSpeaking) return
+        val spoken = text.lowercase(Locale.ROOT).trim()
+        if (spoken.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (WAKE_REGEX.containsMatchIn(spoken)) {
+            if (now - lastTriggerMs < 2500L) return
+            val rest = spoken.replace(WAKE_REGEX, " ")
+                .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+            if (rest.isEmpty()) {
+                lastTriggerMs = now
+                awaitingCommandUntil = now + 15000L
+                val reply = WAKE_REPLIES[Random.nextInt(WAKE_REPLIES.size)]
+                speakFromService(reply)
+            } else if (isFinal) {
+                lastTriggerMs = now
+                awaitingCommandUntil = 0L
+                speakFromService("Samajh gaya boss, kar raha hoon.")
+                wakeAndLaunchIgris(spoken)
+            }
+        } else if (isFinal && now < awaitingCommandUntil && now - lastTriggerMs > 1800L) {
+            lastTriggerMs = now
+            awaitingCommandUntil = 0L
+            speakFromService("Theek hai boss, kar raha hoon.")
+            wakeAndLaunchIgris("igris $spoken")
+        }
+    }
+
+    override fun onPartialResult(hypothesis: String?) {
+        val t = try { JSONObject(hypothesis ?: "{}").optString("partial") } catch (_: Exception) { "" }
+        handleHeardText(t, false)
+    }
+
+    override fun onResult(hypothesis: String?) {
+        val t = try { JSONObject(hypothesis ?: "{}").optString("text") } catch (_: Exception) { "" }
+        handleHeardText(t, true)
+    }
+
+    override fun onFinalResult(hypothesis: String?) {
+        val t = try { JSONObject(hypothesis ?: "{}").optString("text") } catch (_: Exception) { "" }
+        handleHeardText(t, true)
+    }
+
+    override fun onError(exception: Exception?) {
+        android.util.Log.w("IGRIS_VOSK", "Vosk error: ${exception?.message}")
+        if (running) handler.postDelayed({ startVoskListening() }, 1500L)
+    }
+
+    override fun onTimeout() {
+        if (running) startVoskListening()
     }
 
     private fun wakeAndLaunchIgris(commandText: String) {
@@ -267,8 +264,8 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener {
             Notification.Builder(this)
         }
         return builder
-            .setContentTitle("IGRIS listening for \"arise\" / \"igris\"")
-            .setContentText("Hands-free voice active · Tap STOP to save battery")
+            .setContentTitle("IGRIS Offline Wake (Zero Beep)")
+            .setContentText("Listening for \"arise\" / \"igris\" · Tap STOP to pause")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openPi)
             .addAction(android.R.drawable.ic_media_pause, "STOP", stopPi)
@@ -278,10 +275,10 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener {
     override fun onDestroy() {
         running = false
         handler.removeCallbacksAndMessages(null)
-        try { recognizer?.destroy() } catch (_: Exception) {}
+        try { speechService?.stop(); speechService?.shutdown() } catch (_: Exception) {}
+        try { model?.close() } catch (_: Exception) {}
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
-        muteBeepStreams(false)
         super.onDestroy()
     }
 }
