@@ -1879,9 +1879,10 @@
     }
 
     function stripWakeWord(text) {
-      const ww = (state.wakeWord || "igris").trim().toLowerCase();
-      const variants = [ww, "arise", "arice", "arize", "ariz", "a rise", "a-rise", "igris", "igrees", "egres", "eagres", "igras", "egris", "igress", "aigris", "hi gris"].map((v) => v.replace(/[.*+?^${}()|[\]\]/g, "\$&"));
-      const re = new RegExp("^(?:hey\s+|ok\s+|hello\s+)?(?:" + variants.join("|") + ")(?=[\s,:;.!?-]|$)[,\s:;.!?-]*", "i");
+      const ww = (state.wakeWord || "arise").trim().toLowerCase();
+      const variants = [ww, "arise", "arice", "arize", "ariz", "a rise", "a-rise", "igris", "igrees", "egres", "eagres", "igras", "egris", "igress", "aigris", "hi gris"]
+        .map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+      const re = new RegExp("^(?:hey\\s+|ok\\s+|hello\\s+)?(?:" + variants.join("|") + ")(?=[\\s,:;.!?-]|$)[,\\s:;.!?-]*", "i");
       return { matched: re.test(text.trim()), clean: text.trim().replace(re, "").trim() };
     }
 
