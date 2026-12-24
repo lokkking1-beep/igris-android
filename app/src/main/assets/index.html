@@ -2668,30 +2668,49 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       return bestScore >= 4 ? best : null;
     }
 
+    async function fetchWikiSummary(langHost, clean) {
+      const sRes = await fetch(`https://${langHost}/w/api.php?action=opensearch&search=${encodeURIComponent(clean)}&limit=1&namespace=0&format=json&origin=*`);
+      const sData = await sRes.json();
+      const title = (sData && sData[1] && sData[1][0]) ? sData[1][0] : "";
+      if (!title) return null;
+      const pRes = await fetch(`https://${langHost}/api/rest_v1/page/summary/${encodeURIComponent(title)}`);
+      if (!pRes.ok) return null;
+      const p = await pRes.json();
+      if (!p || !p.extract || p.type === "disambiguation") return null;
+      return { title: p.title || title, extract: p.extract.slice(0, 650) };
+    }
+
     async function autoLearnFromInternet(topic) {
       const clean = String(topic || "").trim();
-      if (!clean) return { ok: false, text: "Topic likho ya bolo, jaise: auto learn quantum computing." };
-      // 1) Try Wikipedia opensearch + REST summary
+      if (!clean) return { ok: false, text: "Topic likho ya bolo, jaise: Teacher kya hota hai." };
+
+      // 1) Try Hindi Wikipedia FIRST (returns pure Devanagari Hindi for 100% fluent Hindi TTS!)
       try {
-        const sRes = await fetch(`https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(clean)}&limit=1&namespace=0&format=json&origin=*`);
-        const sData = await sRes.json();
-        const title = (sData && sData[1] && sData[1][0]) ? sData[1][0] : clean;
-        const pRes = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`);
-        if (pRes.ok) {
-          const p = await pRes.json();
-          if (p && p.extract) {
-            const sum = p.extract.slice(0, 650);
-            saveKnowledgeEntry(p.title || title, sum, "internet_wiki");
-            return {
-              ok: true,
-              text: `Seekh liya "${p.title || title}" (Wikipedia):\n${sum}`,
-              speakText: `Maine ${p.title || title} ke baare me seekh liya. ${sum.slice(0, 180)}`
-            };
-          }
+        const hi = await fetchWikiSummary("hi.wikipedia.org", clean);
+        if (hi) {
+          saveKnowledgeEntry(hi.title, hi.extract, "internet_hi_wiki");
+          return {
+            ok: true,
+            text: `Seekh liya "${hi.title}" (Hindi Wikipedia):\n${hi.extract}`,
+            speakText: hi.extract.slice(0, 220)
+          };
         }
       } catch (_) {}
 
-      // 2) Fallback: DuckDuckGo Instant Answer API
+      // 2) Fallback: English Wikipedia
+      try {
+        const en = await fetchWikiSummary("en.wikipedia.org", clean);
+        if (en) {
+          saveKnowledgeEntry(en.title, en.extract, "internet_wiki");
+          return {
+            ok: true,
+            text: `Seekh liya "${en.title}" (Wikipedia):\n${en.extract}`,
+            speakText: en.extract.slice(0, 200)
+          };
+        }
+      } catch (_) {}
+
+      // 3) Fallback: DuckDuckGo Instant Answer API
       try {
         const dRes = await fetch(`https://api.duckduckgo.com/?q=${encodeURIComponent(clean)}&format=json&no_html=1&skip_disambig=1`);
         if (dRes.ok) {
@@ -2703,7 +2722,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
             return {
               ok: true,
               text: `Seekh liya "${clean}" (Web):\n${sum}`,
-              speakText: `Maine ${clean} ke baare me seekh liya. ${sum.slice(0, 180)}`
+              speakText: sum.slice(0, 180)
             };
           }
         }
@@ -3419,9 +3438,9 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       // 10.5) ALWAYS-ON AUTO-LEARN: Automatically learn any new topic/question from the internet & save to memory!
       if (state.alwaysAutoLearn && !isCasualSmallTalk(raw)) {
         const cleanTopic = raw
-          .replace(/^(?:mujhe|zara|bhai|yaar|please|plz)\s+/i, "")
-          .replace(/^(?:what\s+is|what\s+are|who\s+is|who\s+was|tell\s+me\s+about|explain|define|about|meaning\s+of|info\s+on|details\s+of|kya\s+hai|kaun\s+hai|batao)\s+/i, "")
-          .replace(/\s*(?:ke\s+baa?re?\s+mei?n?\s*(?:batao|bata|bataiye|samjhao|jaankari|jankari|detail)?|ke\s+baa?re?\s+mei?n?|kya\s+hot[aei]\s*(?:hai|hain)?|kaun\s+(?:hai|tha|thi|the|hain)|ka\s+matlab\s*(?:kya\s+hai)?|ki\s+(?:jaankari|jankari|detail|details|paribhasha)\s*(?:do|batao|de)?|kise\s+kehte\s*(?:hai|hain)?|samjhao|batao|bata|kya\s+hai)$/i, "")
+          .replace(/^(?:mujhe|mjhe|zara|bhai|yaar|please|plz)\s+/i, "")
+          .replace(/^(?:what\s+is|what\s+are|who\s+is|who\s+was|tell\s+me\s+about|explain|define|about|meaning\s+of|info\s+on|details\s+of|ky[ae]?\s+h(?:ai|e)|k(?:au|o)n\s+h(?:ai|e)|bta(?:o)?)\s+/i, "")
+          .replace(/\s*(?:ke\s+b+a*r+e?\s+m(?:e|ei|ein|n)?\s*(?:bta(?:o|iye)?|bata(?:o|iye)?|smjhao|samjhao|j+a*n+k+a*r+i|detail)?|ky[ae]?\s+(?:ho[tg]a+|ho[tg]i|ho[tg]e|ht[aei]+)\s*(?:h(?:ai|e|ain)?)?|k(?:au|o)n\s+(?:h(?:ai|e|ain)|tha|thi|the)|ka\s+matlab\s*(?:ky[ae]?\s*h(?:ai|e)?)?|ki\s+(?:j+a*n+k+a*r+i|detail|details|paribhasha)\s*(?:do|bta(?:o)?|bata(?:o)?|de)?|kise\s+kehte\s*(?:h(?:ai|e|ain)?)?|smjhao|samjhao|batao|bata|btao|bta|ky[ae]?\s+h(?:ai|e))$/i, "")
           .replace(/[?!.]+$/, "")
           .trim();
         const memHit = (typeof recallKnowledge === "function") ? recallKnowledge(cleanTopic) : null;
