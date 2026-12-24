@@ -2389,9 +2389,10 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
         return true;
       }
 
-      // 5) Phone Dialer / Call (number directly OR friendly guidance for contact name)
-      const numCall = raw.match(/^(?:call|dial|phone\s+lagao)\s+([+0-9][0-9\s-]{5,})$/i)
-        || raw.match(/^([+0-9][0-9\s-]{5,})\s+(?:pe|par|ko)\s+call\s+karo$/i);
+      // 5) Phone Dialer / Direct Voice Call (handles punctuation, Hinglish, and Devanagari speech!)
+      const cleanedCallText = String(raw || "").trim().replace(/[.!?,।]+$/g, "").trim();
+      const numCall = cleanedCallText.match(/^(?:call|dial|phone\s+(?:karo|lagao|laga\s*do)|कॉल\s+करो|फोन\s+लगाओ)\s+([+0-9][0-9\s-]{5,})$/i)
+        || cleanedCallText.match(/^([+0-9][0-9\s-]{5,})\s+(?:pe|par|ko|को|पर)\s+(?:call|phone|कॉल|फोन)(?:\s+(?:karo|lagao|laga\s*do|करो|लगाओ))?$/i);
       if (numCall) {
         const num = numCall[1].trim();
         let msg = `Dialer me ${num} khol diya jayega (APK me).`;
@@ -2407,10 +2408,10 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
         playSfx(ok ? "connect" : "stop");
         return true;
       }
-      const nameCall = raw.match(/^(?:call|dial|phone\s+lagao)\s+([a-zA-Z0-9 ._-]{2,25})$/i)
-        || raw.match(/^([a-zA-Z0-9 ._-]{2,25})\s+(?:ko|pe|par)\s+(?:call|phone)\s*(?:karo|lagao|laga\s*do|mila\s*do)?$/i);
-      if (nameCall && !/(?:uthao|attend|receive|kaat|cut|band|end|pick)/i.test(nameCall[1])) {
-        const who = nameCall[1].trim();
+      const nameCall = cleanedCallText.match(/^(?:call|dial|phone\s+lagao|phone\s+karo|कॉल\s+करो|फोन\s+लगाओ|फोन\s+करो)\s+(?:to\s+)?(.{2,30})$/i)
+        || cleanedCallText.match(/^(.{2,30})\s+(?:ko|pe|par|को|पर)\s+(?:call|phone|कॉल|फोन)(?:\s+(?:karo|kar\s*do|lagao|laga\s*do|mila\s*do|karna|करो|लगाओ|लगा\s*दो|मिला\s*दो))?$/i);
+      if (nameCall && !/(?:uthao|attend|receive|kaat|cut|band|end|pick|उठाओ|काट|बंद)/i.test(nameCall[1])) {
+        const who = nameCall[1].trim().replace(/^(?:to|ko|को)\s+/i, "").trim();
         let msg = `"${who}" ko call lagane ke liye Contacts permission aur mobile APK chahiye.`;
         let ok = false;
         if (window.IgrisNative && typeof window.IgrisNative.callContact === "function") {

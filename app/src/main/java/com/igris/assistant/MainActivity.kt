@@ -934,11 +934,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val i = Intent(action, android.net.Uri.parse("tel:$clean")).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                ctx.startActivity(i)
+                act.runOnUiThread {
+                    try { ctx.startActivity(i) } catch (_: Exception) {}
+                }
                 if (hasCallPerm) {
                     "OK: $displayLabel ($clean) ko call laga diya!"
                 } else {
-                    "OK: Dialer me $displayLabel ($clean) khol diya (direct call ke liye Phone permission ON karo)."
+                    "OK: Dialer me $displayLabel ($clean) khol diya (direct call ke liye Phone permission Allow karo)."
                 }
             } catch (e: Exception) {
                 "ERR: Call fail (${e.message})"
@@ -947,7 +949,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         @JavascriptInterface
         fun callContact(contactName: String): String {
-            val q = contactName.trim()
+            val q = contactName.trim().replace(Regex("[.!?,।]+$"), "").trim()
             if (q.isBlank()) return "ERR: Contact ka naam bolo"
             val hasContactsPerm = androidx.core.content.ContextCompat.checkSelfPermission(
                 ctx, Manifest.permission.READ_CONTACTS
@@ -960,8 +962,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         102
                     )
                 }
-                return "ERR: Contacts & Phone permission ka popup bhej diya hai — Allow dabao aur phir se 'call $q' bolo!"
+                return "ERR: Contacts & Phone permission Allow dabao aur phir se 'call $q' bolo!"
             }
+            // Smart Hindi/English aliases so "mummy" also finds "Mom", "Maa", "Aai", "मम्मी", etc.
+            val ql = q.lowercase(Locale.ROOT)
+            val searchTerms = when {
+                ql in listOf("mummy", "mom", "maa", "mother", "ammi", "aai", "मम्मी", "माँ", "मां", "आई") ->
+                    listOf(q, "mummy", "mom", "maa", "mother", "aai", "ammi")
+                ql in listOf("papa", "dad", "father", "baba", "abbu", "पापा", "डैड", "बाबा") ->
+                    listOf(q, "papa", "dad", "father", "baba", "abbu")
+                ql in listOf("bhai", "brother", "bhaiya", "भाई", "भैया") ->
+                    listOf(q, "bhai", "brother", "bhaiya")
+                else -> listOf(q)
+            }.distinct()
+
             return try {
                 val cr = ctx.contentResolver
                 val uri = android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI
@@ -969,29 +983,29 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
                     android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
                 )
-                val sel = "${android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?"
-                val args = arrayOf("%$q%")
-                cr.query(uri, proj, sel, args, null)?.use { c ->
-                    var bestName = ""
-                    var bestNum = ""
-                    while (c.moveToNext()) {
-                        val name = c.getString(0) ?: continue
-                        val num = c.getString(1) ?: continue
-                        if (name.equals(q, ignoreCase = true)) {
-                            bestName = name
-                            bestNum = num
-                            break
+                for (term in searchTerms) {
+                    val sel = "${android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?"
+                    val args = arrayOf("%$term%")
+                    cr.query(uri, proj, sel, args, null)?.use { c ->
+                        var bestName = ""
+                        var bestNum = ""
+                        while (c.moveToNext()) {
+                            val name = c.getString(0) ?: continue
+                            val num = c.getString(1) ?: continue
+                            if (name.equals(term, ignoreCase = true)) {
+                                return placeDirectCall(num, name)
+                            }
+                            if (bestNum.isBlank()) {
+                                bestName = name
+                                bestNum = num
+                            }
                         }
-                        if (bestNum.isBlank()) {
-                            bestName = name
-                            bestNum = num
+                        if (bestNum.isNotBlank()) {
+                            return placeDirectCall(bestNum, bestName)
                         }
-                    }
-                    if (bestNum.isNotBlank()) {
-                        return placeDirectCall(bestNum, bestName)
                     }
                 }
-                "ERR: '$q' contacts me nahi mila. Sahi naam ya direct number bolo!"
+                "ERR: '$q' contacts me nahi mila. Exact saved naam ya number bolo!"
             } catch (e: Exception) {
                 "ERR: Contact search fail (${e.message})"
             }
