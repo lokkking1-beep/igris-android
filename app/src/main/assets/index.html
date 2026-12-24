@@ -5263,5 +5263,207 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 })();
 /* IGRIS_BUTTONS_V92_END */
 </script>
+<script id="igris-github-v93">
+/* IGRIS_GITHUB_V93_START */
+(function () {
+  if (window.__igrisGithubV93) return;
+  window.__igrisGithubV93 = true;
+
+  const REPO = "lokkking1-beep/igris-android";
+  const TOKEN_KEY = "igris_gh_token";
+  const GIST_KEY = "igris_gh_backup_gist_id";
+  const BUILD_KEY = "igris_seen_build_tag";
+  const EXCLUDE_RE = /(?:key|token|secret|pass|auth|credential|api)/i;
+
+  function getToken() { try { return String(localStorage.getItem(TOKEN_KEY) || "").trim(); } catch (_) { return ""; } }
+  function ghHeaders(withJson) {
+    const hdr = { "Accept": "application/vnd.github+json" };
+    const t = getToken();
+    if (t) hdr["Authorization"] = "Bearer " + t;
+    if (withJson) hdr["Content-Type"] = "application/json";
+    return hdr;
+  }
+  function speak(msg) {
+    try { if (typeof window.IgrisNative !== "undefined" && typeof window.IgrisNative.speak === "function") window.IgrisNative.speak(String(msg || "")); } catch (_) {}
+  }
+  function collectSafeBackup() {
+    const out = {};
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || EXCLUDE_RE.test(k) || k === "igris_bug_log_v86") continue;
+        out[k] = localStorage.getItem(k);
+      }
+    } catch (_) {}
+    return out;
+  }
+  function applySafeBackup(data) {
+    let n = 0;
+    if (!data || typeof data !== "object") return 0;
+    Object.keys(data).forEach(k => {
+      if (!k || EXCLUDE_RE.test(k)) return;
+      try { localStorage.setItem(k, String(data[k])); n++; } catch (_) {}
+    });
+    return n;
+  }
+  function openUrl(u) { try { window.open(u, "_blank"); } catch (_) { try { location.href = u; } catch (_) {} } }
+  function showCard(title, body, actions) {
+    try {
+      const box = document.querySelector("#chat, #messages, .chat, .messages") || document.body;
+      const card = document.createElement("div");
+      card.style.cssText = "margin:8px;padding:10px;border-radius:12px;background:#0b1220;border:1px solid #d4af37;color:#e2e8f0;font-family:system-ui,sans-serif;font-size:12px;line-height:1.4;white-space:pre-wrap;word-break:break-word;z-index:99999;";
+      const hd = document.createElement("div"); hd.textContent = title; hd.style.cssText = "font-weight:700;color:#facc15;margin-bottom:6px;";
+      const p = document.createElement("div"); p.textContent = body;
+      card.appendChild(hd); card.appendChild(p);
+      if (Array.isArray(actions) && actions.length) {
+        const bar = document.createElement("div"); bar.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;";
+        actions.forEach(a => {
+          const b = document.createElement("button"); b.textContent = a.label;
+          b.style.cssText = "padding:6px 10px;border:none;border-radius:8px;background:#d4af37;color:#111;font-weight:700;font-size:11px;";
+          b.onclick = a.onClick; bar.appendChild(b);
+        });
+        card.appendChild(bar);
+      }
+      box.appendChild(card);
+      if (box.scrollTop !== undefined) box.scrollTop = box.scrollHeight;
+    } catch (_) {}
+  }
+
+  async function checkUpdate() {
+    try {
+      const r = await fetch("https://api.github.com/repos/" + REPO + "/releases/latest", { headers: ghHeaders(false) });
+      if (!r.ok) {
+        const m = r.status === 404 ? "Abhi koi Release publish nahi hui hai (is push pe ban jayegi)." : ("Update check HTTP " + r.status);
+        showCard("IGRIS Update Check", m); return m;
+      }
+      const d = await r.json();
+      const tag = String(d.tag_name || d.name || "latest");
+      const assets = Array.isArray(d.assets) ? d.assets : [];
+      const apk = assets.find(a => String(a.name || "").endsWith(".apk")) || assets[0];
+      const dlUrl = apk && apk.browser_download_url ? apk.browser_download_url : (d.html_url || "");
+      const isNew = (localStorage.getItem(BUILD_KEY) || "") !== tag;
+      try { localStorage.setItem(BUILD_KEY, tag); } catch (_) {}
+      const text = (isNew ? "Naya build available hai: " : "Latest build: ") + tag + (apk ? ("\nAPK: " + apk.name + " (" + Math.round((apk.size || 0) / 1048576) + " MB)") : "");
+      speak(isNew ? ("Boss, Igris ka naya update " + tag + " aa gaya hai.") : ("Aap latest build " + tag + " par ho."));
+      showCard("IGRIS Update Check", text, dlUrl ? [{ label: "Download APK", onClick: () => openUrl(dlUrl) }] : []);
+      return text;
+    } catch (e) { const m = "Update fail: " + (e && e.message ? e.message : e); showCard("IGRIS Update Check", m); return m; }
+  }
+
+  async function checkBuildStatus() {
+    try {
+      const r = await fetch("https://api.github.com/repos/" + REPO + "/actions/runs?per_page=3", { headers: ghHeaders(false) });
+      if (!r.ok) { showCard("GitHub Build Status", "HTTP " + r.status); return "HTTP " + r.status; }
+      const d = await r.json();
+      const runs = Array.isArray(d.workflow_runs) ? d.workflow_runs : [];
+      if (!runs.length) { showCard("GitHub Build Status", "Koi run nahi mila."); return "None"; }
+      const icon = run => run.status !== "completed" ? "⏳" : (run.conclusion === "success" ? "✅" : "❌");
+      const body = runs.map(run => icon(run) + " #" + run.run_number + " — " + (run.display_title || run.name)).join("\n");
+      speak(runs[0].conclusion === "success" ? ("Latest build pass ho gaya hai boss, number " + runs[0].run_number + ".") : (runs[0].status !== "completed" ? "Build abhi chal raha hai boss." : "Latest build fail hua hai boss."));
+      showCard("GitHub Build Status", body, [{ label: "Open Actions", onClick: () => openUrl("https://github.com/" + REPO + "/actions") }]);
+      return body;
+    } catch (e) { showCard("GitHub Build Status", "Fail: " + (e && e.message ? e.message : e)); return "ERR"; }
+  }
+
+  async function postBugIssue() {
+    const report = (window.igrisBugDoctor && typeof window.igrisBugDoctor.buildReport === "function") ? window.igrisBugDoctor.buildReport() : "No Bug Doctor report.";
+    const title = "Bug Doctor Report " + new Date().toISOString().slice(0, 16).replace("T", " ");
+    const t = getToken();
+    if (!t) {
+      const prefill = "https://github.com/" + REPO + "/issues/new?title=" + encodeURIComponent(title) + "&body=" + encodeURIComponent(report.slice(0, 3500));
+      showCard("Post Bug to GitHub", "Token set nahi hai — pre-filled Issue khol sakte ho (keys hidden hain).", [
+        { label: "Open Issue Page", onClick: () => openUrl(prefill) },
+        { label: "Set GH Token", onClick: promptToken }
+      ]);
+      return "Prefill";
+    }
+    try {
+      const r = await fetch("https://api.github.com/repos/" + REPO + "/issues", {
+        method: "POST", headers: ghHeaders(true),
+        body: JSON.stringify({ title, body: "```text\n" + report + "\n```" })
+      });
+      if (!r.ok) { showCard("Post Bug to GitHub", "HTTP " + r.status + " (repo scope chahiye)"); return "ERR"; }
+      const d = await r.json();
+      speak("Bug report GitHub issue me save ho gaya boss.");
+      showCard("Issue Posted", "Saved: #" + d.number, d.html_url ? [{ label: "View Issue", onClick: () => openUrl(d.html_url) }] : []);
+      return d.html_url || "OK";
+    } catch (e) { showCard("Post Bug to GitHub", "Fail: " + (e && e.message ? e.message : e)); return "ERR"; }
+  }
+
+  async function backupMemory() {
+    const data = collectSafeBackup();
+    const count = Object.keys(data).length;
+    if (!getToken()) { showCard("Cloud Backup", "Safe items: " + count + " (API keys excluded).\nPehle GitHub Token set karo.", [{ label: "Set GH Token", onClick: promptToken }]); return "No token"; }
+    const payload = { description: "IGRIS Safe Memory Backup (no API keys)", public: false, files: { "igris_memory_backup.json": { content: JSON.stringify({ savedAt: new Date().toISOString(), count, data }, null, 2) } } };
+    try {
+      const gid = (localStorage.getItem(GIST_KEY) || "").trim();
+      const r = await fetch(gid ? ("https://api.github.com/gists/" + gid) : "https://api.github.com/gists", { method: gid ? "PATCH" : "POST", headers: ghHeaders(true), body: JSON.stringify(payload) });
+      if (!r.ok) { showCard("Cloud Backup", "HTTP " + r.status + " (gist scope chahiye)"); return "ERR"; }
+      const d = await r.json();
+      if (d && d.id) try { localStorage.setItem(GIST_KEY, d.id); } catch (_) {}
+      speak("Memory backup GitHub Gist me save ho gaya boss.");
+      showCard("Cloud Backup Done", "Backed up " + count + " items privately (0 API keys included).");
+      return "OK";
+    } catch (e) { showCard("Cloud Backup", "Fail: " + (e && e.message ? e.message : e)); return "ERR"; }
+  }
+
+  async function restoreMemory() {
+    const gid = (localStorage.getItem(GIST_KEY) || "").trim();
+    if (!getToken() || !gid) { showCard("Cloud Restore", "Token ya Gist ID missing hai. Pehle 'backup memory' chalao.", [{ label: "Set GH Token", onClick: promptToken }]); return "ERR"; }
+    try {
+      const r = await fetch("https://api.github.com/gists/" + gid, { headers: ghHeaders(false) });
+      if (!r.ok) { showCard("Cloud Restore", "HTTP " + r.status); return "ERR"; }
+      const d = await r.json();
+      const raw = d && d.files && d.files["igris_memory_backup.json"] && d.files["igris_memory_backup.json"].content;
+      const n = applySafeBackup((JSON.parse(raw || "{}")).data || {});
+      speak("Backup restore ho gaya boss, " + n + " items wapas aa gaye.");
+      showCard("Cloud Restore Done", "Restored " + n + " items (API keys untouched).");
+      return "OK";
+    } catch (e) { showCard("Cloud Restore", "Fail: " + (e && e.message ? e.message : e)); return "ERR"; }
+  }
+
+  function promptToken() {
+    try {
+      const v = window.prompt("GitHub Token paste karo (optional: repo + gist scope, sirf phone me save hoga):");
+      if (v && v.trim().length > 10) { localStorage.setItem(TOKEN_KEY, v.trim()); showCard("GitHub Token Saved", "Locally saved (backup se excluded)."); }
+    } catch (_) {}
+  }
+
+  function showHub() {
+    const hasT = Boolean(getToken());
+    showCard("IGRIS GitHub Hub (v93)", "Repo: " + REPO + "\nToken: " + (hasT ? "SAVED (local only)" : "Not set (public checks work without token)"), [
+      { label: "Check Update", onClick: checkUpdate },
+      { label: "Build Status", onClick: checkBuildStatus },
+      { label: "Post Bug Issue", onClick: postBugIssue },
+      { label: "Backup Memory", onClick: backupMemory },
+      { label: "Restore Memory", onClick: restoreMemory },
+      { label: hasT ? "Update Token" : "Set GH Token", onClick: promptToken }
+    ]);
+    return "OK";
+  }
+
+  function wrapCommands() {
+    if (typeof window.executeSingleCommand !== "function" || window.executeSingleCommand.__ghV93) return;
+    const orig = window.executeSingleCommand;
+    const wrapped = async function (rawInput) {
+      const c = String(rawInput || "").trim().toLowerCase();
+      if (/^(?:github|github hub|gh hub|गिटहब)$/.test(c)) return showHub();
+      if (/^(?:update check|check update|new version|update hai kya|अपडेट चेक)$/.test(c)) return await checkUpdate();
+      if (/^(?:build status|check build|mera build|actions status|बिल्ड स्टेटस)$/.test(c)) return await checkBuildStatus();
+      if (/^(?:post issue|send bug to github|github issue|बग भेजो)$/.test(c)) return await postBugIssue();
+      if (/^(?:backup memory|cloud backup|github backup|बैकअप लो)$/.test(c)) return await backupMemory();
+      if (/^(?:restore memory|cloud restore|github restore|बैकअप रिस्टोर)$/.test(c)) return await restoreMemory();
+      return await orig.apply(this, arguments);
+    };
+    wrapped.__ghV93 = true;
+    window.executeSingleCommand = wrapped;
+  }
+
+  window.igrisGithubV93 = { checkUpdate, checkBuildStatus, postBugIssue, backupMemory, restoreMemory, showHub, collectSafeBackup, applySafeBackup, wrapCommands };
+  setTimeout(wrapCommands, 350);
+  setTimeout(wrapCommands, 1500);
+})();
+/* IGRIS_GITHUB_V93_END */
+</script>
 </body>
 </html>
