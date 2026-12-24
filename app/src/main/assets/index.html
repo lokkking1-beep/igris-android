@@ -2213,6 +2213,34 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
     }
 
     
+    
+    // === v61: JARVIS-CORE SERVER MODE (ported from Oliv4945/jarvis-android-app, MIT) ===
+    const coreWaiters = new Map();
+    window.onCoreAnswer = (id, text) => {
+      const f = coreWaiters.get(id);
+      if (f) { coreWaiters.delete(id); f(text || ""); }
+    };
+    function getCoreConfig() {
+      return {
+        url: storage.get("igris_core_url", ""),
+        port: storage.get("igris_core_port", "8080"),
+        key: storage.get("igris_core_key", ""),
+        muteLocal: storage.get("igris_core_mute_local", false) === true
+      };
+    }
+    function askJarvisCore(order) {
+      const c = getCoreConfig();
+      if (!c.url || !window.IgrisCore) return Promise.resolve("");
+      return new Promise((resolve) => {
+        const id = "c" + Date.now() + Math.random().toString(36).slice(2, 7);
+        coreWaiters.set(id, resolve);
+        try {
+          window.IgrisCore.ask(id, c.url, c.port, c.key, order, true);
+        } catch (_) { coreWaiters.delete(id); return resolve(""); }
+        setTimeout(() => { if (coreWaiters.has(id)) { coreWaiters.delete(id); resolve(""); } }, 15000);
+      });
+    }
+
     // === v59: POWER-ON / SCREEN-STATE ANIMATION + LIVE ANSWER WITHOUT API KEY ===
     (function injectPowerFx() {
       try {
@@ -3391,6 +3419,45 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         });
         return;
       }
+            // v61 "core set <url> [port] [key]" | "core off" | "core mute" | "core unmute" | "core status"
+      {
+        const p = raw.trim().split(/\s+/);
+        if (p[0] && p[0].toLowerCase() === "core" && p.length >= 2) {
+          const sub = p[1].toLowerCase();
+          let msg = "";
+          if (sub === "set" && p[2]) {
+            storage.set("igris_core_url", p[2]);
+            storage.set("igris_core_port", p[3] || "8080");
+            storage.set("igris_core_key", p[4] || "");
+            msg = "Jarvis-core set: " + p[2] + ":" + (p[3] || "8080") + ". Ab unknown sawal core ko bheja jayega.";
+          } else if (sub === "off") {
+            storage.set("igris_core_url", "");
+            msg = "Jarvis-core band kar diya.";
+          } else if (sub === "mute" || sub === "unmute") {
+            storage.set("igris_core_mute_local", sub === "mute");
+            msg = sub === "mute" ? "Core answer ab bolunga nahi, sirf likhunga." : "Core answer ab bolunga.";
+          } else if (sub === "status") {
+            const c = getCoreConfig();
+            msg = c.url ? "Core: " + c.url + ":" + c.port + " · local voice " + (c.muteLocal ? "OFF" : "ON") : "Core configured nahi hai.";
+          }
+          if (msg) {
+            addMessage("assistant", msg, { agent: "core", toolLogs: [{ tool: "core.config", input: { cmd: sub }, result: "ok", ok: true, ms: 1 }] });
+            if (!getCoreConfig().muteLocal) speak(msg.slice(0, 160));
+            return;
+          }
+        }
+      }
+
+      const LOCAL_CMD = /torch|flash|volume|call|whatsapp|open\s|timer|alarm|weather|wiki|calc|convert|sms|battery|brightness|reminder|task|artifact|pomodoro|tip\s+calc|teach|auto\s*learn|yad\s+rakh|core/i;
+      if (getCoreConfig().url && !LOCAL_CMD.test(raw)) {
+        const coreText = await askJarvisCore(raw);
+        if (coreText) {
+          addMessage("assistant", coreText, { agent: "core", toolLogs: [{ tool: "core.jarvis", input: { order: raw.slice(0, 50) }, result: "answered", ok: true, ms: 1 }] });
+          if (!getCoreConfig().muteLocal) speak(coreText.slice(0, 220));
+          return;
+        }
+      }
+
       if (await handleAutoLearnIntercept(raw)) return;
 
       // 0.0) FAST REAL TASKS: Hinglish hardware/volume/timer FIRST (prevents "torch chalu karo" from opening an app!)

@@ -97,6 +97,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         }
             addJavascriptInterface(IgrisBridge(this@MainActivity), "IgrisNative")
+            addJavascriptInterface(CoreBridge(this@MainActivity), "IgrisCore")
             loadUrl("file:///android_asset/index.html")
         }
         volumeControlStream = AudioManager.STREAM_MUSIC
@@ -642,7 +643,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun sendJs(js: String) {
+    internal fun sendJs(js: String) {
         runOnUiThread { webView.evaluateJavascript(js, null) }
     }
 
@@ -759,6 +760,25 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         sfxPlayers.toList().forEach { try { it.release() } catch (_: Exception) {} }; sfxPlayers.clear()
         tts?.shutdown()
     }
+
+    class CoreBridge(private val act: MainActivity) {
+        @JavascriptInterface
+        fun ask(id: String, baseUrl: String, port: String, key: String, order: String, mute: Boolean) {
+            Thread {
+                val answer = try {
+                    JarvisCoreClient.ask(baseUrl, port, key, order, mute).orEmpty()
+                } catch (e: Exception) {
+                    android.util.Log.w("IGRIS_CORE", "core ask failed: ${e.message}")
+                    ""
+                }
+                act.runOnUiThread {
+                    act.sendJs("window.onCoreAnswer && window.onCoreAnswer(${JSONObject.quote(id)}, ${JSONObject.quote(answer)});")
+                }
+            }.start()
+        }
+    }
+
+
 
     class IgrisBridge(private val act: MainActivity) {
         @JavascriptInterface
