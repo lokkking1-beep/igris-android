@@ -5465,5 +5465,142 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 })();
 /* IGRIS_GITHUB_V93_END */
 </script>
+<script id="igris-human-talk-v94">
+/* IGRIS_HUMAN_TALK_V94_START */
+(function () {
+  if (window.__igrisHumanTalkV94) return;
+  window.__igrisHumanTalkV94 = true;
+
+  const STYLE_KEY = "igris_human_style_v94";
+  const HIST_KEY = "igris_human_recent_v94";
+  const MAX_HIST = 40;
+  let style = "bestie", lastTopic = "", recent = [];
+
+  try {
+    const s = localStorage.getItem(STYLE_KEY); if (s) style = s;
+    const h = JSON.parse(localStorage.getItem(HIST_KEY) || "[]");
+    if (Array.isArray(h)) recent = h.slice(-MAX_HIST);
+  } catch (_) {}
+
+  const OPENERS = {
+    bestie: ["Arre yaar,", "Sun na,", "Oye,", "Sach batau?", "Bhai sun,", "Hmm yaar,", "Acha sun,"],
+    bhai:   ["Bhai,", "Suno bhai,", "Arre mere bhai,", "Chill kar bhai,", "Dekh bhai,", "Seedhi baat bhai,"],
+    mentor: ["Dekho,", "Ek baat kahu?", "Shant dimaag se socho —", "Achha sawal hai,", "Suno,", "Dhyan se dekho,"],
+    office: ["Bilkul,", "Samajh gaya,", "Sure,", "Noted —", "Seedhe point pe aate hain,", "Good point,"],
+    funny:  ["Haha,", "Arre wah,", "Suno comedy,", "Plot twist!", "Dil pe mat lena par,", "Wah boss wah,"],
+    caring: ["Arre,", "Samajh sakta hoon,", "Koi baat nahi,", "Aaram se,", "Sun lo,", "Main hoon na,"]
+  };
+  const CORES = {
+    greet: ["aaj kaisa chal raha hai din?", "badi der baad yaad aayi!", "batao aaj ka kya plan hai?", "sab badhiya chal raha hai na?", "aaj mood kaisa hai?"],
+    howareyou: ["main ekdum mast hoon, full charge!", "bas tumhari hi wait kar raha tha.", "ekdum solid chal raha hai sab.", "thoda chill, thoda active — bilkul ready.", "sab set hai, zero tension."],
+    tired: ["lagta hai aaj kaafi load tha.", "thoda break lena banta hai ab.", "body aur dimaag dono ko 10 min rest do.", "kabhi kabhi rukna bhi kaam ka hota hai.", "paani piyo aur 5 minute screen se door raho."],
+    bored: ["chalo kuch interesting karte hain.", "timepass se achha koi mast game ya idea try karein.", "bore hona bhi naye ideas ka start hota hai.", "koi random topic uthayein kya?", "aaj kuch hatke try karte hain."],
+    happy: ["yeh hui na baat, energy feel ho rahi hai!", "badiya lag raha hai sunke.", "aise hi vibe bana ke rakho.", "celebration to banta hai is baat pe.", "tumhari khushi sunke mera bhi mood ban gaya."],
+    confused: ["pehle cheez ko do chhote hisson me todte hain.", "jaldbazi mat karo, step by step dekhte hain.", "options saamne rakh ke choose karna easy hoga.", "jo sabse simple next step hai wahi pehle lete hain.", "thoda ruk ke socho to clarity khud aa jati hai."],
+    night: ["raat kaafi ho gayi hai, neend aa rahi hai kya?", "der raat ki baatein alag hi vibe deti hain.", "kal ka kaam chhodo, ab thoda halka feel karo.", "dimag me kya ghoom raha hai abhi?", "sone se pehle 2 minute shaant baitho."],
+    food: ["ek garam chai ya kuch tasty khana sab theek kar deta hai.", "bhook lage to kaam dimaag me nahi ghusta.", "aaj kuch simple aur pasand ka khao.", "chai break to sabse zaroori ritual hai.", "pet full hoga to mood bhi full hoga."],
+    bye: ["milte hain phir, apna dhyan rakhna!", "chal ab aaram karo, baad me baat karte hain.", "jab man kare bula lena, main yahin hoon.", "take care — achi vibe rakhna.", "bye, mast rest karo!"],
+    followup: ["haan samajh gaya, phir aage kya hua?", "achha aisa scene hai — mujhe bhi poora batao.", "interest aa raha hai, detail me bol na.", "hmm, baat to sahi lag rahi hai.", "ab ispe tera kya plan hai?"]
+  };
+  const TAILS = {
+    greet: ["Kuch naya hua kya?", "Kaam chal raha hai ya chill?", "Bolo kis baat se shuru karein?"],
+    howareyou: ["Tum batao, sab theek?", "Tumhara din kaisa gaya?", "Aaj koi khaas scene?"],
+    tired: ["Aaj zyada kaam tha kya?", "Thodi der rest karoge?", "Koi light topic pe baat karein?"],
+    bored: ["Chutkula sunu ya koi quiz?", "Chai idea chahiye ya koi random fact?", "Kuch naya sikhein kya?"],
+    happy: ["Raaz kya hai is khushi ka?", "Aur kya plan hai aage?", "Mithai kab khila rahe ho?"],
+    confused: ["Batao kahan atak rahe ho?", "2 options batao, compare karte hain.", "Main help karu sort karne me?"],
+    night: ["Abhi sone ka plan hai kya?", "Subah jaldi uthna hai?", "Kal ke liye koi 1 goal set karein?"],
+    food: ["Kya khane ka mood hai?", "Chai chalegi ya coffee?", "Kuch order kar rahe ho ya ghar ka?"],
+    bye: ["", "", ""],
+    followup: ["Aur kuch batana hai?", "Sahi bola na maine?", "Next kya karna chahte ho?"]
+  };
+
+  function pick(a) { return a[Math.floor(Math.random() * a.length)] || ""; }
+  function detectIntent(raw) {
+    const t = String(raw || "").trim().toLowerCase();
+    if (!t) return null;
+    if (/^(?:bye|good\s*night|gn|tata|chalta hoon|baad me baat|bye igris|बाय|शुभ रात्रि)\b/.test(t)) return "bye";
+    if (/^(?:hi|hello|hey|namaste|salam|yo|helo|gm|good morning|good evening|हेलो|हाय|नमस्ते)\b/.test(t)) return "greet";
+    if (/(?:kaise ho|kaisa hai|kaisi ho|what'?s up|sab theek|how are you|कैसे हो)/.test(t)) return "howareyou";
+    if (/(?:thak gaya|thakan|tired|exhausted|neend aa rahi|low feel|stress|tension|तनाव|थक)/.test(t)) return "tired";
+    if (/(?:bore|bored|timepass|kuch nahi karne|बोर)/.test(t)) return "bored";
+    if (/(?:khush|maza aa gaya|jeet gaya|happy|awesome|great news|promotion|pass ho gaya|खुश)/.test(t)) return "happy";
+    if (/(?:confuse|samajh nahi aa raha|kya karu|doubt|advice|help karo|कन्फ्यूज़|सलाह)/.test(t)) return "confused";
+    if (/(?:raat|late night|so nahi pa raha|neend nahi|रात)/.test(t)) return "night";
+    if (/(?:bhook|khana|chai|coffee|nashta|dinner|lunch|भूख|खाना|चाय)/.test(t)) return "food";
+    if (lastTopic && /^(?:haan|ha|yes|nahi|na|no|thoda|bahut|mast|theek|thik|achha|ok|okay|sach me|kya|hmm|aur|fir|phir|हाँ|नहीं|ठीक)$/.test(t)) return "followup";
+    return null;
+  }
+  function generateReply(intent, persona) {
+    const st = OPENERS[persona] ? persona : style;
+    const op = OPENERS[st] || OPENERS.bestie, co = CORES[intent] || CORES.followup, ta = TAILS[intent] || TAILS.followup;
+    for (let i = 0; i < 25; i++) {
+      const full = (pick(op) + " " + pick(co) + " " + pick(ta)).replace(/\s+/g, " ").trim();
+      if (!recent.includes(full)) {
+        recent.push(full); if (recent.length > MAX_HIST) recent = recent.slice(-MAX_HIST);
+        try { localStorage.setItem(HIST_KEY, JSON.stringify(recent)); } catch (_) {}
+        lastTopic = intent === "bye" ? "" : intent;
+        return full;
+      }
+    }
+    lastTopic = intent === "bye" ? "" : intent;
+    return (pick(op) + " " + pick(co)).trim();
+  }
+  function setStyle(name) {
+    const n = String(name || "").toLowerCase().trim();
+    if (!OPENERS[n]) return false;
+    style = n; try { localStorage.setItem(STYLE_KEY, style); } catch (_) {}
+    return true;
+  }
+  function run1000Simulation() {
+    const personas = Object.keys(OPENERS), intents = Object.keys(CORES), unique = new Set();
+    let total = 0, empty = 0;
+    for (let i = 0; i < 1000; i++) {
+      const r = generateReply(intents[i % intents.length], personas[i % personas.length]);
+      total++; if (!r || r.length < 10) empty++; unique.add(r);
+    }
+    return { total, unique: unique.size, empty };
+  }
+  function speakAndShow(text) {
+    try {
+      if (typeof window.addMessage === "function") window.addMessage("igris", text, "@talk");
+      else {
+        const box = document.querySelector("#chat, #messages, .chat, .messages") || document.body;
+        const d = document.createElement("div"); d.textContent = "IGRIS (" + style + "): " + text;
+        d.style.cssText = "margin:6px 8px;padding:10px;border-radius:12px;background:#111827;border:1px solid #d4af37;color:#f8fafc;font-size:13px;";
+        box.appendChild(d); if (box.scrollTop !== undefined) box.scrollTop = box.scrollHeight;
+      }
+    } catch (_) {}
+    try { if (typeof window.IgrisNative !== "undefined" && typeof window.IgrisNative.speak === "function") window.IgrisNative.speak(text); } catch (_) {}
+    return text;
+  }
+  function wrapCommands() {
+    if (typeof window.executeSingleCommand !== "function" || window.executeSingleCommand.__htV94) return;
+    const orig = window.executeSingleCommand;
+    const wrapped = async function (rawInput) {
+      const txt = String(rawInput || "").trim(), l = txt.toLowerCase();
+      if (/^(?:dost|bestie|bhai|mentor|office|funny|caring)\s*(?:mode|style)?$/.test(l)) {
+        const chosen = l.startsWith("dost") ? "bestie" : l.split(/\s+/)[0];
+        setStyle(chosen); return speakAndShow(generateReply("greet", chosen));
+      }
+      if (/^(?:talk style|chat style|baat style)$/.test(l)) return speakAndShow("Current style: " + style + ". Try: dost mode, bhai mode, mentor mode, office mode, funny mode, caring mode.");
+      if (/^(?:1000 chat test|human test)$/.test(l)) {
+        const res = run1000Simulation();
+        return speakAndShow("1000-chat test done! Total: " + res.total + ", Unique: " + res.unique + ", Empty: " + res.empty + ".");
+      }
+      if (!/(?:news|khabar|samachar|weather|time|date|alarm|call|message|whatsapp|youtube|open |kholo|search|wiki|bug|debug|github|update|backup|build)/.test(l)) {
+        const intent = detectIntent(txt);
+        if (intent) return speakAndShow(generateReply(intent, style));
+      }
+      return await orig.apply(this, arguments);
+    };
+    wrapped.__htV94 = true; window.executeSingleCommand = wrapped;
+  }
+  window.igrisHumanTalkV94 = { detectIntent, generateReply, setStyle, getStyle: () => style, run1000Simulation, wrapCommands };
+  setTimeout(wrapCommands, 450);
+  setTimeout(wrapCommands, 1600);
+})();
+/* IGRIS_HUMAN_TALK_V94_END */
+</script>
 </body>
 </html>
