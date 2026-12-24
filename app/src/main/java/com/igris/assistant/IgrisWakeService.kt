@@ -29,6 +29,7 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
     companion object {
         const val CHANNEL_ID = "igris_wake_channel"
         const val ACTION_STOP = "com.igris.assistant.STOP_WAKE"
+        private const val VOSK_GRAMMAR = """["arise","a rise","igris","iris","agree","torch on","torch off","flash on","flash off","light on","light off","battery","charge","time","date","volume up","volume down","mute","open whatsapp","open youtube","open instagram","open chrome","open gmail","open maps","open camera","open settings","news","morning brief","call mom","call dad","[unk]"]"""
         private val WAKE_REGEX = Regex("(?<![a-z])(arise|arice|arize|a rise|arrays|allies|igris|igrees|egres|egris|egress|a grease|igress|aigris|hi gris|he gris|i guess|iris|agree)(?![a-z])")
         private val WAKE_REPLIES = listOf(
             "Haan boss, sun raha hoon! Bolo kya karna hai?",
@@ -163,7 +164,7 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
         try {
             speechService?.stop()
             speechService?.shutdown()
-            val rec = Recognizer(m, 16000.0f)
+            val rec = try { Recognizer(m, 16000.0f, VOSK_GRAMMAR) } catch (_: Exception) { Recognizer(m, 16000.0f) }
             speechService = SpeechService(rec, 16000.0f).apply {
                 startListening(this@IgrisWakeService)
             }
@@ -259,7 +260,7 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
 
     private fun handleHeardText(text: String, isFinal: Boolean) {
         if (!running || isSpeaking) return
-        val spoken = text.lowercase(Locale.ROOT).trim()
+        val spoken = text.lowercase(Locale.ROOT).replace("[unk]", "").trim()
         if (spoken.isEmpty()) return
         if (isFinal) updateNotif("Heard: $spoken")
         val now = System.currentTimeMillis()
