@@ -760,6 +760,70 @@
       pointer-events: none;
       white-space: nowrap;
     }
+
+    /* === IGRIS v22 PRO EDITION — FLAGSHIP STARK-OS GLASSMORPHISM === */
+    :root {
+      --bg-void: #02050c;
+      --glass-pro: linear-gradient(155deg, rgba(20, 26, 40, 0.78), rgba(6, 9, 18, 0.88));
+      --border-pro: rgba(255, 198, 72, 0.24);
+      --spec-top: inset 0 1px 0 rgba(255, 240, 200, 0.14);
+    }
+    body:not(.theme-modern) {
+      background:
+        radial-gradient(ellipse 90% 55% at 50% -10%, rgba(255, 174, 24, 0.16), transparent 62%),
+        radial-gradient(ellipse 65% 45% at 88% 85%, rgba(255, 108, 0, 0.10), transparent 60%),
+        radial-gradient(ellipse 55% 40% at 10% 80%, rgba(0, 170, 255, 0.07), transparent 60%),
+        #02050c !important;
+      font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .topbar {
+      background: rgba(6, 10, 20, 0.82) !important;
+      backdrop-filter: blur(22px) saturate(140%) !important;
+      -webkit-backdrop-filter: blur(22px) saturate(140%) !important;
+      border-bottom: 1px solid rgba(255, 198, 72, 0.22) !important;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45), var(--spec-top);
+    }
+    .brand-name {
+      letter-spacing: 0.26em !important;
+      font-weight: 800 !important;
+      background: linear-gradient(90deg, #fff4cc, #ffc133, #ff8f00);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      filter: drop-shadow(0 0 12px rgba(255, 180, 0, 0.35));
+    }
+    .card, .chat-panel, .side-panel .card {
+      background: var(--glass-pro) !important;
+      backdrop-filter: blur(20px) saturate(135%) !important;
+      -webkit-backdrop-filter: blur(20px) saturate(135%) !important;
+      border: 1px solid var(--border-pro) !important;
+      border-radius: 18px !important;
+      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.52), var(--spec-top) !important;
+    }
+    button, .chip, .agent-btn, .toggle-chip {
+      border-radius: 12px !important;
+      transition: transform 0.1s ease, box-shadow 0.16s ease, border-color 0.16s ease, background 0.16s ease !important;
+      box-shadow: var(--spec-top);
+    }
+    button:active, .chip:active, .toggle-chip:active {
+      transform: scale(0.95) !important;
+    }
+    .telemetry {
+      background: rgba(8, 12, 22, 0.68) !important;
+      border-bottom: 1px solid rgba(255, 198, 72, 0.14) !important;
+      letter-spacing: 0.08em;
+      font-size: 11px !important;
+    }
+    .status-label {
+      letter-spacing: 0.28em !important;
+      text-shadow: 0 0 18px rgba(255, 190, 40, 0.55);
+    }
+    .composer, .input-row {
+      backdrop-filter: blur(18px);
+    }
+    #coreCanvas {
+      filter: drop-shadow(0 0 28px rgba(255, 175, 20, 0.36));
+    }
   </style>
 </head>
 <body>
@@ -3128,7 +3192,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     // Boot
     applyTheme();
     updateChrome();
-    addMessage("assistant", `IGRIS OS v21 NATIVE WAKE online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
+    addMessage("assistant", `IGRIS OS v22 PRO EDITION online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
       agent: "auto",
       toolLogs: [{ tool: "system.boot_v2", input: { wake: state.wakeWord }, result: "all_modules_ready", ok: true, ms: 5 }]
     });

@@ -12,7 +12,9 @@ import android.media.MediaPlayer
 import android.widget.Toast
 import java.io.File
 import android.os.Build
+import android.graphics.Color
 import android.os.Bundle
+import android.view.View
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -54,6 +56,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
             settings.allowFileAccess = true
+            setBackgroundColor(Color.parseColor("#03060E"))
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            overScrollMode = View.OVER_SCROLL_NEVER
             webChromeClient = object : WebChromeClient() {
                 override fun onConsoleMessage(cm: android.webkit.ConsoleMessage): Boolean {
                     if (cm.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) {
@@ -67,6 +72,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             loadUrl("file:///android_asset/index.html")
         }
         volumeControlStream = AudioManager.STREAM_MUSIC
+        window.statusBarColor = Color.parseColor("#03060E")
+        window.navigationBarColor = Color.parseColor("#03060E")
         setContentView(webView)
     }
 
