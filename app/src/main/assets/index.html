@@ -5711,5 +5711,246 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 })();
 /* IGRIS_CHESS_GM_V98_END */
 </script>
+<script id="igris-chess-v95">
+/* IGRIS_CHESS_V95_START */
+(function () {
+  if (window.__igrisChessV95) return;
+  window.__igrisChessV95 = true;
+  const UNI = { P:"♙", N:"♘", B:"♗", R:"♖", Q:"♕", K:"♔", p:"♟", n:"♞", b:"♝", r:"♜", q:"♛", k:"♚" };
+  const VAL = { p:100, n:320, b:330, r:500, q:900, k:20000 };
+  const FILES = "abcdefgh";
+  const LEARN_KEY = "igris_chess_learn_v95";
+  const INIT = [
+    ["r","n","b","q","k","b","n","r"],
+    ["p","p","p","p","p","p","p","p"],
+    [null,null,null,null,null,null,null,null],
+    [null,null,null,null,null,null,null,null],
+    [null,null,null,null,null,null,null,null],
+    [null,null,null,null,null,null,null,null],
+    ["P","P","P","P","P","P","P","P"],
+    ["R","N","B","Q","K","B","N","R"]
+  ];
+  const isW = p => p && p === p.toUpperCase();
+  const isB = p => p && p === p.toLowerCase();
+  const clone = b => b.map(r => r.slice());
+  const sqName = (r, c) => FILES[c] + (8 - r);
+  const sideOf = p => !p ? null : (isW(p) ? "w" : "b");
+
+  function genMoves(b, side) {
+    const out = [], enemy = side === "w" ? isB : isW, friend = side === "w" ? isW : isB;
+    const inB = (r, c) => r >= 0 && r < 8 && c >= 0 && c < 8;
+    for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+      const p = b[r][c]; if (!p || sideOf(p) !== side) continue;
+      const t = p.toLowerCase();
+      if (t === "p") {
+        const dir = side === "w" ? -1 : 1, startR = side === "w" ? 6 : 1;
+        if (inB(r + dir, c) && !b[r + dir][c]) {
+          out.push([r, c, r + dir, c]);
+          if (r === startR && !b[r + 2 * dir][c]) out.push([r, c, r + 2 * dir, c]);
+        }
+        for (const dc of [-1, 1]) if (inB(r + dir, c + dc) && enemy(b[r + dir][c + dc])) out.push([r, c, r + dir, c + dc]);
+      } else if (t === "n") {
+        for (const [dr, dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) {
+          const nr = r + dr, nc = c + dc; if (inB(nr, nc) && !friend(b[nr][nc])) out.push([r, c, nr, nc]);
+        }
+      } else if (t === "k") {
+        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+          if (!dr && !dc) continue;
+          const nr = r + dr, nc = c + dc; if (inB(nr, nc) && !friend(b[nr][nc])) out.push([r, c, nr, nc]);
+        }
+      } else {
+        const dirs = [];
+        if (t === "b" || t === "q") dirs.push([-1,-1],[-1,1],[1,-1],[1,1]);
+        if (t === "r" || t === "q") dirs.push([-1,0],[1,0],[0,-1],[0,1]);
+        for (const [dr, dc] of dirs) {
+          let nr = r + dr, nc = c + dc;
+          while (inB(nr, nc)) {
+            if (!b[nr][nc]) out.push([r, c, nr, nc]);
+            else { if (enemy(b[nr][nc])) out.push([r, c, nr, nc]); break; }
+            nr += dr; nc += dc;
+          }
+        }
+      }
+    }
+    return out;
+  }
+  function applyMove(b, m) {
+    const nb = clone(b), p = nb[m[0]][m[1]], cap = nb[m[2]][m[3]];
+    nb[m[0]][m[1]] = null;
+    nb[m[2]][m[3]] = (p === "P" && m[2] === 0) ? "Q" : (p === "p" && m[2] === 7) ? "q" : p;
+    return { board: nb, piece: p, cap };
+  }
+  function evalBoard(b) {
+    let score = 0;
+    for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+      const p = b[r][c]; if (!p) continue;
+      const base = VAL[p.toLowerCase()] || 0;
+      const center = (3.5 - Math.abs(r - 3.5)) + (3.5 - Math.abs(c - 3.5));
+      const bonus = Math.round(center * (p.toLowerCase() === "k" ? -2 : 4));
+      score += isW(p) ? (base + bonus) : -(base + bonus);
+    }
+    return score;
+  }
+  function minimax(b, depth, side, alpha, beta) {
+    if (depth === 0) return { score: evalBoard(b), move: null, pv: [] };
+    const moves = genMoves(b, side);
+    if (!moves.length) return { score: evalBoard(b), move: null, pv: [] };
+    moves.sort((a, m2) => (b[m2[2]][m2[3]] ? VAL[b[m2[2]][m2[3]].toLowerCase()] : 0) - (b[a[2]][a[3]] ? VAL[b[a[2]][a[3]].toLowerCase()] : 0));
+    let bestMove = moves[0], bestPv = [];
+    if (side === "w") {
+      let best = -999999;
+      for (const m of moves) {
+        const { board: nb } = applyMove(b, m);
+        if (Math.abs(evalBoard(nb)) > 15000) return { score: 99999, move: m, pv: [m] };
+        const res = minimax(nb, depth - 1, "b", alpha, beta);
+        if (res.score > best) { best = res.score; bestMove = m; bestPv = [m].concat(res.pv); }
+        if (best > alpha) alpha = best; if (beta <= alpha) break;
+      }
+      return { score: best, move: bestMove, pv: bestPv };
+    }
+    let best = 999999;
+    for (const m of moves) {
+      const { board: nb } = applyMove(b, m);
+      if (Math.abs(evalBoard(nb)) > 15000) return { score: -99999, move: m, pv: [m] };
+      const res = minimax(nb, depth - 1, "w", alpha, beta);
+      if (res.score < best) { best = res.score; bestMove = m; bestPv = [m].concat(res.pv); }
+      if (best < beta) beta = best; if (beta <= alpha) break;
+    }
+    return { score: best, move: bestMove, pv: bestPv };
+  }
+  const toUci = m => m ? (sqName(m[0], m[1]) + sqName(m[2], m[3])) : "";
+  const explainMove = (piece, cap, m, predReply, score) => {
+    const pName = { p:"Pawn", n:"Knight", b:"Bishop", r:"Rook", q:"Queen", k:"King" }[piece.toLowerCase()] || "Piece";
+    const to = sqName(m[2], m[3]);
+    let line = pName + " → " + to;
+    if (cap) line += " (capture! maza aa gaya!)";
+    else if (["d4","e4","d5","e5","c4","c5","f4","f5"].includes(to)) line += " (center control strong!)";
+    if (predReply) line += " | Reply: " + toUci(predReply);
+    if (score > 250) line += " (White aage)";
+    else if (score < -250) line += " (Black aage)";
+    return line;
+  };
+  const speak = msg => { try { if (window.IgrisNative && window.IgrisNative.speak) window.IgrisNative.speak(msg); } catch (_) {} };
+  const paintPath = (grid, uci, replyUci) => {
+    if (!grid || !grid.children || grid.children.length !== 64) return;
+    for (let i = 0; i < 64; i++) { grid.children[i].style.boxShadow = ""; grid.children[i].style.outline = ""; }
+    const idx = s => (8 - parseInt(s[1], 10)) * 8 + FILES.indexOf(s[0]);
+    if (replyUci && replyUci.length >= 4) { const ri = idx(replyUci.slice(2, 4)); if (grid.children[ri]) grid.children[ri].style.outline = "3px dashed #fb923c"; }
+    if (uci && uci.length >= 4) {
+      const fi = idx(uci.slice(0, 2)), ti = idx(uci.slice(2, 4));
+      if (grid.children[fi]) grid.children[fi].style.boxShadow = "inset 0 0 0 4px #facc15";
+      if (grid.children[ti]) grid.children[ti].style.boxShadow = "inset 0 0 0 4px #22c55e, 0 0 14px #22c55e";
+    }
+  };
+
+  function openChessUI() {
+    let state = { board: clone(INIT), turn: "w", sel: null, autoTimer: null, moves: [] };
+    const old = document.getElementById("igrisChessPanel"); if (old) old.remove();
+    const panel = document.createElement("div"); panel.id = "igrisChessPanel";
+    panel.style.cssText = "position:fixed;inset:12px;z-index:100000;background:#0b1220;border:2px solid #d4af37;border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:8px;color:#f8fafc;font-family:system-ui,sans-serif;overflow:auto;";
+    const head = document.createElement("div"); head.style.cssText = "display:flex;justify-content:space-between;align-items:center;";
+    head.innerHTML = "<b style='color:#facc15;font-size:15px;'>♟ IGRIS Chess Coach (v99)</b>";
+    const closeB = document.createElement("button"); closeB.textContent = "Close";
+    closeB.style.cssText = "padding:4px 10px;border:none;border-radius:8px;background:#ef4444;color:#fff;font-weight:700;";
+    closeB.onclick = () => { if (state.autoTimer) clearInterval(state.autoTimer); panel.remove(); };
+    head.appendChild(closeB); panel.appendChild(head);
+
+    const grid = document.createElement("div");
+    grid.style.cssText = "display:grid;grid-template-columns:repeat(8,1fr);width:100%;max-width:340px;aspect-ratio:1/1;margin:0 auto;border:2px solid #d4af37;";
+    panel.appendChild(grid);
+
+    const info = document.createElement("div");
+    info.style.cssText = "font-size:12px;line-height:1.4;background:#111827;border:1px solid #334155;border-radius:10px;padding:8px;min-height:42px;";
+    info.textContent = "White ki chaal — apna piece tap karo ya 'Suggest Path' dabao!";
+    panel.appendChild(info);
+
+    const bar = document.createElement("div"); bar.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;justify-content:center;";
+    const mkBtn = (label, bg, fn) => {
+      const b = document.createElement("button"); b.textContent = label;
+      b.style.cssText = "padding:7px 11px;border:none;border-radius:8px;background:" + bg + ";color:#111;font-weight:700;font-size:12px;";
+      b.onclick = fn; return b;
+    };
+
+    function igrisMove() {
+      const res = minimax(state.board, 2, state.turn, -999999, 999999);
+      if (!res.move) { info.textContent = "Game over!"; return; }
+      const out = applyMove(state.board, res.move);
+      const uci = toUci(res.move);
+      state.moves.push(uci);
+      state.board = out.board; state.turn = state.turn === "w" ? "b" : "w"; state.sel = null;
+      const msg = "Igris: " + explainMove(out.piece, out.cap, res.move, res.pv[1], res.score);
+      info.textContent = msg; speak(msg); render(); paintPath(grid, uci, toUci(res.pv[1]));
+      if (out.cap && out.cap.toLowerCase() === "k") {
+        const winSide = isW(out.piece) ? "w" : "b";
+        info.textContent = "CHECKMATE! " + (winSide === "w" ? "White" : "Black") + " jeet gaya!";
+        try { if (window.igrisChessGmV98) window.igrisChessGmV98.recordGameOutcome(state.moves, winSide); } catch (_) {}
+        if (state.autoTimer) { clearInterval(state.autoTimer); state.autoTimer = null; }
+      }
+    }
+
+    function render() {
+      grid.innerHTML = "";
+      for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+        const sq = document.createElement("div");
+        const dark = (r + c) % 2 === 1, isSel = state.sel && state.sel[0] === r && state.sel[1] === c;
+        sq.style.cssText = "display:flex;align-items:center;justify-content:center;font-size:26px;user-select:none;background:" + (isSel ? "#facc15" : (dark ? "#334155" : "#cbd5e1")) + ";color:" + (isW(state.board[r][c]) ? "#fff" : "#0f172a") + ";text-shadow:0 1px 2px rgba(0,0,0,.6);";
+        sq.textContent = state.board[r][c] ? UNI[state.board[r][c]] : "";
+        sq.onclick = () => {
+          const p = state.board[r][c];
+          if (!state.sel) { if (p && sideOf(p) === state.turn) { state.sel = [r, c]; render(); } return; }
+          const legal = genMoves(state.board, state.turn).find(m => m[0] === state.sel[0] && m[1] === state.sel[1] && m[2] === r && m[3] === c);
+          if (!legal) { state.sel = (p && sideOf(p) === state.turn) ? [r, c] : null; render(); return; }
+          const out = applyMove(state.board, legal);
+          state.moves.push(toUci(legal));
+          state.board = out.board; state.sel = null; state.turn = state.turn === "w" ? "b" : "w"; render();
+          if (out.cap && out.cap.toLowerCase() === "k") { info.textContent = "Jeet gaye boss! Mast khele!"; speak("Jeet gaye boss!"); return; }
+          setTimeout(igrisMove, 250);
+        };
+        grid.appendChild(sq);
+      }
+    }
+
+    bar.appendChild(mkBtn("Suggest Path", "#22c55e", () => {
+      const res = minimax(state.board, 2, state.turn, -999999, 999999);
+      if (!res.move) return;
+      const uci = toUci(res.move), rep = toUci(res.pv[1]);
+      paintPath(grid, uci, rep);
+      const msg = "Khelo: " + uci + (rep ? (" (Reply: " + rep + ")") : "");
+      info.textContent = msg; speak(msg);
+    }));
+    bar.appendChild(mkBtn("Igris Move", "#d4af37", igrisMove));
+    bar.appendChild(mkBtn("Auto-Play", "#38bdf8", () => {
+      if (state.autoTimer) { clearInterval(state.autoTimer); state.autoTimer = null; info.textContent = "Auto-Play paused."; return; }
+      info.textContent = "Igris khud se khel raha hai!"; state.autoTimer = setInterval(igrisMove, 1100);
+    }));
+    bar.appendChild(mkBtn("Overlay", "#a855f7", () => {
+      if (window.IgrisNative && window.IgrisNative.startChessOverlay) window.IgrisNative.startChessOverlay();
+      else info.textContent = "Update APK to v97+ for overlay.";
+    }));
+    bar.appendChild(mkBtn("Reset", "#e2e8f0", () => {
+      if (state.autoTimer) { clearInterval(state.autoTimer); state.autoTimer = null; }
+      state.board = clone(INIT); state.turn = "w"; state.sel = null; state.moves = []; info.textContent = "Naya game start!"; render();
+    }));
+    panel.appendChild(bar); document.body.appendChild(panel); render();
+    speak("Chess board ready hai boss!");
+    return "Chess opened";
+  }
+
+  function wrapCommands() {
+    if (typeof window.executeSingleCommand !== "function" || window.executeSingleCommand.__chessV95) return;
+    const orig = window.executeSingleCommand;
+    const wrapped = async function (rawInput) {
+      const c = String(rawInput || "").trim().toLowerCase();
+      if (/^(?:chess|chess khelo|play chess|igris chess|शतरंज|चेस)$/.test(c)) return openChessUI();
+      return await orig.apply(this, arguments);
+    };
+    wrapped.__chessV95 = true; window.executeSingleCommand = wrapped;
+  }
+  window.igrisChessV95 = { openChessUI, minimax, genMoves, wrapCommands };
+  setTimeout(wrapCommands, 300);
+  setTimeout(wrapCommands, 1400);
+})();
+/* IGRIS_CHESS_V95_END */
+</script>
 </body>
 </html>
