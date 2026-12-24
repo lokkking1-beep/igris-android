@@ -2635,6 +2635,47 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       return false;
     }
 
+    function buildHumanChatReply(rawText) {
+      const q = String(rawText || "").toLowerCase().trim();
+      const choose = (arr) => arr[Math.floor(Math.random() * arr.length)];
+      const now = new Date();
+      const hr = now.getHours();
+      const timeStr = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const userNameHit = (state.knowledgeBase || []).find((x) => /mera naam|my name is/i.test(x.summary));
+      const buddy = userNameHit ? (userNameHit.summary.match(/(?:mera naam|my name is)\s+([a-zA-Z]+)/i)?.[1] || "bhai") : "bhai";
+
+      if (/^(?:thanks|thank you|thx|shukriya|dhanyawad)/i.test(q))
+        return choose([`Koi baat nahi ${buddy}! Tere liye hamesha ready hoon.`, `Are mention not ${buddy}, apni hi baat hai!`]);
+      if (/^(?:ok|okay|thik hai|theek hai|sahi hai|acha|achha|nice|mast|op|cool|badhiya)\b/i.test(q))
+        return choose([`Haan ${buddy}! Aur bata, aage kya plan hai?`, `Ekdam set! Koi aur idea ya masti karni ho to bol.`]);
+      if (/(?:bhook|khana|dinner|lunch|breakfast|maggi|pizza|chai|coffee)/i.test(q))
+        return choose([`Arre ${buddy}, pehle kuch achha khaa le! Main hoon na — chai/coffee ka time lag raha hai.`, `Mujhe bhi light electricity ki bhook lagi hai 😄 Tu bata, aaj paneer ya maggi?`]);
+      if (/(?:mood off|sad|udaas|tension|stress|pareshan|dar lag)/i.test(q))
+        return choose([`Arre ${buddy}, tension mat le — jo bhi chal raha hai mujhse share kar, ya ek light joke sunaun?`, `Main yahin hoon ${buddy}. Ek lambi saans le, paani pi — thoda halka feel hoga.`]);
+      if (/(?:motivation|himmat|haar|man nahi lag|lazy|alas)/i.test(q))
+        return choose([`Sun ${buddy} — sirf 5 minute ka chhota step le, baaki momentum khud ban jayega! Chal main 25 min timer laga doon?`, `Tu already itna aage aa gaya hai ${buddy}, bas thoda sa push aur!`]);
+      if (/(?:padhai|exam|study|python|coding|bug|error|project|kaam)/i.test(q))
+        return choose([`Coding ya padhai me atka hai ${buddy}? Topic bol, main aasaan language me samjha deta hoon!`, `Bug to hote rehte hain ${buddy}, par hum fix kar lenge! Bata exact kya aa raha hai?`]);
+      if (/(?:time|kitne baje|samay|date|tarikh)/i.test(q))
+        return `Abhi ${timeStr} ho rahe hain ${buddy}! ${hr < 12 ? "Subah ka mast time hai." : hr < 17 ? "Dopahar chal rahi hai." : hr < 21 ? "Shaam ka relax time hai." : "Raat ho gayi hai, thoda rest bhi lena!"}`;
+      if (/(?:kya kar raha|kya chal raha|what are you doing)/i.test(q))
+        return choose([`Bas tera wait kar raha tha ${buddy}, CPU me thoda ghoom raha tha! Tu bata?`, `Tere phone ko guard kar raha hoon ${buddy} — koi boring kaam ho to de de!`]);
+      if (/(?:fact|kuch naya|story|kahani|bata kuch)/i.test(q))
+        return choose([
+          `Mast fact sun ${buddy}: Octopus ke paas 3 dil aur neela khoon hota hai — ek dil sirf coding ki tarah stress sambhalta hai!`,
+          `Sun: Space me bilkul shanti hoti hai kyunki wahan hawa nahi hoti, matlab wahan DJ baja bhi do to koi sunega nahi!`
+        ]);
+      if (/(?:haan|ha|yes|nahi|nope|na)/i.test(q) && q.length < 12)
+        return choose([`Samjha ${buddy}! Thoda aur detail me bata kya karna hai?`, `Thik hai ${buddy}, bol phir kya scene hai?`]);
+
+      // Smart conversational fallback — feels human, never prints a dry command manual!
+      return choose([
+        `Suna maine "${rawText}" — interesting baat hai ${buddy}! Thoda aur bata iske baare me, ya bol 'auto learn ${rawText.split(/\s+/).slice(0,2).join(" ")}' taaki main internet se detail le aaun.`,
+        `Haan ${buddy}, point samajh aa raha hai. Waise ispe mera simple take yahi hai — aaram se decide karte hain! Full genius AI jawab ke liye Settings me free Gemini key daal dena.`,
+        `Arre wah ${buddy}, "${rawText}" par baat karne me maza aayega! Bata aur kya soch raha hai tu?`
+      ]);
+    }
+
     async function executeSingleCommand(rawInput, isBatch = false) {
       let raw = String(rawInput || "").trim();
       if (!raw) return;
@@ -2968,11 +3009,14 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         return done();
       }
 
-      // 11) Demo guidance
-      addMessage("assistant", `Ye try karo:\n• "weather in Pune" (live API)\n• "wiki Nikola Tesla" (live summary)\n• "calculate 125 * 48 + 15%"\n• "convert 10 km to miles"\n• "make me a tip calculator" (real runnable app!)\n• "message Mom: on my way" (confirmation gate)\n• Ya Command Center → Settings mein Gemini/Groq keys daal do.`, {
+      // 11) Human Hinglish Conversational Brain (replies naturally like a friend even without API key!)
+      const humanReply = buildHumanChatReply(raw);
+      playSfx("reply");
+      addMessage("assistant", humanReply, {
         agent: "auto",
-        toolLogs: [{ tool: "router.demo", input: { agent }, result: "no_api_key", ok: true, warn: true, ms: 2 }]
+        toolLogs: [{ tool: "chat.human_brain", input: { query: raw.slice(0, 40) }, result: "replied", ok: true, ms: 4 }]
       });
+      speak(humanReply);
       done();
     }
 
@@ -3620,7 +3664,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     // Boot
     applyTheme();
     updateChrome();
-    addMessage("assistant", `IGRIS OS v28 STUDIO VOICE PACK online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
+    addMessage("assistant", `IGRIS OS v29 HUMAN CHAT AI online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
       agent: "auto",
       toolLogs: [{ tool: "system.boot_v2", input: { wake: state.wakeWord }, result: "all_modules_ready", ok: true, ms: 5 }]
     });
