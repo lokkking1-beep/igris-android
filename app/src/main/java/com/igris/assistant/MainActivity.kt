@@ -535,6 +535,87 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         @JavascriptInterface
+        fun openApp(appName: String): String {
+            val q = appName.trim().lowercase(Locale.ROOT)
+            val known = mapOf(
+                "whatsapp" to "com.whatsapp",
+                "youtube" to "com.google.android.youtube",
+                "instagram" to "com.instagram.android",
+                "insta" to "com.instagram.android",
+                "chrome" to "com.android.chrome",
+                "spotify" to "com.spotify.music",
+                "telegram" to "org.telegram.messenger",
+                "maps" to "com.google.android.apps.maps",
+                "google maps" to "com.google.android.apps.maps",
+                "gmail" to "com.google.android.gm",
+                "facebook" to "com.facebook.katana",
+                "snapchat" to "com.snapchat.android",
+                "netflix" to "com.netflix.mediaclient",
+                "flipkart" to "com.flipkart.android",
+                "amazon" to "in.amazon.mShop.android.shopping",
+                "paytm" to "net.one97.paytm",
+                "phonepe" to "com.phonepe.app",
+                "gpay" to "com.google.android.apps.nbu.paisa.user",
+                "termux" to "com.termux",
+                "github" to "com.github.android",
+                "settings" to "com.android.settings"
+            )
+            return try {
+                if (q == "camera") {
+                    val cam = Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    ctx.startActivity(cam)
+                    return "OK: Camera khol diya!"
+                }
+                if (q == "settings") {
+                    ctx.startActivity(Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                    return "OK: Settings khol diya!"
+                }
+                val pm = ctx.packageManager
+                val pkg = known[q] ?: known.entries.firstOrNull { q.contains(it.key) }?.value
+                if (pkg != null) {
+                    val li = pm.getLaunchIntentForPackage(pkg)
+                    if (li != null) {
+                        li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        ctx.startActivity(li)
+                        return "OK: ${appName.trim()} khol diya!"
+                    }
+                }
+                // Dynamic fallback: search installed launcher apps by name!
+                val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+                val match = apps.firstOrNull { info ->
+                    val label = pm.getApplicationLabel(info).toString().lowercase(Locale.ROOT)
+                    label == q || label.contains(q)
+                }
+                if (match != null) {
+                    val li = pm.getLaunchIntentForPackage(match.packageName)
+                    if (li != null) {
+                        li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        ctx.startActivity(li)
+                        return "OK: ${pm.getApplicationLabel(match)} khol diya!"
+                    }
+                }
+                "ERR: '$appName' phone me nahi mila"
+            } catch (e: Exception) {
+                "ERR: ${e.message}"
+            }
+        }
+
+        @JavascriptInterface
+        fun openUrl(url: String): String {
+            return try {
+                val i = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(i)
+                "OK: Link khol diya!"
+            } catch (e: Exception) {
+                "ERR: ${e.message}"
+            }
+        }
+
+        @JavascriptInterface
         fun tapText(label: String): Boolean {
             val svc = IgrisAccessibilityService.instance ?: return false
             IgrisAccessibilityService.stopRequested = false

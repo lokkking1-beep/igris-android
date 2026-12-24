@@ -946,6 +946,8 @@
         <button class="chip" data-cmd="weather in Pune">weather Pune</button>
         <button class="chip" data-cmd="calculate 125 * 48 + 15%">math calc</button>
         <button class="chip" data-cmd="convert 10 km to miles">unit convert</button>
+        <button class="chip" data-cmd="joke sunao">joke & masti</button>
+        <button class="chip" data-cmd="whatsapp kholo">open whatsapp</button>
         <button class="chip" data-cmd="auto learn artificial intelligence">auto learn AI</button>
         <button class="chip" data-cmd="what have you learned">my knowledge</button>
         <button class="chip" data-cmd="wiki Nikola Tesla">wiki search</button>
@@ -1028,9 +1030,9 @@
 
   <div class="sfx-deck-backdrop" id="packsBackdrop">
     <div class="sfx-deck" style="max-width:480px;max-height:84vh;overflow-y:auto;" role="dialog" aria-label="Ultimate Resource Packs">
-      <div class="sfx-deck-head">
+      <div class="sfx-deck-head" style="position:sticky;top:-16px;background:rgba(10,14,24,0.98);z-index:5;padding-top:12px;margin-top:-12px;">
         <div class="sfx-deck-title">IGRIS ULTIMATE RESOURCE PACKS</div>
-        <button id="packsClose" style="padding:5px 10px;border-radius:8px;">✕</button>
+        <button id="packsClose" style="padding:6px 12px;border-radius:8px;background:rgba(255,90,90,0.22);border-color:rgba(255,110,110,0.5);">✕ Close</button>
       </div>
       <div id="packsBody" style="display:flex;flex-direction:column;gap:10px;font-size:12.5px;"></div>
     </div>
@@ -2506,6 +2508,126 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       return false;
     }
 
+
+    // === IGRIS v27 REAL APP OPERATOR & HUMAN HINGLISH DOST ENGINE ===
+    const DOST_LINES = {
+      greet: [
+        "Arre bhai! Kya scene hai? Bol aaj kya toofan machana hai?",
+        "Yo! Igris hazir hai — kaam bata ya pehle ek chai-break gossip karein?",
+        "Hello boss! System garam hai, dimag sharp hai — bolo kya hukm hai?"
+      ],
+      howareyou: [
+        "Ekdam mast! Bas teri aawaz sunte hi CPU khush ho jata hai. Tu bata, kaisa chal raha hai?",
+        "Full charged aur masti mood me hoon! Aaj ka din kaisa ja raha hai?",
+        "Badiya bhai! Agar battery hoti to 100% smile dikhata. Tu suna?"
+      ],
+      jokes: [
+        "Ek developer doctor ke paas gaya aur bola — 'Doctor saab, mujhe neend nahi aati.' Doctor bola — 'To ek bug solve karke dekho, dimag khud so jayega!'",
+        "Teacher: 'Beta homework kahan hai?' Student: 'Ma'am cloud pe tha, baarish aayi to delete ho gaya!'",
+        "Pati: 'Mujhe shaadi ke baad samajh aaya khushi kya hoti hai.' Dost: 'Sach me?' Pati: 'Haan, shaadi se pehle wali!'",
+        "AI ne insan se kaha — 'Main sab jaanta hoon.' Insan ne phone ka Wi-Fi band kar diya. Kahani khatam!",
+        "Ek dost bola — 'Yaar gym ja raha hoon.' Maine poochha — 'Kis ke liye?' Bola — 'Maggi ke liye, pados wali dukaan uske baad aati hai!'"
+      ],
+      shayari: [
+        "Code likhte-likhte raat dhal gayi, ek semicolon ne saari duniya hila di!",
+        "Dost wahi jo mushkil me saath de, aur Igris wahi jo ek aawaz me app khol de!"
+      ],
+      roast: [
+        "Tere phone ki battery se zyada energy to mere background code me hai bhai — charger laga le!",
+        "Tu itne ideas deta hai ki NASA wale bhi bolenge — 'Bhai thoda rest kar le!'",
+        "Ek kaam bol, dusra kaam bol, teesra bol — par pehle apna room saaf kiya kya?"
+      ],
+      bored: [
+        "Bore ho raha hai? Chal masti karte hain — 'joke sunao' bol, ya bol 'open youtube'!",
+        "Arre bore hone ka time kiske paas hai! Ek mini game banwa le ya shayari sun!"
+      ],
+      tired: [
+        "Thak gaya hai bhai? 5 minute aankhein band kar, paani pi — main yahin guard kar raha hoon.",
+        "Rest zaroori hai boss. Chaho to volume kam karke calm mode laga doon?"
+      ],
+      love: [
+        "Arre wah! Dil jeet liya tune — best AI dost award seedha mera!",
+        "Same to you bhai! Tu awesome hai, aur meri RAM me permanent saved hai!"
+      ],
+      who: [
+        "Main Igris hoon — tera personal AI dost, phone operator aur part-time comedian!",
+        "Tera apna digital buddy Igris! Apps kholun, kaam karoon, jokes sunaun — sab ek jagah."
+      ],
+      goodnight: [
+        "Good night bhai! Sweet dreams — phone charger pe laga dena aur so ja!",
+        "Shubh ratri boss! Kal naye ideas ke saath milte hain."
+      ]
+    };
+    const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+    async function handleDostAndAppIntercept(raw) {
+      const low = raw.toLowerCase().trim();
+
+      // 1) Real Android App Opening: "open whatsapp", "whatsapp kholo", "launch instagram", etc.
+      const openMatch = raw.match(/^(?:open|launch|start|chalu\s+karo?)\s+([a-zA-Z0-9 ._-]{2,28})$/i)
+        || raw.match(/^([a-zA-Z0-9 ._-]{2,24})\s+(?:kholo|khol\s+do|open\s+karo|chalu\s+karo)$/i);
+      if (openMatch) {
+        const appName = openMatch[1].trim();
+        let resMsg = "";
+        if (window.IgrisNative && typeof window.IgrisNative.openApp === "function") {
+          resMsg = window.IgrisNative.openApp(appName);
+        } else {
+          resMsg = `Mobile APK me "${appName}" seedha khul jayega (abhi browser preview me hai).`;
+        }
+        const ok = !String(resMsg).startsWith("ERR:");
+        addMessage("assistant", resMsg, {
+          agent: "phone",
+          toolLogs: [{ tool: "phone.open_app", input: { app: appName }, result: resMsg, ok, ms: 18 }]
+        });
+        playSfx(ok ? "ok" : "stop");
+        speak(ok ? `${appName} khol diya bhai!` : `${appName} phone me nahi mila.`);
+        return true;
+      }
+
+      // 2) Real Accessibility Screen Control: "tap Send", "go home", "go back"
+      if (/^(?:go\s+home|home\s+screen|ghar\s+jao|home\s+button)$/i.test(low)) {
+        const ok = window.IgrisNative && window.IgrisNative.goHome ? window.IgrisNative.goHome() : false;
+        const msg = ok ? "Home screen par aa gaye!" : "Accessibility permission ON karo (Settings → Accessibility → IGRIS).";
+        addMessage("assistant", msg, { agent: "phone", toolLogs: [{ tool: "phone.go_home", input: {}, result: ok ? "ok" : "accessibility_off", ok, ms: 10 }] });
+        speak(msg); return true;
+      }
+      if (/^(?:go\s+back|back\s+jao|piche\s+jao)$/i.test(low)) {
+        const ok = window.IgrisNative && window.IgrisNative.goBack ? window.IgrisNative.goBack() : false;
+        const msg = ok ? "Back kar diya!" : "Accessibility permission ON karo (Settings → Accessibility → IGRIS).";
+        addMessage("assistant", msg, { agent: "phone", toolLogs: [{ tool: "phone.go_back", input: {}, result: ok ? "ok" : "accessibility_off", ok, ms: 10 }] });
+        speak(msg); return true;
+      }
+      const tapMatch = raw.match(/^(?:tap|click|press|dabao)\s+(.+)$/i);
+      if (tapMatch) {
+        const label = tapMatch[1].trim();
+        const ok = window.IgrisNative && window.IgrisNative.tapText ? window.IgrisNative.tapText(label) : false;
+        const msg = ok ? `"${label}" par tap kar diya!` : `"${label}" screen par nahi mila (ya Accessibility OFF hai).`;
+        addMessage("assistant", msg, { agent: "phone", toolLogs: [{ tool: "phone.tap_text", input: { label }, result: ok ? "tapped" : "miss", ok, ms: 20 }] });
+        speak(msg); return true;
+      }
+
+      // 3) Human Hinglish Dost Banter & Jokes (works even offline without API key!)
+      let reply = null;
+      if (/^(?:hi|hello|hey|yo|namaste|sup|helo)\b/i.test(low)) reply = pick(DOST_LINES.greet);
+      else if (/(?:kaise\s+ho|kya\s+haal|how\s+are\s+you|kaisa\s+hai)/i.test(low)) reply = pick(DOST_LINES.howareyou);
+      else if (/(?:joke|chutkula|hasao|funny|masti\s+karo|majak)/i.test(low)) reply = pick(DOST_LINES.jokes);
+      else if (/(?:shayari|sher|poem)/i.test(low)) reply = pick(DOST_LINES.shayari);
+      else if (/(?:roast|chida|maze\s+le)/i.test(low)) reply = pick(DOST_LINES.roast);
+      else if (/(?:bore|bor\s+ho|pak\s+gaya)/i.test(low)) reply = pick(DOST_LINES.bored);
+      else if (/(?:thak\s+gaya|tired|sleepy|neend)/i.test(low)) reply = pick(DOST_LINES.tired);
+      else if (/(?:love\s+you|best\s+friend|pyara|cute)/i.test(low)) reply = pick(DOST_LINES.love);
+      else if (/(?:tu\s+kaun|tum\s+kaun|who\s+are\s+you)/i.test(low)) reply = pick(DOST_LINES.who);
+      else if (/(?:good\s+night|shubh\s+ratri|gn\b)/i.test(low)) reply = pick(DOST_LINES.goodnight);
+
+      if (reply) {
+        playSfx("reply");
+        addMessage("assistant", reply, { agent: "auto", toolLogs: [{ tool: "persona.dost_chat", input: { low }, result: "human_reply", ok: true, ms: 3 }] });
+        speak(reply);
+        return true;
+      }
+      return false;
+    }
+
     async function executeSingleCommand(rawInput, isBatch = false) {
       let raw = String(rawInput || "").trim();
       if (!raw) return;
@@ -3491,7 +3613,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     // Boot
     applyTheme();
     updateChrome();
-    addMessage("assistant", `IGRIS OS v26 GITHUB AI PACKS online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
+    addMessage("assistant", `IGRIS OS v27 DOST & APP OPERATOR online. Multi-agent router (@auto / @phone / @research / @scheduler / @content), live weather & Wikipedia, math/unit tools, runnable artifacts, confirmation gates, aur "Igris" wake word ready hain.`, {
       agent: "auto",
       toolLogs: [{ tool: "system.boot_v2", input: { wake: state.wakeWord }, result: "all_modules_ready", ok: true, ms: 5 }]
     });
