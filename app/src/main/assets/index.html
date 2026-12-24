@@ -3676,8 +3676,8 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 
     async function executeSingleCommand(rawInput, isBatch = false) {
       // topPriorityNewsV81: handle live news, brief, time, date, Gmail before anything else
-      if (typeof handleV70Superpowers === "function" && /(?:\bnews\b|khabar|samachar|headlines?|morning brief|aaj ka brief|daily brief|time kya|kitne baje|date kya|aaj ki tarikh|gmail|wifi setting|bluetooth setting)/i.test(String(raw || ""))) {
-        if (await handleV70Superpowers(raw)) return;
+      if (typeof handleV70Superpowers === "function" && /(?:\bnews\b|khabar|samachar|headlines?|morning brief|aaj ka brief|daily brief|time kya|kitne baje|date kya|aaj ki tarikh|gmail|wifi setting|bluetooth setting)/i.test(String(rawInput || ""))) {
+        if (await handleV70Superpowers(rawInput)) return;
       }
 
       let raw = String(rawInput || "").trim();
