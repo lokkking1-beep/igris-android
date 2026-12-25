@@ -6703,5 +6703,346 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 </script>
 <!-- IGRIS_CYBER_INTEL_V107_END -->
 
+<!-- IGRIS_CORE_V108_START -->
+<style>
+  #igrisCoreFab {
+    position: fixed;
+    right: 14px;
+    bottom: 124px;
+    z-index: 9998;
+    background: rgba(16, 10, 32, 0.92);
+    color: #c4a7ff;
+    border: 1px solid rgba(157, 78, 221, 0.6);
+    border-radius: 999px;
+    padding: 8px 13px;
+    font: 600 12px/1 system-ui, monospace;
+    letter-spacing: 0.4px;
+    box-shadow: 0 0 14px rgba(123, 92, 255, 0.28);
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+  }
+  #igrisCoreFab:active { transform: scale(0.95); }
+  #igrisCoreModal {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(2, 4, 12, 0.8);
+    backdrop-filter: blur(6px);
+    padding: 16px;
+    box-sizing: border-box;
+    font-family: system-ui, -apple-system, sans-serif;
+  }
+  #igrisCoreModal.open { display: flex; }
+  #igrisCoreCard {
+    width: 100%;
+    max-width: 420px;
+    max-height: 85vh;
+    overflow-y: auto;
+    background: #0a0818;
+    border: 1px solid rgba(157, 78, 221, 0.55);
+    border-radius: 16px;
+    padding: 16px;
+    color: #ece6ff;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
+  }
+  .cr-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+  .cr-title {
+    font: 700 14px/1.2 monospace;
+    color: #c77dff;
+    letter-spacing: 0.8px;
+  }
+  .cr-close {
+    background: transparent;
+    border: 1px solid rgba(199, 125, 255, 0.35);
+    color: #e0c8ff;
+    border-radius: 8px;
+    padding: 4px 9px;
+    cursor: pointer;
+  }
+  .cr-tabs {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+  .cr-tab {
+    flex: 1;
+    background: #171230;
+    border: 1px solid rgba(157, 78, 221, 0.25);
+    color: #b4a1e0;
+    padding: 7px 6px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .cr-tab.active {
+    background: rgba(157, 78, 221, 0.22);
+    border-color: #c77dff;
+    color: #fff;
+  }
+  .cr-pane { display: none; }
+  .cr-pane.active { display: block; }
+  .cr-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: #120e26;
+    border: 1px solid rgba(157, 78, 221, 0.22);
+    border-radius: 10px;
+    padding: 9px 11px;
+    margin-bottom: 8px;
+    font-size: 12px;
+  }
+  .cr-row small { display: block; color: #9a8bc2; font-size: 10px; margin-top: 2px; }
+  .cr-btn {
+    width: 100%;
+    background: linear-gradient(90deg, #7b5cff, #00e5ff);
+    color: #05020c;
+    border: none;
+    border-radius: 10px;
+    padding: 9px 12px;
+    font-weight: 700;
+    font-size: 12px;
+    cursor: pointer;
+    margin-bottom: 8px;
+  }
+  .cr-out {
+    background: #070512;
+    border: 1px solid rgba(157, 78, 221, 0.25);
+    border-radius: 10px;
+    padding: 10px;
+    font: 12px/1.45 monospace;
+    white-space: pre-wrap;
+    color: #d6c8ff;
+  }
+  .cr-input {
+    width: 100%;
+    box-sizing: border-box;
+    background: #070512;
+    color: #fff;
+    border: 1px solid rgba(157, 78, 221, 0.4);
+    border-radius: 10px;
+    padding: 9px;
+    font: 12px monospace;
+    margin-bottom: 8px;
+  }
+</style>
+
+<button id="igrisCoreFab" type="button" aria-label="Open Igris Core">&#9889; Core</button>
+
+<div id="igrisCoreModal" role="dialog" aria-modal="true">
+  <div id="igrisCoreCard">
+    <div class="cr-head">
+      <div class="cr-title">IGRIS // CORE ENGINE v108</div>
+      <button class="cr-close" id="crCloseBtn" type="button">&#10005;</button>
+    </div>
+
+    <div class="cr-tabs">
+      <button class="cr-tab active" data-cr-tab="skills" type="button">Skills</button>
+      <button class="cr-tab" data-cr-tab="dialog" type="button">Memory</button>
+      <button class="cr-tab" data-cr-tab="pipe" type="button">Pipeline</button>
+    </div>
+
+    <div class="cr-pane active" id="cr-pane-skills">
+      <div id="crSkillsList"></div>
+    </div>
+
+    <div class="cr-pane" id="cr-pane-dialog">
+      <input class="cr-input" id="crSlotInput" type="text" placeholder="Context/note save karo (e.g. client=Rahul, gig=Reels)...">
+      <button class="cr-btn" id="crSaveSlotBtn" type="button">Save to Dialogue Memory</button>
+      <button class="cr-btn" id="crClearSlotBtn" type="button" style="background:#261a42;color:#e0c8ff;">Clear Memory</button>
+      <div class="cr-out" id="crMemOut"></div>
+    </div>
+
+    <div class="cr-pane" id="cr-pane-pipe">
+      <button class="cr-btn" id="crHealthBtn" type="button">Run Pipeline Self-Check</button>
+      <button class="cr-btn" id="crVadBtn" type="button" style="background:#1c2b3d;color:#9beeff;">Quick Mic/VAD Test (2s)</button>
+      <div class="cr-out" id="crPipeOut">Aimybox-style fallback monitor ready. Mic stays free for Vosk until you tap Test.</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  // 1) Dicio-style Modular Skill Registry
+  const DEFAULT_SKILLS = [
+    { id: 'cyber', name: '@cyber Defensive Intel', desc: 'Password check, phishing analyzer, analyst prompt', enabled: true },
+    { id: 'news', name: 'Live News & Search', desc: 'City & live headlines routing', enabled: true },
+    { id: 'chess', name: 'Chess Coach Mode', desc: 'Opening & position helper', enabled: true },
+    { id: 'freelance', name: 'Freelance Draft Helper', desc: 'Proposals, Reels scripts, bio-link ideas', enabled: true },
+    { id: 'vad', name: 'Safe VAD / Mic Monitor', desc: 'On-demand noise threshold check (no mic steal)', enabled: true },
+    { id: 'dialog', name: 'Multi-Turn Context', desc: 'JAICF-style slot & topic memory', enabled: true }
+  ];
+
+  const STORE_SKILLS = 'igris_core_skills_v108';
+  const STORE_MEM = 'igris_core_memory_v108';
+
+  function loadSkills() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORE_SKILLS) || 'null');
+      if (Array.isArray(saved) && saved.length) return saved;
+    } catch (e) {}
+    return DEFAULT_SKILLS.map(s => Object.assign({}, s));
+  }
+  function saveSkills(list) {
+    try { localStorage.setItem(STORE_SKILLS, JSON.stringify(list)); } catch (e) {}
+  }
+
+  function loadMem() {
+    try { return JSON.parse(localStorage.getItem(STORE_MEM) || '[]'); } catch (e) { return []; }
+  }
+  function saveMem(arr) {
+    try { localStorage.setItem(STORE_MEM, JSON.stringify(arr.slice(-15))); } catch (e) {}
+  }
+
+  const IgrisCore = {
+    version: 'v108',
+    skills: loadSkills(),
+    isEnabled(id) {
+      const s = this.skills.find(x => x.id === id);
+      return !!(s && s.enabled);
+    },
+    getContext() {
+      return loadMem();
+    },
+    pipeline: {
+      stt: 'ready (vosk/browser)',
+      nlu: 'groq/local-fallback',
+      tts: ('speechSynthesis' in window) ? 'ready' : 'unavailable',
+      online: navigator.onLine
+    }
+  };
+  window.IgrisCore = IgrisCore;
+
+  // UI Wiring
+  const fab = document.getElementById('igrisCoreFab');
+  const modal = document.getElementById('igrisCoreModal');
+  const closeBtn = document.getElementById('crCloseBtn');
+  if (!fab || !modal) return;
+
+  fab.addEventListener('click', () => { renderSkills(); renderMem(); modal.classList.add('open'); });
+  closeBtn.addEventListener('click', () => modal.classList.remove('open'));
+  modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
+
+  const tabs = modal.querySelectorAll('.cr-tab');
+  tabs.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      tabs.forEach((b) => b.classList.remove('active'));
+      modal.querySelectorAll('.cr-pane').forEach((p) => p.classList.remove('active'));
+      btn.classList.add('active');
+      const pane = document.getElementById('cr-pane-' + btn.dataset.crTab);
+      if (pane) pane.classList.add('active');
+    });
+  });
+
+  function renderSkills() {
+    const box = document.getElementById('crSkillsList');
+    box.innerHTML = '';
+    IgrisCore.skills.forEach((s) => {
+      const row = document.createElement('div');
+      row.className = 'cr-row';
+      row.innerHTML = '<div><b>' + s.name + '</b><small>' + s.desc + '</small></div>';
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.checked = !!s.enabled;
+      chk.addEventListener('change', () => {
+        s.enabled = chk.checked;
+        saveSkills(IgrisCore.skills);
+      });
+      row.appendChild(chk);
+      box.appendChild(row);
+    });
+  }
+
+  function renderMem() {
+    const out = document.getElementById('crMemOut');
+    const mem = loadMem();
+    out.textContent = mem.length
+      ? mem.map((m, i) => (i + 1) + '. ' + m.t + ' — ' + m.v).join('\n')
+      : 'No saved dialogue context yet.';
+  }
+
+  document.getElementById('crSaveSlotBtn').addEventListener('click', () => {
+    const inp = document.getElementById('crSlotInput');
+    const v = (inp.value || '').trim();
+    if (!v) return;
+    const mem = loadMem();
+    mem.push({ t: new Date().toLocaleTimeString(), v });
+    saveMem(mem);
+    inp.value = '';
+    renderMem();
+  });
+
+  document.getElementById('crClearSlotBtn').addEventListener('click', () => {
+    saveMem([]);
+    renderMem();
+  });
+
+  // Pipeline Self-Check
+  document.getElementById('crHealthBtn').addEventListener('click', () => {
+    const out = document.getElementById('crPipeOut');
+    const active = IgrisCore.skills.filter(s => s.enabled).length;
+    const st = [
+      'CORE: v108 OK',
+      'ONLINE: ' + (navigator.onLine ? 'YES' : 'NO (offline fallback)'),
+      'TTS: ' + (('speechSynthesis' in window) ? 'AVAILABLE' : 'MISSING'),
+      'AUDIO CTX: ' + (('AudioContext' in window || 'webkitAudioContext' in window) ? 'OK' : 'N/A'),
+      'SKILLS ENABLED: ' + active + '/' + IgrisCore.skills.length,
+      'SAVED CONTEXT SLOTS: ' + loadMem().length
+    ];
+    out.textContent = st.join('\n');
+  });
+
+  // On-demand 2s Mic / VAD RMS check (releases mic immediately)
+  document.getElementById('crVadBtn').addEventListener('click', async () => {
+    const out = document.getElementById('crPipeOut');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      out.textContent = 'WebView mic API unavailable here (native Android mic manages Vosk).';
+      return;
+    }
+    let stream = null;
+    try {
+      out.textContent = 'Listening 2s for noise level...';
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const AC = window.AudioContext || window.webkitAudioContext;
+      const ac = new AC();
+      const src = ac.createMediaStreamSource(stream);
+      const an = ac.createAnalyser();
+      an.fftSize = 256;
+      src.connect(an);
+      const buf = new Uint8Array(an.frequencyBinCount);
+      let peak = 0;
+      const end = Date.now() + 2000;
+      while (Date.now() < end) {
+        an.getByteTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) {
+          const d = (buf[i] - 128) / 128;
+          sum += d * d;
+        }
+        const rms = Math.sqrt(sum / buf.length);
+        if (rms > peak) peak = rms;
+        await new Promise(r => setTimeout(r, 80));
+      }
+      await ac.close();
+      out.textContent = 'VAD check OK | Peak level: ' + (peak * 100).toFixed(1) + '%\nMic released cleanly.';
+    } catch (e) {
+      out.textContent = 'Mic test skipped: ' + (e && e.message ? e.message : e);
+    } finally {
+      if (stream) stream.getTracks().forEach(t => t.stop());
+    }
+  });
+})();
+</script>
+<!-- IGRIS_CORE_V108_END -->
+
 </body>
 </html>
