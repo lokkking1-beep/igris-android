@@ -6029,5 +6029,184 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 })();
 /* IGRIS_BUG_MODAL_V103_END */
 </script>
+<script id="igris-live-brain-v104">
+/* IGRIS_LIVE_BRAIN_V104_START */
+(function () {
+  if (window.__igrisLiveBrainV104) return;
+  window.__igrisLiveBrainV104 = true;
+
+  let lastCmdKey = "", lastCmdAt = 0;
+  function logBD(tag, msg, lvl) { try { if (typeof window.igrisLog === "function") window.igrisLog(tag, msg, lvl || "info"); } catch (_) {} }
+  function speak(text) {
+    const clean = String(text || "").replace(/\s+/g, " ").trim();
+    if (!clean) return;
+    try { if (window.IgrisNative && typeof window.IgrisNative.speak === "function") window.IgrisNative.speak(clean.slice(0, 420)); } catch (_) {}
+  }
+  function showMsg(title, text) {
+    try { if (typeof window.addMessage === "function") { window.addMessage("igris", text, "@live"); return; } } catch (_) {}
+    try {
+      const box = document.querySelector("#chat, #messages, .chat, .messages") || document.body;
+      const card = document.createElement("div");
+      card.style.cssText = "margin:8px;padding:10px;border-radius:12px;background:#0b1220;border:1px solid #22c55e;color:#f8fafc;font-size:13px;line-height:1.45;white-space:pre-wrap;";
+      const hd = document.createElement("div"); hd.textContent = title; hd.style.cssText = "font-weight:700;color:#4ade80;margin-bottom:4px;";
+      const bd = document.createElement("div"); bd.textContent = text;
+      card.appendChild(hd); card.appendChild(bd); box.appendChild(card);
+      if (box.scrollTop !== undefined) box.scrollTop = box.scrollHeight;
+    } catch (_) {}
+  }
+  function isDuplicate(raw) {
+    const k = String(raw || "").trim().toLowerCase(), now = Date.now();
+    if (k && k === lastCmdKey && (now - lastCmdAt) < 1200) return true;
+    lastCmdKey = k; lastCmdAt = now; return false;
+  }
+  function isNewsQuery(raw) { return /(?:news|khabar|khabre|samachar|headlines?|न्यूज़|न्यूज|खबर|खबरें|समाचार)/i.test(String(raw || "")); }
+  function extractNewsTopic(raw) {
+    let s = String(raw || "").trim();
+    s = s.replace(/\b(?:mujhe|muje|mera|mere|aaj\s*ki|aaj\s*ka|latest|taza|taaza|breaking|top|batao|btao|sunao|dikhao|do|de|please|pls|ki|ka|ke|in|of|the|about|news|khabar|khabre|samachar|headlines?)\b/gi, " ");
+    s = s.replace(/(?:मुझे|आज|की|का|के|ताज़ा|ताजा|लेटेस्ट|बताओ|सुनाओ|दिखाओ|दो|न्यूज़|न्यूज|खबर|खबरें|समाचार|ब्रेकिंग|टॉप)/g, " ");
+    return s.replace(/[?!.,|]+/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function extractSearchTopic(raw) {
+    let s = String(raw || "").trim();
+    s = s.replace(/\b(?:mujhe|muje|igris|arise|batao|btao|sunao|samjhao|search|google|dhund|dhundo|find|tell me|what is|who is|ke bare me|ke baare me|kya hai|kaun hai|ka matlab|please)\b/gi, " ");
+    s = s.replace(/(?:मुझे|बताओ|सुनाओ|समझाओ|सर्च|ढूंढो|के बारे में|क्या है|कौन है)/g, " ");
+    return s.replace(/[?!.,|]+/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function buildGoogleNewsRssUrl(topic) {
+    return topic
+      ? "https://news.google.com/rss/search?q=" + encodeURIComponent(topic) + "&hl=en-IN&gl=IN&ceid=IN:en"
+      : "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en";
+  }
+  function parseTitlesFromRssXml(xml) {
+    const out = [], re = /<item[\s\S]*?<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/gi;
+    let m;
+    while ((m = re.exec(String(xml || ""))) && out.length < 5) {
+      const t = String(m[1] || "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/<[^>]+>/g, "").trim();
+      if (t && t.length > 8 && !/^Google News$/i.test(t)) out.push(t);
+    }
+    return out;
+  }
+  async function fetchLiveNews(topic) {
+    const rssUrl = buildGoogleNewsRssUrl(topic);
+    try {
+      const r = await fetch("https://api.rss2json.com/v1/api.json?rss_url=" + encodeURIComponent(rssUrl));
+      if (r.ok) {
+        const d = await r.json();
+        const titles = (Array.isArray(d.items) ? d.items : []).map(it => String(it.title || "").trim()).filter(t => t.length > 8).slice(0, 4);
+        if (titles.length) return { titles, source: "rss2json" };
+      }
+    } catch (e) { logBD("NEWS", "rss2json err: " + (e && e.message ? e.message : e), "warn"); }
+    try {
+      const r2 = await fetch("https://api.allorigins.win/raw?url=" + encodeURIComponent(rssUrl));
+      if (r2.ok) {
+        const titles = parseTitlesFromRssXml(await r2.text());
+        if (titles.length) return { titles, source: "allorigins" };
+      }
+    } catch (e) { logBD("NEWS", "allorigins err: " + (e && e.message ? e.message : e), "warn"); }
+    return { titles: [], source: "none" };
+  }
+  async function fetchLiveWebSummary(query) {
+    const q = String(query || "").trim(); if (!q) return "";
+    try {
+      const r = await fetch("https://api.duckduckgo.com/?q=" + encodeURIComponent(q) + "&format=json&no_html=1&skip_disambig=1");
+      if (r.ok) {
+        const d = await r.json();
+        const ans = String(d.AbstractText || d.Answer || "").trim();
+        if (ans.length > 20) return ans.slice(0, 320);
+      }
+    } catch (_) {}
+    const langs = /[\u0900-\u097F]/.test(q) ? ["hi", "en"] : ["en", "hi"];
+    for (const lang of langs) {
+      try {
+        const r = await fetch("https://" + lang + ".wikipedia.org/api/rest_v1/page/summary/" + encodeURIComponent(q.replace(/\s+/g, "_")));
+        if (r.ok) {
+          const d = await r.json();
+          if (d && d.extract && d.extract.length > 20) return String(d.extract).slice(0, 320);
+        }
+      } catch (_) {}
+    }
+    for (const lang of langs) {
+      try {
+        const sr = await fetch("https://" + lang + ".wikipedia.org/w/api.php?action=opensearch&format=json&origin=*&limit=1&search=" + encodeURIComponent(q));
+        if (sr.ok) {
+          const arr = await sr.json(), title = arr && arr[1] && arr[1][0];
+          if (title) {
+            const sumR = await fetch("https://" + lang + ".wikipedia.org/api/rest_v1/page/summary/" + encodeURIComponent(title.replace(/\s+/g, "_")));
+            if (sumR.ok) { const d = await sumR.json(); if (d && d.extract && d.extract.length > 20) return String(d.extract).slice(0, 320); }
+          }
+        }
+      } catch (_) {}
+    }
+    return "";
+  }
+  async function askGroq(prompt, contextText) {
+    let key = "";
+    try { key = String(localStorage.getItem("igris_groq_key") || "").replace(/["']/g, "").trim(); } catch (_) {}
+    if (!key.startsWith("gsk_") || key.length < 20) return "";
+    try {
+      const sys = "You are IGRIS, a sharp, warm Hinglish voice assistant. Answer in 2-3 short natural sentences using the LIVE WEB INFO below if provided.";
+      const userMsg = contextText ? ("LIVE WEB INFO:\n" + contextText + "\n\nUSER QUESTION: " + prompt) : prompt;
+      const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+        body: JSON.stringify({ model: "llama-3.3-70b-versatile", messages: [{ role: "system", content: sys }, { role: "user", content: userMsg }], temperature: 0.4, max_tokens: 220 })
+      });
+      if (!r.ok) { logBD("GROQ", "HTTP " + r.status, "error"); return ""; }
+      const d = await r.json();
+      return String((d && d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "").trim();
+    } catch (e) { logBD("GROQ", "err: " + (e && e.message ? e.message : e), "error"); return ""; }
+  }
+  function isReservedCommand(raw) {
+    const l = String(raw || "").trim().toLowerCase();
+    return /^(?:chess|play chess|igris chess|chess overlay|chess master|chess tips|github|update check|build status|post issue|backup memory|restore memory|bug report|bugs?|debug|clear bugs|open |call |alarm |whatsapp |youtube |dost mode|bhai mode|mentor mode|office mode|funny mode|caring mode)/.test(l);
+  }
+  async function handleLive(raw) {
+    if (isNewsQuery(raw)) {
+      const topic = extractNewsTopic(raw);
+      logBD("NEWS", "live topic=" + (topic || "TOP_INDIA"), "info");
+      const res = await fetchLiveNews(topic);
+      if (res.titles.length) {
+        logBD("NEWS", "got=" + res.titles.length + " via " + res.source, "info");
+        const head = topic ? (topic + " ki taza khabrein:") : "Aaj ki top headlines:";
+        const body = head + "\n" + res.titles.map((t, i) => (i + 1) + ". " + t).join("\n");
+        showMsg("Live News (" + res.source + ")", body);
+        speak(head + " " + res.titles.slice(0, 3).join(". "));
+        return body;
+      }
+      logBD("NEWS", "0 headlines returned", "error");
+      const fail = "Live news fetch nahi ho payi — internet check karo boss.";
+      showMsg("Live News", fail); speak(fail); return fail;
+    }
+    const qTopic = extractSearchTopic(raw) || raw;
+    const webInfo = await fetchLiveWebSummary(qTopic);
+    const aiReply = await askGroq(raw, webInfo);
+    const finalAns = aiReply || webInfo;
+    if (finalAns) {
+      logBD("LIVE", aiReply ? "groq+web ok" : "web ok", "info");
+      showMsg(aiReply ? "IGRIS Live AI" : "IGRIS Live Web", finalAns);
+      speak(finalAns); return finalAns;
+    }
+    return null;
+  }
+  function wrapCommands() {
+    if (typeof window.executeSingleCommand !== "function" || window.executeSingleCommand.__lbV104) return;
+    const orig = window.executeSingleCommand;
+    const wrapped = async function (rawInput) {
+      const raw = String(rawInput || "").trim();
+      if (!raw) return;
+      if (isDuplicate(raw)) { logBD("DEDUPE", "skipped dup: " + raw, "info"); return; }
+      if (isReservedCommand(raw)) return await orig.apply(this, arguments);
+      const ans = await handleLive(raw);
+      if (ans !== null) return ans;
+      return await orig.apply(this, arguments);
+    };
+    wrapped.__lbV104 = true; window.executeSingleCommand = wrapped;
+  }
+  window.igrisLiveBrainV104 = { handleLive, fetchLiveNews, fetchLiveWebSummary, askGroq, wrapCommands };
+  setTimeout(wrapCommands, 700);
+  setTimeout(wrapCommands, 2200);
+})();
+/* IGRIS_LIVE_BRAIN_V104_END */
+</script>
 </body>
 </html>
