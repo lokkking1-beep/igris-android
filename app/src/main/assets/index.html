@@ -7044,5 +7044,34 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 </script>
 <!-- IGRIS_CORE_V108_END -->
 
+<!-- IGRIS_ZFIX_V109_START -->
+<style>
+  #igrisCyberFab, #igrisCoreFab {
+    position: fixed !important;
+    right: 12px !important;
+    z-index: 2147483640 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    touch-action: manipulation !important;
+  }
+  #igrisCyberFab { bottom: 138px !important; }
+  #igrisCoreFab { bottom: 180px !important; }
+  #igrisCyberModal, #igrisCoreModal {
+    z-index: 2147483646 !important;
+    pointer-events: auto !important;
+  }
+  #igrisCyberModal:not(.open), #igrisCoreModal:not(.open) {
+    display: none !important;
+  }
+  #igrisCyberModal.open, #igrisCoreModal.open {
+    display: flex !important;
+  }
+</style>
+<!-- IGRIS_ZFIX_V109_END -->
+
 </body>
 </html>
