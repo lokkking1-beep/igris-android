@@ -7724,5 +7724,128 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 </script>
 <!-- IGRIS_WEATHER_V1173_END -->
 
+<!-- IGRIS_GROQ_SYNC_V1191_START -->
+<style>
+  #igrisKeyFab {
+    position: fixed !important;
+    left: 12px !important;
+    bottom: 180px !important;
+    z-index: 2147483640 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    background: rgba(12, 24, 38, 0.92);
+    color: #80deea;
+    border: 1px solid rgba(0, 229, 255, 0.5);
+    border-radius: 999px;
+    padding: 8px 12px;
+    font: 600 12px/1 system-ui, monospace;
+    cursor: pointer;
+    touch-action: manipulation !important;
+  }
+  #igrisKeyModal {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 2147483646 !important;
+    display: none !important;
+    align-items: center;
+    justify-content: center;
+    background: rgba(2, 6, 14, 0.82);
+    backdrop-filter: blur(6px);
+    padding: 16px;
+    box-sizing: border-box;
+    font-family: system-ui, sans-serif;
+  }
+  #igrisKeyModal.open { display: flex !important; }
+  #igrisKeyCard {
+    width: 100%; max-width: 360px;
+    background: #081523;
+    border: 1px solid rgba(0, 229, 255, 0.45);
+    border-radius: 16px;
+    padding: 16px;
+    color: #e0f7fa;
+  }
+  #ikInput {
+    width: 100%; box-sizing: border-box;
+    background: #040b14; color: #fff;
+    border: 1px solid rgba(0, 229, 255, 0.35);
+    border-radius: 10px; padding: 10px;
+    font: 12px monospace; margin: 10px 0;
+  }
+  #ikSaveBtn {
+    width: 100%; border: none; border-radius: 10px;
+    padding: 10px; background: #00e5ff; color: #04121a;
+    font-weight: 700; font-size: 12px; cursor: pointer;
+  }
+  #ikMsg { font-size: 11px; color: #b3e5fc; margin-top: 8px; text-align: center; }
+</style>
+
+<button id="igrisKeyFab" type="button" aria-label="Set Groq Key">&#128273; Key</button>
+
+<div id="igrisKeyModal" role="dialog" aria-modal="true">
+  <div id="igrisKeyCard">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <strong style="font:700 13px monospace;color:#00e5ff;">GROQ KEY SYNC (Phase 2/3)</strong>
+      <button id="ikCloseBtn" type="button" style="background:transparent;border:1px solid #00e5ff55;color:#b3f5ff;border-radius:8px;padding:3px 9px;">&#10005;</button>
+    </div>
+    <input id="ikInput" type="password" placeholder="gsk_... paste karo" autocomplete="off">
+    <button id="ikSaveBtn" type="button">Save &amp; Sync to Overlay</button>
+    <div id="ikMsg">Key sirf tumhare phone mein private save hoti hai.</div>
+  </div>
+</div>
+
+<script>
+(function () {
+  function syncKey(k) {
+    if (!k || !/^gsk_/.test(k.trim())) return false;
+    try {
+      if (window.IgrisNative && typeof window.IgrisNative.setGroqKey === 'function') {
+        window.IgrisNative.setGroqKey(k.trim());
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  // Auto-scan localStorage for existing gsk_ key on boot
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const val = String(localStorage.getItem(localStorage.key(i)) || '').trim();
+      if (/^gsk_[A-Za-z0-9_\-]{15,}$/.test(val)) {
+        syncKey(val);
+        break;
+      }
+    }
+  } catch (e) {}
+
+  const fab = document.getElementById('igrisKeyFab');
+  const modal = document.getElementById('igrisKeyModal');
+  const closeBtn = document.getElementById('ikCloseBtn');
+  const inp = document.getElementById('ikInput');
+  const msg = document.getElementById('ikMsg');
+  if (!fab || !modal) return;
+
+  fab.addEventListener('click', () => modal.classList.add('open'));
+  closeBtn.addEventListener('click', () => modal.classList.remove('open'));
+  modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
+
+  document.getElementById('ikSaveBtn').addEventListener('click', () => {
+    const k = (inp.value || '').trim();
+    if (!/^gsk_/.test(k)) {
+      msg.textContent = 'Valid gsk_... Groq key paste karo.';
+      return;
+    }
+    try { localStorage.setItem('igris_groq_key_saved', k); } catch (e) {}
+    const ok = syncKey(k);
+    inp.value = '';
+    msg.textContent = ok ? 'Synced! Ab WhatsApp/IG Draft try karo.' : 'Saved locally (APK bridge check karo).';
+  });
+})();
+</script>
+<!-- IGRIS_GROQ_SYNC_V1191_END -->
+
 </body>
 </html>
