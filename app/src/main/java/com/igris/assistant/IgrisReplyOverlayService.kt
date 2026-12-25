@@ -33,6 +33,8 @@ class IgrisReplyOverlayService : Service() {
         const val ACTION_HIDE = "com.igris.assistant.REPLY_HIDE"
         const val PREFS_KEY = "igris_ai_prefs"
         const val KEY_GROQ = "groq_api_key"
+        @Volatile var isShowing = false
+        @Volatile var dismissedForApp = false
 
         val CHAT_PACKAGES = setOf(
             "com.whatsapp",
@@ -125,8 +127,10 @@ class IgrisReplyOverlayService : Service() {
                 else -> false
             }
         }
+        btn.setOnLongClickListener { dismissedForApp = true; stopSelf(); true }
         pillView = btn
-        try { wm.addView(btn, lp) } catch (_: Exception) {}
+        isShowing = true
+        try { wm.addView(btn, lp) } catch (_: Exception) { isShowing = false }
     }
 
     private fun togglePanel() {
@@ -222,7 +226,7 @@ class IgrisReplyOverlayService : Service() {
                 outTv?.text = if (ok) "Filled! Send button khud dabao." else "Input box nahi mila — Copy use karo."
             }
         })
-        actions.addView(mkBtn("Close", "#C62828") { removePanel() })
+        actions.addView(mkBtn("Hide", "#C62828") { dismissedForApp = true; removePanel(); stopSelf() })
         box.addView(actions)
 
         val lp = WindowManager.LayoutParams(
@@ -308,6 +312,7 @@ class IgrisReplyOverlayService : Service() {
         removePanel()
         try { pillView?.let { wm.removeView(it) } } catch (_: Exception) {}
         pillView = null
+        isShowing = false
         super.onDestroy()
     }
 }

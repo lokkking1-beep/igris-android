@@ -30,10 +30,20 @@ class IgrisAccessibilityService : AccessibilityService() {
             IgrisReplyOverlayService.hide(this)
             return
         }
+        val isOverlayOrIme = pkgName == packageName ||
+            pkgName == "com.android.systemui" ||
+            pkgName.contains("inputmethod") ||
+            pkgName.contains("keyboard") ||
+            pkgName.contains("gboard")
         if (pkgName in IgrisReplyOverlayService.CHAT_PACKAGES) {
-            IgrisReplyOverlayService.show(this)
-        } else if (pkgName != packageName && pkgName != "com.android.systemui") {
-            IgrisReplyOverlayService.hide(this)
+            if (!IgrisReplyOverlayService.isShowing && !IgrisReplyOverlayService.dismissedForApp) {
+                IgrisReplyOverlayService.show(this)
+            }
+        } else if (!isOverlayOrIme) {
+            IgrisReplyOverlayService.dismissedForApp = false
+            if (IgrisReplyOverlayService.isShowing) {
+                IgrisReplyOverlayService.hide(this)
+            }
         }
 
         // Phase 1: YouTube Auto Skip Ad Helper (1.5s debounce)
