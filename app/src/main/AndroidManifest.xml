@@ -39,6 +39,8 @@
 
         <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
+        <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -81,5 +83,13 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
             <service android:name=".ChessOverlayService" android:exported="false" android:foregroundServiceType="mediaProjection" />
+            <activity
+            android:name=".WakeOrbActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar.Fullscreen" />
     </application>
 </manifest>
