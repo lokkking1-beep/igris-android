@@ -901,6 +901,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         @JavascriptInterface
+        fun startUiTask(goal: String, groqApiKey: String) {
+            try { IgrisUiOperator.runTask(act, goal, groqApiKey) } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
+        fun stopUiTask() {
+            try { IgrisUiOperator.stop() } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
         fun tryReflex(text: String): String {
             return try { IgrisReflexRouter.tryHandle(act, text) ?: "" } catch (_: Exception) { "" }
         }
