@@ -5952,5 +5952,82 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 })();
 /* IGRIS_CHESS_V95_END */
 </script>
+<script id="igris-bug-modal-v103">
+/* IGRIS_BUG_MODAL_V103_START */
+(function () {
+  if (window.__igrisBugModalV103) return;
+  window.__igrisBugModalV103 = true;
+
+  function openModal() {
+    const bd = window.igrisBugDoctor;
+    const report = (bd && typeof bd.buildReport === "function") ? bd.buildReport() : "Bug Doctor not loaded.";
+    const old = document.getElementById("igrisBugModalV103");
+    if (old) old.remove();
+
+    const wrap = document.createElement("div");
+    wrap.id = "igrisBugModalV103";
+    wrap.style.cssText = "position:fixed;inset:14px;z-index:200000;background:#0b1220;border:2px solid #d4af37;border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:8px;color:#e2e8f0;font-family:monospace;box-shadow:0 12px 40px rgba(0,0,0,0.8);";
+
+    const bar = document.createElement("div");
+    bar.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:6px;";
+    const title = document.createElement("b");
+    title.textContent = "IGRIS Bug Doctor";
+    title.style.cssText = "color:#facc15;font-size:13px;";
+    bar.appendChild(title);
+
+    const btns = document.createElement("div");
+    btns.style.cssText = "display:flex;gap:6px;";
+    const mk = (txt, bg, fg, fn) => {
+      const b = document.createElement("button");
+      b.textContent = txt;
+      b.style.cssText = "padding:6px 10px;border:none;border-radius:8px;background:" + bg + ";color:" + fg + ";font-weight:700;font-size:11px;";
+      b.onclick = fn;
+      return b;
+    };
+
+    const copyBtn = mk("Copy", "#d4af37", "#111", () => {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(report);
+        else {
+          const ta = document.createElement("textarea"); ta.value = report;
+          document.body.appendChild(ta); ta.select(); document.execCommand("copy"); document.body.removeChild(ta);
+        }
+        copyBtn.textContent = "Copied!";
+        setTimeout(() => { copyBtn.textContent = "Copy"; }, 1500);
+      } catch (_) {}
+    });
+    btns.appendChild(copyBtn);
+    btns.appendChild(mk("Clear", "#334155", "#fff", () => {
+      if (bd && typeof bd.clear === "function") bd.clear();
+      pre.textContent = "Logs cleared.";
+    }));
+    btns.appendChild(mk("Close", "#dc2626", "#fff", () => wrap.remove()));
+    bar.appendChild(btns);
+
+    const pre = document.createElement("pre");
+    pre.textContent = report;
+    pre.style.cssText = "margin:0;flex:1;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:11px;line-height:1.4;background:#020617;padding:10px;border-radius:10px;border:1px solid #334155;";
+
+    wrap.appendChild(bar);
+    wrap.appendChild(pre);
+    document.body.appendChild(wrap);
+    return report;
+  }
+
+  function hook() {
+    const bd = window.igrisBugDoctor;
+    if (bd) bd.showReport = openModal;
+    const btn = document.getElementById("igrisBugBtn");
+    if (btn && !btn.__v103Bound) {
+      btn.__v103Bound = true;
+      btn.onclick = openModal;
+    }
+  }
+  setInterval(hook, 500);
+  hook();
+  window.igrisBugModalOpen = openModal;
+})();
+/* IGRIS_BUG_MODAL_V103_END */
+</script>
 </body>
 </html>
