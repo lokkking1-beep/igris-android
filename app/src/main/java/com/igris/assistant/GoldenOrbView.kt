@@ -68,6 +68,7 @@ class GoldenOrbView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (width <= 0 || height <= 0) return
         val w = width.toFloat()
         val h = height.toFloat()
         val cx = w / 2f

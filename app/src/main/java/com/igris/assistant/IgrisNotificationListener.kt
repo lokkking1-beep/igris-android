@@ -34,7 +34,7 @@ class IgrisNotificationListener : NotificationListenerService() {
 
         // Safety: skip OTP / PIN / verification code notifications
         val low = (title + " " + text).lowercase(Locale.ROOT)
-        if (listOf("otp", "one time password", "verification code", "cvv", "pin ", "debit", "credit card").any { low.contains(it) }) {
+        if (listOf("otp", "one time", "verification", "passcode", "cvv", "pin:", "pin ", "debited", "credited", "debit", "credit card", "upi ref", "bank txn").any { low.contains(it) } || Regex("\\b(pin|otp|code)\\b[^\\d]{0,12}\\d{4,8}").containsMatchIn(low)) {
             return
         }
 

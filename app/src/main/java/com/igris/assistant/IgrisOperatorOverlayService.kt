@@ -140,7 +140,7 @@ class IgrisOperatorOverlayService : Service() {
         }
 
         card = row
-        wm.addView(card, lp)
+        try { wm.addView(card, lp) } catch (_: Exception) { stopSelf() }
     }
 
     override fun onDestroy() {

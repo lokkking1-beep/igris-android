@@ -104,6 +104,10 @@ class IgrisWeatherReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action == Intent.ACTION_BOOT_COMPLETED) {
+            scheduleFromPrefs(context)
+            return
+        }
         val pending = goAsync()
         Thread {
             val city = prefs(context).getString("city", "Nashik") ?: "Nashik"

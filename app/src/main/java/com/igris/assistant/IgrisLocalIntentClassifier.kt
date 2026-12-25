@@ -26,7 +26,12 @@ object IgrisLocalIntentClassifier {
 
         for ((intent, kws) in rules) {
             for (kw in kws) {
-                if (q.contains(kw)) scores[intent] = (scores[intent] ?: 0) + 1
+                val matched = if (kw.any { it.code > 127 }) {
+                    q.contains(kw)
+                } else {
+                    Regex("\\b" + Regex.escape(kw.trim()) + "\\b").containsMatchIn(q)
+                }
+                if (matched) scores[intent] = (scores[intent] ?: 0) + 1
             }
         }
 

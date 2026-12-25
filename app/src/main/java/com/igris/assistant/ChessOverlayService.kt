@@ -251,7 +251,7 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
-        wm.addView(arrowView, lp)
+        try { wm.addView(arrowView, lp) } catch (_: Exception) {}
     }
 
     private fun addControlBar() {
@@ -348,7 +348,7 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
         }
 
         barView = row
-        wm.addView(barView, lp)
+        try { wm.addView(barView, lp) } catch (_: Exception) { stopSelf() }
     }
 
     override fun onDestroy() {

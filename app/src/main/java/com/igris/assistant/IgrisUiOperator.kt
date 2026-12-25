@@ -74,7 +74,13 @@ object IgrisUiOperator {
                     IgrisOperatorOverlayService.show(ctx, "Step $step: $action $target — ${reason.take(32)}")
 
                     when (action) {
-                        "TAP" -> if (target.isNotBlank()) a11y.clickByText(target)
+                        "TAP" -> {
+                            if (target.isNotBlank() && IgrisReflexRouter.needsConfirmation(target)) {
+                                summary = "Stopped for safety: '$target' needs manual tap."
+                                break
+                            }
+                            if (target.isNotBlank()) a11y.clickByText(target)
+                        }
                         "TYPE" -> typeIntoFocusedOrFirst(a11y, text)
                         "SCROLL" -> performScrollUp(a11y)
                         "BACK" -> a11y.goBack()
