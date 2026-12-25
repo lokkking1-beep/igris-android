@@ -129,11 +129,12 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
         }
         val notif = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(901, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) { stopSelf(); return }
+        startForeground(901, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } else {
             startForeground(901, notif)
         }
-        try { wakeLock?.acquire(60 * 60 * 1000L) } catch (_: Exception) {}
+        try { wakeLock?.acquire() } catch (_: Exception) {}
         if (!running) {
             running = true
             initVoskModel()
@@ -317,7 +318,7 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
     }
 
     override fun onTimeout() {
-        if (running) startVoskListening()
+        if (running) handler.postDelayed({ if (running) startVoskListening() }, 1500L)
     }
 
     private fun wakeAndLaunchIgris(commandText: String) {
@@ -392,6 +393,7 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
                     else { @Suppress("DEPRECATION") Notification.Builder(this) }
             val n = b.setContentTitle("IGRIS Offline Wake (Zero Beep)")
                 .setContentText(sub.take(80))
+                .setOngoing(true)
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setContentIntent(openPi)
                 .addAction(android.R.drawable.ic_media_pause, "STOP", stopPi)
@@ -426,6 +428,7 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
         return builder
             .setContentTitle("IGRIS Offline Wake (Zero Beep)")
             .setContentText("Listening for \"arise\" / \"igris\" · Tap STOP to pause")
+            .setOngoing(true)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openPi)
             .addAction(android.R.drawable.ic_media_pause, "STOP", stopPi)
