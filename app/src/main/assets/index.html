@@ -6208,5 +6208,116 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 })();
 /* IGRIS_LIVE_BRAIN_V104_END */
 </script>
+<script id="igris-groq-auto-v105">
+/* IGRIS_GROQ_AUTO_V105_START */
+(function () {
+  if (window.__igrisGroqAutoV105) return;
+  window.__igrisGroqAutoV105 = true;
+
+  let cachedModel = "";
+  function getCleanGroqKey() {
+    try {
+      let raw = String(localStorage.getItem("igris_groq_key") || "").trim();
+      if (raw.startsWith('"') && raw.endsWith('"')) raw = JSON.parse(raw);
+      return String(raw || "").replace(/["']/g, "").trim();
+    } catch (_) { return ""; }
+  }
+  function logBD(tag, msg, lvl) {
+    try { if (typeof window.igrisLog === "function") window.igrisLog(tag, msg, lvl || "info"); } catch (_) {}
+  }
+
+  async function pickActiveGroqModel(key) {
+    if (cachedModel) return cachedModel;
+    try {
+      const r = await fetch("https://api.groq.com/openai/v1/models", {
+        headers: { "Authorization": "Bearer " + key }
+      });
+      if (!r.ok) { logBD("GROQ", "models HTTP " + r.status, "error"); return "llama-3.1-8b-instant"; }
+      const d = await r.json();
+      const ids = (Array.isArray(d.data) ? d.data : []).map(m => String(m.id || "")).filter(id => id && !/whisper|tts|guard|embed|playai/i.test(id));
+      const prefs = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "meta-llama/llama-4-scout-17b-16e-instruct", "openai/gpt-oss-120b", "qwen/qwen3-32b", "gemma2-9b-it"];
+      const chosen = prefs.find(p => ids.includes(p)) || ids[0] || "llama-3.1-8b-instant";
+      cachedModel = chosen;
+      logBD("GROQ", "auto-model=" + chosen, "info");
+      return chosen;
+    } catch (e) {
+      logBD("GROQ", "models err: " + (e && e.message ? e.message : e), "warn");
+      return "llama-3.1-8b-instant";
+    }
+  }
+
+  async function askGroqAuto(prompt, contextText) {
+    const key = getCleanGroqKey();
+    if (!key.startsWith("gsk_") || key.length < 20) return "";
+    const model = await pickActiveGroqModel(key);
+    try {
+      const sys = "You are IGRIS, a sharp, warm Hinglish voice assistant. Answer clearly in 2-4 helpful sentences. Never mention being scripted.";
+      const userMsg = contextText ? ("LIVE WEB INFO:\n" + contextText + "\n\nUSER QUESTION: " + prompt) : prompt;
+      const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+        body: JSON.stringify({ model, messages: [{ role: "system", content: sys }, { role: "user", content: userMsg }], temperature: 0.4, max_tokens: 260 })
+      });
+      if (!r.ok) {
+        const errBody = await r.text().catch(() => "");
+        logBD("GROQ", "chat HTTP " + r.status + " (" + model + "): " + errBody.slice(0, 120), "error");
+        cachedModel = "";
+        return "";
+      }
+      const d = await r.json();
+      return String((d && d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "").trim();
+    } catch (e) {
+      logBD("GROQ", "chat err: " + (e && e.message ? e.message : e), "error");
+      return "";
+    }
+  }
+
+  // Upgrade v104's askGroq directly!
+  function patchV104() {
+    if (window.igrisLiveBrainV104) {
+      window.igrisLiveBrainV104.askGroq = askGroqAuto;
+    }
+    if (window.igrisBugDoctor && !window.igrisBugDoctor.__v105KeyFix) {
+      window.igrisBugDoctor.__v105KeyFix = true;
+      const origChk = window.igrisBugDoctor.checkKeyStatus;
+      window.igrisBugDoctor.checkKeyStatus = function (label, rawVal, expectedPrefix) {
+        let v = String(rawVal || "").trim();
+        if (v.startsWith('"') && v.endsWith('"')) { try { v = JSON.parse(v); } catch (_) {} }
+        return origChk(label, v, expectedPrefix);
+      };
+    }
+  }
+  // Intercept top-level general questions with askGroqAuto cleanly
+  function wrap() {
+    patchV104();
+    if (typeof window.executeSingleCommand !== "function" || window.executeSingleCommand.__groqV105) return;
+    const orig = window.executeSingleCommand;
+    const wrapped = async function (rawInput) {
+      const raw = String(rawInput || "").trim();
+      const l = raw.toLowerCase();
+      if (!raw || /(?:news|khabar|samachar|न्यूज़|न्यूज|खबर|समाचार)/.test(l) || /^(?:chess|github|update check|build status|post issue|backup memory|restore memory|bug report|bugs?|debug|clear bugs|open |call |alarm |whatsapp |youtube )/.test(l)) {
+        return await orig.apply(this, arguments);
+      }
+      const key = getCleanGroqKey();
+      if (key.startsWith("gsk_")) {
+        const ans = await askGroqAuto(raw, "");
+        if (ans) {
+          logBD("GROQ", "answered ok (" + cachedModel + ")", "info");
+          try { if (typeof window.addMessage === "function") window.addMessage("igris", ans, "@groq"); } catch (_) {}
+          try { if (window.IgrisNative && window.IgrisNative.speak) window.IgrisNative.speak(ans.slice(0, 420)); } catch (_) {}
+          return ans;
+        }
+      }
+      return await orig.apply(this, arguments);
+    };
+    wrapped.__groqV105 = true;
+    window.executeSingleCommand = wrapped;
+  }
+  window.igrisGroqAutoV105 = { pickActiveGroqModel, askGroqAuto, getCleanGroqKey };
+  setTimeout(wrap, 850);
+  setTimeout(wrap, 2400);
+})();
+/* IGRIS_GROQ_AUTO_V105_END */
+</script>
 </body>
 </html>
