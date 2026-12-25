@@ -25,7 +25,29 @@ class IgrisAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Events can be logged or monitored here for future state verification.
+        val pkgName = event?.packageName?.toString() ?: return
+        if (IgrisReflexRouter.isBlockedPackage(pkgName)) return
+
+        // Phase 1: YouTube Auto Skip Ad Helper (1.5s debounce)
+        if (pkgName == "com.google.android.youtube") {
+            val now = System.currentTimeMillis()
+            if (now - lastSkipMs > 1500L) {
+                val root = rootInActiveWindow ?: return
+                val skipLabels = listOf("Skip", "Skip ad", "Skip ads", "Skip Ad")
+                for (lbl in skipLabels) {
+                    val nodes = root.findAccessibilityNodeInfosByText(lbl)
+                    for (n in nodes) {
+                        val t = n.text?.toString()?.trim() ?: ""
+                        if (t.equals(lbl, ignoreCase = true) || t.startsWith("Skip", ignoreCase = true)) {
+                            if (clickNodeOrParent(n)) {
+                                lastSkipMs = now
+                                return
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     override fun onInterrupt() {}
@@ -79,4 +101,45 @@ class IgrisAccessibilityService : AccessibilityService() {
         }
         return false
     }
+
+    private var lastSkipMs = 0L
+
+    fun getCurrentMapsDestination(): String? {
+        val root = rootInActiveWindow ?: return null
+        if (root.packageName?.toString() != "com.google.android.apps.maps") return null
+        val texts = readScreenTexts(20)
+        return texts.firstOrNull { it.length in 3..60 && !it.equals("Search here", true) && !it.equals("Maps", true) }
+    }
+
+    // Phase 2-ready: compact screen tree JSON (blocks bank/UPI & skips passwords)
+    fun dumpCompactTreeJson(maxNodes: Int = 40): String {
+        val root = rootInActiveWindow ?: return "[]"
+        val pkgName = root.packageName?.toString() ?: ""
+        if (IgrisReflexRouter.isBlockedPackage(pkgName)) {
+            return "{\"blocked\":true,\"pkg\":\"$pkgName\"}"
+        }
+        val arr = org.json.JSONArray()
+        fun walk(node: AccessibilityNodeInfo?) {
+            if (node == null || arr.length() >= maxNodes) return
+            if (!node.isPassword) {
+                val txt = node.text?.toString()?.trim() ?: ""
+                val desc = node.contentDescription?.toString()?.trim() ?: ""
+                if (node.isClickable || node.isEditable || txt.isNotEmpty() || desc.isNotEmpty()) {
+                    val r = android.graphics.Rect()
+                    node.getBoundsInScreen(r)
+                    val obj = org.json.JSONObject()
+                    if (txt.isNotEmpty()) obj.put("t", txt.take(40))
+                    if (desc.isNotEmpty()) obj.put("d", desc.take(40))
+                    if (node.isClickable) obj.put("c", true)
+                    if (node.isEditable) obj.put("e", true)
+                    obj.put("b", "${r.left},${r.top},${r.right},${r.bottom}")
+                    arr.put(obj)
+                }
+            }
+            for (i in 0 until node.childCount) walk(node.getChild(i))
+        }
+        walk(root)
+        return arr.toString()
+    }
+
 }
