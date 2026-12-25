@@ -26,7 +26,15 @@ class IgrisAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkgName = event?.packageName?.toString() ?: return
-        if (IgrisReflexRouter.isBlockedPackage(pkgName)) return
+        if (IgrisReflexRouter.isBlockedPackage(pkgName)) {
+            IgrisReplyOverlayService.hide(this)
+            return
+        }
+        if (pkgName in IgrisReplyOverlayService.CHAT_PACKAGES) {
+            IgrisReplyOverlayService.show(this)
+        } else if (pkgName != packageName && pkgName != "com.android.systemui") {
+            IgrisReplyOverlayService.hide(this)
+        }
 
         // Phase 1: YouTube Auto Skip Ad Helper (1.5s debounce)
         if (pkgName == "com.google.android.youtube") {
@@ -140,6 +148,42 @@ class IgrisAccessibilityService : AccessibilityService() {
         }
         walk(root)
         return arr.toString()
+    }
+
+
+    fun readLastChatMessages(limit: Int = 8): List<String> {
+        val root = rootInActiveWindow ?: return emptyList()
+        val pkgName = root.packageName?.toString() ?: ""
+        if (IgrisReflexRouter.isBlockedPackage(pkgName)) return emptyList()
+        val out = mutableListOf<String>()
+        fun walk(n: AccessibilityNodeInfo?) {
+            if (n == null || n.isPassword) return
+            val t = n.text?.toString()?.trim() ?: ""
+            if (t.length in 2..200) out.add(t)
+            for (i in 0 until n.childCount) walk(n.getChild(i))
+        }
+        walk(root)
+        return out.takeLast(limit)
+    }
+
+    fun fillChatInput(text: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val pkgName = root.packageName?.toString() ?: ""
+        if (IgrisReflexRouter.isBlockedPackage(pkgName)) return false
+        fun findEdit(n: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (n == null) return null
+            if (n.isEditable && !n.isPassword) return n
+            for (i in 0 until n.childCount) {
+                val f = findEdit(n.getChild(i))
+                if (f != null) return f
+            }
+            return null
+        }
+        val box = findEdit(root) ?: return false
+        val args = android.os.Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        return box.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
 }

@@ -97,5 +97,8 @@
             <service
             android:name=".IgrisOperatorOverlayService"
             android:exported="false" />
+            <service
+            android:name=".IgrisReplyOverlayService"
+            android:exported="false" />
     </application>
 </manifest>

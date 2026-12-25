@@ -911,6 +911,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         @JavascriptInterface
+        fun setGroqKey(key: String) {
+            try {
+                act.getSharedPreferences(IgrisReplyOverlayService.PREFS_KEY, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(IgrisReplyOverlayService.KEY_GROQ, key.trim())
+                    .apply()
+            } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
         fun tryReflex(text: String): String {
             return try { IgrisReflexRouter.tryHandle(act, text) ?: "" } catch (_: Exception) { "" }
         }
