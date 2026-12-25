@@ -921,6 +921,21 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         @JavascriptInterface
+        fun classifyIntent(text: String): String {
+            return try { IgrisLocalIntentClassifier.classify(text) } catch (_: Exception) { "CHAT" }
+        }
+
+        @JavascriptInterface
+        fun getRecentNotifications(): String {
+            return try { IgrisNotificationListener.getRecentJson() } catch (_: Exception) { "[]" }
+        }
+
+        @JavascriptInterface
+        fun researchQuery(query: String): String {
+            return try { IgrisResearchEngine.search(act, query) } catch (e: Exception) { "Error: ${e.message}" }
+        }
+
+        @JavascriptInterface
         fun tryReflex(text: String): String {
             return try { IgrisReflexRouter.tryHandle(act, text) ?: "" } catch (_: Exception) { "" }
         }
