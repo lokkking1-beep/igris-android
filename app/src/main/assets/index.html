@@ -7573,5 +7573,156 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 </script>
 <!-- IGRIS_DEBUG_V111_END -->
 
+<!-- IGRIS_WEATHER_V1173_START -->
+<style>
+  #igrisWeatherFab {
+    position: fixed !important;
+    left: 12px !important;
+    bottom: 138px !important;
+    z-index: 2147483640 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    background: rgba(12, 24, 38, 0.92);
+    color: #ffe082;
+    border: 1px solid rgba(255, 213, 79, 0.55);
+    border-radius: 999px;
+    padding: 8px 12px;
+    font: 600 12px/1 system-ui, monospace;
+    box-shadow: 0 0 12px rgba(255, 193, 7, 0.22);
+    cursor: pointer;
+    touch-action: manipulation !important;
+  }
+  #igrisWeatherModal {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 2147483646 !important;
+    display: none !important;
+    align-items: center;
+    justify-content: center;
+    background: rgba(2, 6, 14, 0.8);
+    backdrop-filter: blur(6px);
+    padding: 16px;
+    box-sizing: border-box;
+    font-family: system-ui, sans-serif;
+  }
+  #igrisWeatherModal.open { display: flex !important; }
+  #igrisWeatherCard {
+    width: 100%;
+    max-width: 360px;
+    background: #081523;
+    border: 1px solid rgba(255, 213, 79, 0.45);
+    border-radius: 16px;
+    padding: 16px;
+    color: #fff3d1;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.7);
+  }
+  .iw-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .iw-title { font: 700 13px monospace; color: #ffd54f; }
+  .iw-close { background: transparent; border: 1px solid rgba(255,213,79,0.35); color: #ffe082; border-radius: 8px; padding: 3px 9px; cursor: pointer; }
+  .iw-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-size: 13px; }
+  .iw-input, .iw-select {
+    background: #040b14; color: #fff; border: 1px solid rgba(255,213,79,0.35);
+    border-radius: 8px; padding: 7px 10px; font: 13px monospace;
+  }
+  .iw-btns { display: flex; gap: 8px; margin-top: 12px; }
+  .iw-btn { flex: 1; border: none; border-radius: 10px; padding: 9px; font-weight: 700; font-size: 12px; cursor: pointer; }
+  .iw-save { background: #ffd54f; color: #161000; }
+  .iw-test { background: #00e5ff; color: #041018; }
+  .iw-msg { font-size: 11px; color: #b3e5fc; margin-top: 10px; text-align: center; min-height: 16px; }
+</style>
+
+<button id="igrisWeatherFab" type="button" aria-label="Weather Schedule">&#127780;&#65039; Weather</button>
+
+<div id="igrisWeatherModal" role="dialog" aria-modal="true">
+  <div id="igrisWeatherCard">
+    <div class="iw-head">
+      <div class="iw-title">IGRIS // WEATHER ALERT</div>
+      <button class="iw-close" id="iwCloseBtn" type="button">&#10005;</button>
+    </div>
+    <div class="iw-row">
+      <label for="iwEnabled">Daily Alert ON/OFF</label>
+      <input id="iwEnabled" type="checkbox" checked>
+    </div>
+    <div class="iw-row">
+      <label for="iwTime">Time</label>
+      <input class="iw-input" id="iwTime" type="time" value="07:30">
+    </div>
+    <div class="iw-row">
+      <label for="iwCity">City</label>
+      <select class="iw-select" id="iwCity">
+        <option>Nashik</option><option>Pune</option><option>Mumbai</option><option>Delhi</option>
+        <option>Bengaluru</option><option>Nagpur</option><option>Hyderabad</option><option>Jaipur</option>
+        <option>Ahmedabad</option><option>Surat</option><option>Thane</option><option>Kolhapur</option>
+      </select>
+    </div>
+    <div class="iw-btns">
+      <button class="iw-btn iw-save" id="iwSaveBtn" type="button">Save Schedule</button>
+      <button class="iw-btn iw-test" id="iwTestBtn" type="button">Test Now</button>
+    </div>
+    <div class="iw-msg" id="iwMsg">Open-Meteo free API · no key needed.</div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const fab = document.getElementById('igrisWeatherFab');
+  const modal = document.getElementById('igrisWeatherModal');
+  const closeBtn = document.getElementById('iwCloseBtn');
+  const enabledEl = document.getElementById('iwEnabled');
+  const timeEl = document.getElementById('iwTime');
+  const cityEl = document.getElementById('iwCity');
+  const msgEl = document.getElementById('iwMsg');
+  if (!fab || !modal) return;
+
+  function loadCfg() {
+    try {
+      if (window.IgrisNative && typeof window.IgrisNative.getWeatherAlert === 'function') {
+        const cfg = JSON.parse(window.IgrisNative.getWeatherAlert() || '{}');
+        if (typeof cfg.enabled === 'boolean') enabledEl.checked = cfg.enabled;
+        if (typeof cfg.hour === 'number' && typeof cfg.minute === 'number') {
+          timeEl.value = String(cfg.hour).padStart(2, '0') + ':' + String(cfg.minute).padStart(2, '0');
+        }
+        if (cfg.city) cityEl.value = cfg.city;
+      }
+    } catch (e) {}
+  }
+
+  fab.addEventListener('click', () => { loadCfg(); modal.classList.add('open'); });
+  closeBtn.addEventListener('click', () => modal.classList.remove('open'));
+  modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
+
+  document.getElementById('iwSaveBtn').addEventListener('click', () => {
+    const parts = (timeEl.value || '07:30').split(':');
+    const h = parseInt(parts[0], 10) || 7;
+    const m = parseInt(parts[1], 10) || 0;
+    const city = cityEl.value || 'Nashik';
+    const on = !!enabledEl.checked;
+    try {
+      if (window.IgrisNative && typeof window.IgrisNative.setWeatherAlert === 'function') {
+        msgEl.textContent = window.IgrisNative.setWeatherAlert(on, h, m, city);
+      } else {
+        msgEl.textContent = 'Saved preview: ' + city + ' at ' + timeEl.value + (on ? ' (ON)' : ' (OFF)');
+      }
+    } catch (e) { msgEl.textContent = 'Error: ' + (e.message || e); }
+  });
+
+  document.getElementById('iwTestBtn').addEventListener('click', () => {
+    try {
+      if (window.IgrisNative && typeof window.IgrisNative.testWeatherAlert === 'function') {
+        window.IgrisNative.testWeatherAlert();
+        msgEl.textContent = 'Notification bheja gaya — top bar check karo!';
+      } else {
+        msgEl.textContent = 'Native bridge sirf Android APK mein chalega.';
+      }
+    } catch (e) { msgEl.textContent = 'Error: ' + (e.message || e); }
+  });
+})();
+</script>
+<!-- IGRIS_WEATHER_V1173_END -->
+
 </body>
 </html>

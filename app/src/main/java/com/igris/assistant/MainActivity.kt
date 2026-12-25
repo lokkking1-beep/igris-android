@@ -64,7 +64,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        try { IgrisWeatherReceiver.scheduleMorningAlert(this, 7, 30) } catch (_: Exception) {}
+        try { IgrisWeatherReceiver.scheduleFromPrefs(this) } catch (_: Exception) {}
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             try {
                 if (IgrisAccessibilityService.instance == null && !isFinishing) {
@@ -884,6 +884,21 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             act.runOnUiThread { act.stopService(android.content.Intent(act, ChessOverlayService::class.java)) }
         }
 
+
+        @JavascriptInterface
+        fun getWeatherAlert(): String {
+            return try { IgrisWeatherReceiver.getConfigJson(act) } catch (_: Exception) { "{}" }
+        }
+
+        @JavascriptInterface
+        fun setWeatherAlert(enabled: Boolean, hour: Int, minute: Int, city: String): String {
+            return try { IgrisWeatherReceiver.saveAndApply(act, enabled, hour, minute, city) } catch (e: Exception) { "Error: ${e.message}" }
+        }
+
+        @JavascriptInterface
+        fun testWeatherAlert() {
+            try { IgrisWeatherReceiver.triggerTestNow(act) } catch (_: Exception) {}
+        }
 
         @JavascriptInterface
         fun tryReflex(text: String): String {
