@@ -6416,5 +6416,292 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 })();
 /* IGRIS_ACTION_V106_END */
 </script>
+<!-- IGRIS_CYBER_INTEL_V107_START -->
+<style>
+  #igrisCyberFab {
+    position: fixed;
+    right: 14px;
+    bottom: 84px;
+    z-index: 9998;
+    background: rgba(3, 18, 28, 0.92);
+    color: #00e5ff;
+    border: 1px solid rgba(0, 229, 255, 0.55);
+    border-radius: 999px;
+    padding: 8px 13px;
+    font: 600 12px/1 system-ui, monospace;
+    letter-spacing: 0.4px;
+    box-shadow: 0 0 14px rgba(0, 229, 255, 0.25);
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+  }
+  #igrisCyberFab:active { transform: scale(0.95); }
+  #igrisCyberModal {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(1, 6, 12, 0.78);
+    backdrop-filter: blur(6px);
+    padding: 16px;
+    box-sizing: border-box;
+    font-family: system-ui, -apple-system, sans-serif;
+  }
+  #igrisCyberModal.open { display: flex; }
+  #igrisCyberCard {
+    width: 100%;
+    max-width: 420px;
+    max-height: 85vh;
+    overflow-y: auto;
+    background: #06131f;
+    border: 1px solid rgba(0, 229, 255, 0.45);
+    border-radius: 16px;
+    padding: 16px;
+    color: #d6f8ff;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+  }
+  .ic-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+  .ic-title {
+    font: 700 14px/1.2 monospace;
+    color: #00e5ff;
+    letter-spacing: 0.8px;
+  }
+  .ic-close {
+    background: transparent;
+    border: 1px solid rgba(0, 229, 255, 0.35);
+    color: #b3f5ff;
+    border-radius: 8px;
+    padding: 4px 9px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .ic-tabs {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+  .ic-tab {
+    flex: 1;
+    background: #0b2234;
+    border: 1px solid rgba(0, 229, 255, 0.25);
+    color: #8ad6e6;
+    padding: 7px 6px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .ic-tab.active {
+    background: rgba(0, 229, 255, 0.16);
+    border-color: #00e5ff;
+    color: #e6fcff;
+  }
+  .ic-pane { display: none; }
+  .ic-pane.active { display: block; }
+  .ic-input, .ic-area {
+    width: 100%;
+    box-sizing: border-box;
+    background: #030a12;
+    color: #e6fcff;
+    border: 1px solid rgba(0, 229, 255, 0.35);
+    border-radius: 10px;
+    padding: 10px;
+    font: 13px/1.4 monospace;
+    outline: none;
+    margin-bottom: 10px;
+  }
+  .ic-area { min-height: 78px; resize: vertical; }
+  .ic-btn {
+    width: 100%;
+    background: linear-gradient(90deg, #0097a7, #00e5ff);
+    color: #021018;
+    border: none;
+    border-radius: 10px;
+    padding: 9px 12px;
+    font-weight: 700;
+    font-size: 12px;
+    cursor: pointer;
+    margin-bottom: 10px;
+  }
+  .ic-out {
+    background: #040d17;
+    border: 1px solid rgba(0, 229, 255, 0.22);
+    border-radius: 10px;
+    padding: 10px;
+    font: 12px/1.45 monospace;
+    white-space: pre-wrap;
+    color: #b3f5ff;
+  }
+  .ic-note {
+    font-size: 11px;
+    color: #6ea8b8;
+    margin-top: 8px;
+  }
+</style>
+
+<button id="igrisCyberFab" type="button" aria-label="Open Cyber Intel">&#128737;&#65039; @cyber</button>
+
+<div id="igrisCyberModal" role="dialog" aria-modal="true">
+  <div id="igrisCyberCard">
+    <div class="ic-head">
+      <div class="ic-title">IGRIS // @CYBER INTEL</div>
+      <button class="ic-close" id="icCloseBtn" type="button">&#10005;</button>
+    </div>
+
+    <div class="ic-tabs">
+      <button class="ic-tab active" data-ic-tab="pw" type="button">Password</button>
+      <button class="ic-tab" data-ic-tab="scam" type="button">Link/SMS</button>
+      <button class="ic-tab" data-ic-tab="mode" type="button">@cyber AI</button>
+    </div>
+
+    <div class="ic-pane active" id="ic-pane-pw">
+      <input class="ic-input" id="icPwInput" type="text" placeholder="Password test karo (local only)..." autocomplete="off">
+      <div class="ic-out" id="icPwOut">Score: -- | Local check: password phone se bahar nahi jata.</div>
+    </div>
+
+    <div class="ic-pane" id="ic-pane-scam">
+      <textarea class="ic-area" id="icScamInput" placeholder="Suspicious URL ya SMS yahan paste karo..."></textarea>
+      <button class="ic-btn" id="icScamBtn" type="button">Analyze Risk</button>
+      <div class="ic-out" id="icScamOut">Paste any link or message to inspect phishing red flags.</div>
+    </div>
+
+    <div class="ic-pane" id="ic-pane-mode">
+      <textarea class="ic-area" id="icTopicInput" placeholder="Sawal likho (e.g. Linux chmod explain karo, ya Termux error fix karo)..."></textarea>
+      <button class="ic-btn" id="icInjectBtn" type="button">Load @cyber Prompt in Igris</button>
+      <div class="ic-out" id="icModeOut">Defensive mode: code/log debugging, networking, Linux, OWASP &amp; ethical security concepts.</div>
+    </div>
+
+    <div class="ic-note">Local defensive toolkit only &middot; no unauthorized access tools.</div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const fab = document.getElementById('igrisCyberFab');
+  const modal = document.getElementById('igrisCyberModal');
+  const closeBtn = document.getElementById('icCloseBtn');
+  if (!fab || !modal) return;
+
+  fab.addEventListener('click', () => modal.classList.add('open'));
+  closeBtn.addEventListener('click', () => modal.classList.remove('open'));
+  modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
+
+  const tabs = modal.querySelectorAll('.ic-tab');
+  tabs.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      tabs.forEach((b) => b.classList.remove('active'));
+      modal.querySelectorAll('.ic-pane').forEach((p) => p.classList.remove('active'));
+      btn.classList.add('active');
+      const pane = document.getElementById('ic-pane-' + btn.dataset.icTab);
+      if (pane) pane.classList.add('active');
+    });
+  });
+
+  // 1) Local Password Auditor
+  const pwInput = document.getElementById('icPwInput');
+  const pwOut = document.getElementById('icPwOut');
+  function formatTime(sec) {
+    if (sec < 1) return 'instant';
+    if (sec < 60) return Math.round(sec) + ' sec';
+    if (sec < 3600) return Math.round(sec / 60) + ' min';
+    if (sec < 86400) return Math.round(sec / 3600) + ' hrs';
+    if (sec < 31536000) return Math.round(sec / 86400) + ' days';
+    const yrs = sec / 31536000;
+    if (yrs > 1e6) return (yrs / 1e6).toFixed(1) + 'M+ years';
+    return Math.round(yrs).toLocaleString() + ' years';
+  }
+  pwInput.addEventListener('input', () => {
+    const pw = pwInput.value;
+    if (!pw) {
+      pwOut.textContent = 'Score: -- | Local check: password phone se bahar nahi jata.';
+      return;
+    }
+    let pool = 0;
+    if (/[a-z]/.test(pw)) pool += 26;
+    if (/[A-Z]/.test(pw)) pool += 26;
+    if (/[0-9]/.test(pw)) pool += 10;
+    if (/[^a-zA-Z0-9]/.test(pw)) pool += 32;
+    const entropy = Math.round(pw.length * Math.log2(pool || 1));
+    const guesses = Math.pow(2, entropy);
+    const offlineTime = formatTime(guesses / 1e10);
+    const common = /^(1234|password|qwerty|admin|igris|india|abc)/i.test(pw);
+    let level = 'WEAK';
+    if (!common && entropy >= 75) level = 'VERY STRONG';
+    else if (!common && entropy >= 55) level = 'STRONG';
+    else if (!common && entropy >= 36) level = 'MEDIUM';
+    const tips = [];
+    if (pw.length < 12) tips.push('- 12+ characters use karo');
+    if (!/[A-Z]/.test(pw)) tips.push('- Uppercase letters add karo');
+    if (!/[0-9]/.test(pw)) tips.push('- Numbers add karo');
+    if (!/[^a-zA-Z0-9]/.test(pw)) tips.push('- Symbol (!@#$) add karo');
+    if (common) tips.push('- Common start word hatao');
+    pwOut.textContent =
+      'Strength: ' + level + ' (' + entropy + ' bits)\n' +
+      'Offline GPU crack est.: ' + offlineTime + '\n' +
+      (tips.length ? 'Tips:\n' + tips.join('\n') : 'Solid password!');
+  });
+
+  // 2) Phishing / Scam Link & SMS Analyzer
+  const scamBtn = document.getElementById('icScamBtn');
+  const scamInput = document.getElementById('icScamInput');
+  const scamOut = document.getElementById('icScamOut');
+  scamBtn.addEventListener('click', () => {
+    const txt = (scamInput.value || '').trim();
+    if (!txt) { scamOut.textContent = 'Pehle URL ya SMS text paste karo.'; return; }
+    let score = 0;
+    const flags = [];
+    const urls = txt.match(/https?:\/\/[^\s]+/gi) || [];
+    if (/http:\/\//i.test(txt)) { score += 20; flags.push('Insecure HTTP link (HTTPS nahi hai)'); }
+    if (/https?:\/\/\d{1,3}(\.\d{1,3}){3}/i.test(txt)) { score += 35; flags.push('Raw IP address link (high phishing risk)'); }
+    if (/\b(bit\.ly|tinyurl\.com|t\.co|rb\.gy|cutt\.ly|is\.gd)\b/i.test(txt)) { score += 25; flags.push('Shortened URL (asli destination chhupa hai)'); }
+    if (/\.(xyz|top|tk|ml|ga|cf|buzz|click|zip|mov)\b/i.test(txt)) { score += 20; flags.push('High-risk / spam-common domain TLD'); }
+    if (/@/.test(urls.join(' '))) { score += 30; flags.push('URL mein @ symbol (domain spoof trick)'); }
+    if (/\b(otp|kyc|block(ed)?|suspend(ed)?|urgent|verify now|lottery|prize|claim now|click immediately|bank alert)\b/i.test(txt)) {
+      score += 25;
+      flags.push('Urgency / OTP / KYC social-engineering keywords');
+    }
+    if (/\b(apk|download now|install update)\b/i.test(txt)) { score += 20; flags.push('Unsolicited APK/download prompt'); }
+    score = Math.min(100, score);
+    const verdict = score >= 60 ? 'HIGH RISK' : score >= 25 ? 'CAUTION' : 'LOW RISK (basic check)';
+    scamOut.textContent =
+      'Verdict: ' + verdict + ' (Risk: ' + score + '/100)\n' +
+      (flags.length ? 'Red flags:\n- ' + flags.join('\n- ') : 'No obvious pattern found. Phir bhi unknown links se savdhaan raho.');
+  });
+
+  // 3) @cyber Defensive Analyst Prompt Injector
+  const injectBtn = document.getElementById('icInjectBtn');
+  const topicInput = document.getElementById('icTopicInput');
+  const modeOut = document.getElementById('icModeOut');
+  injectBtn.addEventListener('click', () => {
+    const q = (topicInput.value || '').trim() || 'Aaj Linux networking aur defensive security ka ek practical concept short mein samjhao.';
+    const prompt =
+      '[MODE: @cyber Defensive Security & Systems Analyst] Crisp Hinglish mein reply karo: pehle root-cause/core idea, phir practical steps ya defensive fix. Sirf legal/educational cybersecurity.\n\nSawal: ' + q;
+    const chatBox = document.querySelector('#msgInput, #chatInput, #userInput, input[type="text"]:not(#icPwInput), textarea:not(#icScamInput):not(#icTopicInput)');
+    if (chatBox) {
+      chatBox.value = prompt;
+      chatBox.dispatchEvent(new Event('input', { bubbles: true }));
+      chatBox.focus();
+      modal.classList.remove('open');
+      modeOut.textContent = 'Prompt Igris input box mein load ho gaya!';
+    } else if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(prompt).then(() => {
+        modeOut.textContent = 'Prompt clipboard par copy ho gaya — Igris chat mein paste kar do.';
+      }).catch(() => {
+        modeOut.textContent = prompt;
+      });
+    } else {
+      modeOut.textContent = prompt;
+    }
+  });
+})();
+</script>
+<!-- IGRIS_CYBER_INTEL_V107_END -->
+
 </body>
 </html>
