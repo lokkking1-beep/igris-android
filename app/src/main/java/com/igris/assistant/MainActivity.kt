@@ -64,6 +64,23 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        try { IgrisWeatherReceiver.scheduleMorningAlert(this, 7, 30) } catch (_: Exception) {}
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            try {
+                if (IgrisAccessibilityService.instance == null && !isFinishing) {
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle("Enable Igris Accessibility")
+                        .setMessage("YouTube Auto Skip Ad aur Phase 1/2 smart actions ke liye Accessibility ON karo.")
+                        .setPositiveButton("Enable Now") { _, _ ->
+                            try {
+                                startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            } catch (_: Exception) {}
+                        }
+                        .setNegativeButton("Later", null)
+                        .show()
+                }
+            } catch (_: Exception) {}
+        }, 1800L)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -867,6 +884,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             act.runOnUiThread { act.stopService(android.content.Intent(act, ChessOverlayService::class.java)) }
         }
 
+
+        @JavascriptInterface
+        fun tryReflex(text: String): String {
+            return try { IgrisReflexRouter.tryHandle(act, text) ?: "" } catch (_: Exception) { "" }
+        }
 
         @JavascriptInterface
         fun askGeminiNative(id: String, apiKey: String, sysPrompt: String, userPrompt: String) {
