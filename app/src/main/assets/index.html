@@ -8070,5 +8070,64 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 </script>
 <!-- IGRIS_HUB_V121_END -->
 
+<!-- IGRIS_MR_SPEAK_V1221_START -->
+<script>
+(function () {
+  function looksMarathi(txt) {
+    if (!txt) return false;
+    if (/[ळॲऑ]/.test(txt)) return true;
+    return /(आहे|आहेत|नाही|बॅटरी|टॉर्च|वाजले|उघडत|वाढवला|कमी|म्यूट|वायफाय|ब्लूटूथ|हवामान|पाऊस|बातम्या|तुम्हाला|माहिती|करा|सांगा)/.test(txt);
+  }
+
+  window.IgrisSpeakAuto = function (text) {
+    const t = String(text || '').trim();
+    if (!t) return;
+    if (looksMarathi(t) && window.IgrisNative && typeof window.IgrisNative.speakMarathi === 'function') {
+      try { window.IgrisNative.speakMarathi(t); return; } catch (e) {}
+    }
+    try {
+      if ('speechSynthesis' in window) {
+        const u = new SpeechSynthesisUtterance(t);
+        u.lang = looksMarathi(t) ? 'mr-IN' : 'hi-IN';
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(u);
+      }
+    } catch (e) {}
+  };
+
+  // Auto-switch speechSynthesis replies to Marathi voice when text is Marathi
+  if (window.speechSynthesis && typeof window.speechSynthesis.speak === 'function' && !window.speechSynthesis._igrisMrHooked) {
+    const origSpeak = window.speechSynthesis.speak.bind(window.speechSynthesis);
+    window.speechSynthesis.speak = function (utter) {
+      try {
+        if (utter && utter.text && looksMarathi(utter.text)) {
+          utter.lang = 'mr-IN';
+          if (window.IgrisNative && typeof window.IgrisNative.speakMarathi === 'function') {
+            window.IgrisNative.speakMarathi(utter.text);
+            return;
+          }
+        }
+      } catch (e) {}
+      return origSpeak(utter);
+    };
+    window.speechSynthesis._igrisMrHooked = true;
+  }
+
+  // Also speak Router answers from Smart Hub automatically
+  const rOut = document.getElementById('ihRouterOut');
+  if (rOut && typeof MutationObserver !== 'undefined') {
+    let lastSpoken = '';
+    const obs = new MutationObserver(() => {
+      const txt = (rOut.textContent || '').replace(/^\[[^\]]+\]\s*/,'').trim();
+      if (!txt || txt === lastSpoken || /Searching\.\.\.|Ready —/.test(txt)) return;
+      lastSpoken = txt;
+      window.IgrisSpeakAuto(txt);
+    });
+    obs.observe(rOut, { childList: true, characterData: true, subtree: true });
+  }
+})();
+</script>
+<!-- IGRIS_MR_SPEAK_V1221_END -->
+
 </body>
 </html>
