@@ -328,13 +328,50 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
                 PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
                 "Igris::ScreenWake"
             )
-            screenWl.acquire(4000L)
+            screenWl.acquire(4500L)
+
             val launch = Intent(this, WakeOrbActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 putExtra("from_wake_word", true)
                 putExtra("wake_text", commandText)
             }
-            startActivity(launch)
+
+            // High-priority full-screen intent notification (required for Android 14/15 lock screen)
+            val fsiChannel = "igris_orb_fsi_channel"
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                val ch = android.app.NotificationChannel(
+                    fsiChannel,
+                    "Igris Wake Orb",
+                    android.app.NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Shows golden orb over lock screen on Arise/Igris"
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                    setSound(null, null)
+                }
+                nm.createNotificationChannel(ch)
+            }
+
+            val piFlags = android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
+                    android.app.PendingIntent.FLAG_IMMUTABLE else 0
+            val pi = android.app.PendingIntent.getActivity(this, 7077, launch, piFlags)
+
+            val notif = androidx.core.app.NotificationCompat.Builder(this, fsiChannel)
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setContentTitle("IGRIS · ARISE")
+                .setContentText("Listening...")
+                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+                .setCategory(androidx.core.app.NotificationCompat.CATEGORY_CALL)
+                .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_PUBLIC)
+                .setAutoCancel(true)
+                .setTimeoutAfter(6000L)
+                .setContentIntent(pi)
+                .setFullScreenIntent(pi, true)
+                .build()
+
+            nm.notify(7077, notif)
+            try { startActivity(launch) } catch (_: Exception) {}
         } catch (_: Exception) {}
     }
 
