@@ -7847,5 +7847,228 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 </script>
 <!-- IGRIS_GROQ_SYNC_V1191_END -->
 
+<!-- IGRIS_HUB_V121_START -->
+<style>
+  #igrisHubFab {
+    position: fixed !important;
+    left: 12px !important;
+    bottom: 222px !important;
+    z-index: 2147483640 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    background: rgba(8, 28, 24, 0.94);
+    color: #69f0ae;
+    border: 1px solid rgba(105, 240, 174, 0.55);
+    border-radius: 999px;
+    padding: 8px 12px;
+    font: 700 12px/1 system-ui, monospace;
+    box-shadow: 0 0 12px rgba(0, 230, 118, 0.22);
+    cursor: pointer;
+    touch-action: manipulation !important;
+  }
+  #igrisHubModal {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 2147483646 !important;
+    display: none !important;
+    align-items: center;
+    justify-content: center;
+    background: rgba(2, 6, 12, 0.84);
+    backdrop-filter: blur(6px);
+    padding: 14px;
+    box-sizing: border-box;
+    font-family: system-ui, sans-serif;
+  }
+  #igrisHubModal.open { display: flex !important; }
+  #igrisHubCard {
+    width: 100%; max-width: 420px; max-height: 85vh; overflow-y: auto;
+    background: #071411;
+    border: 1px solid rgba(105, 240, 174, 0.5);
+    border-radius: 16px;
+    padding: 14px;
+    color: #e8fff5;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.72);
+  }
+  .ih-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .ih-title { font: 700 13px monospace; color: #69f0ae; }
+  .ih-close { background: transparent; border: 1px solid #69f0ae66; color: #b9f6ca; border-radius: 8px; padding: 3px 9px; cursor: pointer; }
+  .ih-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+  .ih-tab { flex: 1; background: #0f2620; border: 1px solid #69f0ae33; color: #9cdbbd; padding: 7px 4px; border-radius: 9px; font-size: 11px; font-weight: 600; cursor: pointer; }
+  .ih-tab.active { background: #00e67633; border-color: #69f0ae; color: #fff; }
+  .ih-pane { display: none; }
+  .ih-pane.active { display: block; }
+  .ih-inp { width: 100%; box-sizing: border-box; background: #040b09; color: #fff; border: 1px solid #69f0ae44; border-radius: 10px; padding: 9px; font: 12px monospace; margin-bottom: 8px; }
+  .ih-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+  .ih-chip { background: #103028; color: #b9f6ca; border: 1px solid #69f0ae44; border-radius: 999px; padding: 5px 10px; font-size: 11px; cursor: pointer; }
+  .ih-btn { width: 100%; border: none; border-radius: 10px; padding: 9px; font-weight: 700; font-size: 12px; cursor: pointer; margin-bottom: 8px; }
+  .ih-run { background: #00e676; color: #04140c; }
+  .ih-stop { background: #d32f2f; color: #fff; }
+  .ih-out { background: #040b09; border: 1px solid #69f0ae2e; border-radius: 10px; padding: 10px; font: 12px/1.45 monospace; white-space: pre-wrap; max-height: 36vh; overflow-y: auto; color: #d5ffe8; }
+</style>
+
+<button id="igrisHubFab" type="button" aria-label="Open Smart Hub">&#129504; Hub</button>
+
+<div id="igrisHubModal" role="dialog" aria-modal="true">
+  <div id="igrisHubCard">
+    <div class="ih-head">
+      <div class="ih-title">IGRIS // SMART BRIDGE HUB v121</div>
+      <button class="ih-close" id="ihCloseBtn" type="button">&#10005;</button>
+    </div>
+
+    <div class="ih-tabs">
+      <button class="ih-tab active" data-ih-tab="router" type="button">Router</button>
+      <button class="ih-tab" data-ih-tab="agent" type="button">UI Agent</button>
+      <button class="ih-tab" data-ih-tab="notifs" type="button">Notifs</button>
+    </div>
+
+    <div class="ih-pane active" id="ih-pane-router">
+      <div class="ih-chips">
+        <button class="ih-chip" data-ih-q="battery" type="button">Battery</button>
+        <button class="ih-chip" data-ih-q="torch on" type="button">Torch ON</button>
+        <button class="ih-chip" data-ih-q="torch off" type="button">Torch OFF</button>
+        <button class="ih-chip" data-ih-q="time" type="button">Time</button>
+        <button class="ih-chip" data-ih-q="wifi" type="button">Wi-Fi</button>
+      </div>
+      <input class="ih-inp" id="ihQueryInp" type="text" placeholder="Command ya search (e.g. battery, Nashik)...">
+      <button class="ih-btn ih-run" id="ihRunBtn" type="button">Run Smart (Reflex / Intent / Research)</button>
+      <div class="ih-out" id="ihRouterOut">Ready — classifyIntent + tryReflex + researchQuery wired!</div>
+    </div>
+
+    <div class="ih-pane" id="ih-pane-agent">
+      <input class="ih-inp" id="ihGoalInp" type="text" placeholder="Goal likho (e.g. Settings me Display kholo)...">
+      <button class="ih-btn ih-run" id="ihStartAgentBtn" type="button">Start UI Operator (Phase 2)</button>
+      <button class="ih-btn ih-stop" id="ihStopAgentBtn" type="button">STOP Operator</button>
+      <div class="ih-out" id="ihAgentOut">Bank/UPI apps strictly blocked. Uses saved Groq key.</div>
+    </div>
+
+    <div class="ih-pane" id="ih-pane-notifs">
+      <button class="ih-btn ih-run" id="ihRefreshNotifsBtn" type="button">Refresh Recent Notifications</button>
+      <div class="ih-out" id="ihNotifsOut">Tap Refresh (Bank/UPI &amp; OTP auto-skipped).</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const fab = document.getElementById('igrisHubFab');
+  const modal = document.getElementById('igrisHubModal');
+  const closeBtn = document.getElementById('ihCloseBtn');
+  if (!fab || !modal) return;
+
+  fab.addEventListener('click', () => modal.classList.add('open'));
+  closeBtn.addEventListener('click', () => modal.classList.remove('open'));
+  modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
+
+  const tabs = modal.querySelectorAll('.ih-tab');
+  tabs.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      tabs.forEach((b) => b.classList.remove('active'));
+      modal.querySelectorAll('.ih-pane').forEach((p) => p.classList.remove('active'));
+      btn.classList.add('active');
+      const pane = document.getElementById('ih-pane-' + btn.dataset.ihTab);
+      if (pane) pane.classList.add('active');
+    });
+  });
+
+  function getSavedGroqKey() {
+    try {
+      const k = localStorage.getItem('igris_groq_key_saved');
+      if (k && /^gsk_/.test(k)) return k;
+      for (let i = 0; i < localStorage.length; i++) {
+        const v = String(localStorage.getItem(localStorage.key(i)) || '').trim();
+        if (/^gsk_[A-Za-z0-9_\-]{15,}$/.test(v)) return v;
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  // Router (classifyIntent + tryReflex + researchQuery)
+  const qInp = document.getElementById('ihQueryInp');
+  const rOut = document.getElementById('ihRouterOut');
+  function runSmart(raw) {
+    const q = (raw || '').trim();
+    if (!q) { rOut.textContent = 'Pehle command ya sawal likho.'; return; }
+    const N = window.IgrisNative;
+    if (!N) { rOut.textContent = 'IgrisNative bridge sirf Android APK mein chalega.'; return; }
+    try {
+      const intent = (typeof N.classifyIntent === 'function') ? N.classifyIntent(q) : 'CHAT';
+      const reflex = (typeof N.tryReflex === 'function') ? N.tryReflex(q) : '';
+      if (reflex) {
+        rOut.textContent = '[INTENT: ' + intent + ' | REFLEX <0.3s]\n' + reflex;
+        return;
+      }
+      if (intent === 'RESEARCH' && typeof N.researchQuery === 'function') {
+        rOut.textContent = '[INTENT: RESEARCH] Searching...';
+        setTimeout(() => {
+          try { rOut.textContent = '[INTENT: RESEARCH]\n' + N.researchQuery(q); }
+          catch (e) { rOut.textContent = 'Research error: ' + (e.message || e); }
+        }, 20);
+        return;
+      }
+      rOut.textContent = '[INTENT: ' + intent + ']\nReflex match nahi hua — isse main chat / Groq AI mein bhejo.';
+    } catch (e) {
+      rOut.textContent = 'Error: ' + (e.message || e);
+    }
+  }
+
+  document.getElementById('ihRunBtn').addEventListener('click', () => runSmart(qInp.value));
+  modal.querySelectorAll('.ih-chip').forEach((c) => {
+    c.addEventListener('click', () => {
+      qInp.value = c.dataset.ihQ || '';
+      runSmart(qInp.value);
+    });
+  });
+
+  // UI Operator (startUiTask + stopUiTask)
+  const gInp = document.getElementById('ihGoalInp');
+  const aOut = document.getElementById('ihAgentOut');
+  document.getElementById('ihStartAgentBtn').addEventListener('click', () => {
+    const goal = (gInp.value || '').trim();
+    if (!goal) { aOut.textContent = 'Pehle goal likho.'; return; }
+    const key = getSavedGroqKey();
+    if (!key) { aOut.textContent = 'Groq key missing — pehle Key button se gsk_... save karo.'; return; }
+    if (window.IgrisNative && typeof window.IgrisNative.startUiTask === 'function') {
+      window.IgrisNative.startUiTask(goal, key);
+      aOut.textContent = 'Operator started: ' + goal + '\nFloating STOP card upar dikhega.';
+      modal.classList.remove('open');
+    } else {
+      aOut.textContent = 'startUiTask bridge unavailable.';
+    }
+  });
+  document.getElementById('ihStopAgentBtn').addEventListener('click', () => {
+    if (window.IgrisNative && typeof window.IgrisNative.stopUiTask === 'function') {
+      window.IgrisNative.stopUiTask();
+      aOut.textContent = 'STOP signal bheja gaya.';
+    }
+  });
+
+  // Notifications summary (getRecentNotifications)
+  const nOut = document.getElementById('ihNotifsOut');
+  document.getElementById('ihRefreshNotifsBtn').addEventListener('click', () => {
+    if (!window.IgrisNative || typeof window.IgrisNative.getRecentNotifications !== 'function') {
+      nOut.textContent = 'Bridge sirf Android APK mein available hai.';
+      return;
+    }
+    try {
+      const arr = JSON.parse(window.IgrisNative.getRecentNotifications() || '[]');
+      if (!arr.length) {
+        nOut.textContent = 'Abhi koi notification logged nahi hai.\n(Settings -> Notification access -> Igris ON check karo.)';
+        return;
+      }
+      nOut.textContent = arr.slice().reverse().map((x) =>
+        '[' + x.ts + '] ' + (x.title || '') + ' — ' + (x.text || '')
+      ).join('\n');
+    } catch (e) {
+      nOut.textContent = 'Error: ' + (e.message || e);
+    }
+  });
+})();
+</script>
+<!-- IGRIS_HUB_V121_END -->
+
 </body>
 </html>
