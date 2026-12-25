@@ -1333,6 +1333,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val q = appName.trim().lowercase(Locale.ROOT)
                 .replace(Regex("\\b(app|application|ko|the)\\b"), "")
                 .trim()
+        if (q.isBlank()) return "ERR: App naam khali hai."
             val known = mapOf(
                 "whatsapp" to "com.whatsapp",
                 "wa" to "com.whatsapp",
@@ -1581,10 +1582,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             if (name.equals(term, ignoreCase = true)) {
                                 return placeDirectCall(num, name)
                             }
-                            if (bestNum.isBlank()) {
-                                bestName = name
-                                bestNum = num
-                            }
+                            if (bestNum.isBlank() && Regex("\\b" + Regex.escape(term) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(name)) {
+                bestName = name
+                bestNum = num
+            }
                         }
                         if (bestNum.isNotBlank()) {
                             return placeDirectCall(bestNum, bestName)
