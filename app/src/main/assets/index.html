@@ -6295,7 +6295,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     const wrapped = async function (rawInput) {
       const raw = String(rawInput || "").trim();
       const l = raw.toLowerCase();
-      if (!raw || /(?:news|khabar|samachar|न्यूज़|न्यूज|खबर|समाचार)/.test(l) || /^(?:chess|github|update check|build status|post issue|backup memory|restore memory|bug report|bugs?|debug|clear bugs|open |call |alarm |whatsapp |youtube )/.test(l)) {
+      if (!raw || /(?:news|khabar|samachar|न्यूज़|न्यूज|खबर|समाचार)/.test(l) || /^(?:stop|ruk|ruko|bas|chup|band|स्टॉप|रुक|रुको|बस|चुप|बंद|chess|github|update check|build status|post issue|backup memory|restore memory|bug report|bugs?|debug|clear bugs|open |call |alarm |whatsapp |instagram |telegram |sms |send |youtube )/.test(l)) {
         return await orig.apply(this, arguments);
       }
       const key = getCleanGroqKey();
@@ -6318,6 +6318,103 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
   setTimeout(wrap, 2400);
 })();
 /* IGRIS_GROQ_AUTO_V105_END */
+</script>
+<script id="igris-action-v106">
+/* IGRIS_ACTION_V106_START */
+(function () {
+  if (window.__igrisActionV106) return;
+  window.__igrisActionV106 = true;
+
+  function logBD(tag, msg, lvl) { try { if (typeof window.igrisLog === "function") window.igrisLog(tag, msg, lvl || "info"); } catch (_) {} }
+
+  function isStopCommand(raw) {
+    const t = String(raw || "").trim().toLowerCase();
+    return /^(?:stop|stop speaking|be quiet|quiet|shut up|pause|cancel|ruk|ruko|bas|bas karo|chup|chup ho ja|band|band karo|स्टॉप|रुक|रुको|बस|बस करो|चुप|बंद|बंद करो)$/.test(t);
+  }
+  function stopAll() {
+    try {
+      if (window.IgrisNative) {
+        if (typeof window.IgrisNative.stopSpeaking === "function") window.IgrisNative.stopSpeaking();
+        else if (typeof window.IgrisNative.speak === "function") window.IgrisNative.speak(" ");
+        if (typeof window.IgrisNative.cancelSilentMic === "function") window.IgrisNative.cancelSilentMic();
+      }
+    } catch (_) {}
+    try { if (window.speechSynthesis && window.speechSynthesis.cancel) window.speechSynthesis.cancel(); } catch (_) {}
+    logBD("STOP", "Stopped speaking & mic immediately", "info");
+    return "Stopped.";
+  }
+  function detectApp(raw) {
+    const l = String(raw || "").toLowerCase();
+    if (/whatsapp|व्हाट्सएप|व्हाट्सऐप|वाट्सएप/.test(l)) return "whatsapp";
+    if (/instagram|insta|इंस्टाग्राम|इंस्टा/.test(l)) return "instagram";
+    if (/telegram|टेलीग्राम/.test(l)) return "telegram";
+    if (/sms|text message|एसएमएस/.test(l)) return "sms";
+    return "whatsapp";
+  }
+  function parseMessageCommand(raw) {
+    const s = String(raw || "").trim();
+    if (!/(?:message|msg|text|sms|\bsend\b|bhej|bhejo|bol|bolo|मैसेज|मेसेज|संदेश|भेजो|बोलो)/i.test(s)) return null;
+    if (!/(?:\bko\b|\bto\b|को)/i.test(s)) return null;
+    if (/(?:news|khabar|samachar|weather|time|date|न्यूज़|न्यूज|खबर|समाचार|मौसम)/i.test(s)) return null;
+    const app = detectApp(s);
+
+    let m = s.match(/^(.+?)\s+को\s+(.+?)(?:\s+(?:मैसेज|मेसेज|संदेश|भेजो|भेज\s*दो|करो|बोलो|कहो|व्हाट्सएप|इंस्टाग्राम|टेलीग्राम|पर|पे|से))*\s*$/i);
+    if (m) {
+      const name = m[1].replace(/(?:व्हाट्सएप|इंस्टाग्राम|टेलीग्राम|whatsapp|instagram|telegram|पर|पे|में|से|को|प्लीज|please|igris|arise)/gi, "").trim();
+      const msg = m[2].replace(/(?:मैसेज|मेसेज|संदेश|भेजो|भेज\s*दो|करो|बोलो|कहो|पर|पे|व्हाट्सएप|इंस्टाग्राम|टेलीग्राम|msg|message|send|karo|bhejo|bolo)$/gi, "").trim();
+      if (name && msg) return { app, name, msg };
+    }
+    m = s.match(/^(.+?)\s+ko\s+(.+?)(?:\s+(?:message|msg|text|sms|bhej|bhejo|bhej\s*do|karo|kar|do|bolo|whatsapp|instagram|telegram|par|pe|se))*\s*$/i);
+    if (m) {
+      const name = m[1].replace(/\b(?:whatsapp|instagram|insta|telegram|sms|par|pe|me|se|please|pls|igris|arise|send|message|msg|text)\b/gi, "").trim();
+      const msg = m[2].replace(/\b(?:message|msg|text|sms|bhej|bhejo|karo|kar|do|bolo|whatsapp|instagram|telegram|par|pe|se)\b/gi, "").trim();
+      if (name && msg) return { app, name, msg };
+    }
+    m = s.match(/(?:send|message|msg|text|sms)\s+(.+?)\s+to\s+(.+?)$/i);
+    if (m) {
+      const msg = m[1].replace(/\b(?:a|on|via|whatsapp|instagram|telegram|sms)\b/gi, "").trim();
+      const name = m[2].replace(/\b(?:on|via|whatsapp|instagram|telegram|sms)\b/gi, "").trim();
+      if (name && msg) return { app, name, msg };
+    }
+    return null;
+  }
+  function isActionCommand(raw) {
+    const s = String(raw || "").trim().toLowerCase();
+    return isStopCommand(s) || Boolean(parseMessageCommand(raw)) || /(?:कॉल|फोन\s*करो|व्हाट्सएप|इंस्टाग्राम|टेलीग्राम|मैसेज|मेसेज|message|whatsapp|instagram|telegram|\bsend\b|\bcall\b|\balarm\b|\bopen\b|खोलो)/i.test(s);
+  }
+  function normalizeToHinglishCmd(parsed) {
+    return parsed ? (parsed.app + " " + parsed.name + " ko message bhejo " + parsed.msg) : "";
+  }
+  function wrapAll() {
+    if (typeof window.executeSingleCommand !== "function" || window.executeSingleCommand.__actV106) return;
+    const orig = window.executeSingleCommand;
+    const wrapped = async function (rawInput) {
+      const raw = String(rawInput || "").trim();
+      if (!raw) return;
+      if (isStopCommand(raw)) return stopAll();
+      const parsed = parseMessageCommand(raw);
+      if (parsed) {
+        logBD("MSG", parsed.app + " -> " + parsed.name + " : " + parsed.msg, "info");
+        try {
+          if (window.IgrisNative && parsed.app === "whatsapp" && typeof window.IgrisNative.sendWhatsApp === "function") {
+            window.IgrisNative.sendWhatsApp(parsed.name, parsed.msg);
+            return "WhatsApp opened for " + parsed.name;
+          }
+          if (window.IgrisNative && typeof window.IgrisNative.openApp === "function" && parsed.app !== "sms") {
+            window.IgrisNative.openApp(parsed.app);
+          }
+        } catch (_) {}
+        return await orig.call(this, normalizeToHinglishCmd(parsed));
+      }
+      return await orig.apply(this, arguments);
+    };
+    wrapped.__actV106 = true; window.executeSingleCommand = wrapped;
+  }
+  window.igrisActionV106 = { isStopCommand, stopAll, parseMessageCommand, isActionCommand, wrapAll };
+  setTimeout(wrapAll, 950);
+  setTimeout(wrapAll, 2600);
+})();
+/* IGRIS_ACTION_V106_END */
 </script>
 </body>
 </html>
