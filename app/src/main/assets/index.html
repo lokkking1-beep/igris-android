@@ -6680,8 +6680,8 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
   const modeOut = document.getElementById('icModeOut');
   injectBtn.addEventListener('click', () => {
     const q = (topicInput.value || '').trim() || 'Aaj Linux networking aur defensive security ka ek practical concept short mein samjhao.';
-    const prompt =
-      '[MODE: @cyber Defensive Security & Systems Analyst] Crisp Hinglish mein reply karo: pehle root-cause/core idea, phir practical steps ya defensive fix. Sirf legal/educational cybersecurity.\n\nSawal: ' + q;
+    const cleanQ = q.replace(/[\r\n&\[\]]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const prompt = 'Cyber security teacher mode me short Hinglish me samjhao: ' + cleanQ;
     const chatBox = document.querySelector('#msgInput, #chatInput, #userInput, input[type="text"]:not(#icPwInput), textarea:not(#icScamInput):not(#icTopicInput)');
     if (chatBox) {
       chatBox.value = prompt;
