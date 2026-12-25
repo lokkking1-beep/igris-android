@@ -134,7 +134,7 @@ object IgrisReflexRouter {
         if (q.contains("uber") || q.contains("rapido")) {
             val rideApp = if (q.contains("rapido")) "rapido" else "uber"
             val dest = IgrisAccessibilityService.instance?.getCurrentMapsDestination()
-                ?: q.replace(Regex(".*?(to|for|ke liye)\s+"), "").trim()
+                ?: q.replace(Regex(".*?(to|for|ke liye)\\s+"), "").trim()
             return openRideApp(ctx, dest, rideApp)
         }
 
