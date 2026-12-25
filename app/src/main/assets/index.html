@@ -7073,5 +7073,505 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 </style>
 <!-- IGRIS_ZFIX_V109_END -->
 
+<!-- IGRIS_DEBUG_V111_START -->
+<style>
+  #igrisDebugFab {
+    position: fixed !important;
+    right: 12px !important;
+    bottom: 222px !important;
+    z-index: 2147483641 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 5px !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    background: rgba(34, 12, 16, 0.94);
+    color: #ff9aa2;
+    border: 1px solid rgba(255, 82, 82, 0.65);
+    border-radius: 999px;
+    padding: 8px 12px;
+    font: 700 12px/1 system-ui, monospace;
+    box-shadow: 0 0 14px rgba(255, 82, 82, 0.25);
+    cursor: pointer;
+    touch-action: manipulation !important;
+  }
+  #igrisDebugFab:active { transform: scale(0.95); }
+  #igrisBugDot {
+    display: none;
+    background: #ff5252;
+    color: #fff;
+    border-radius: 999px;
+    padding: 2px 5px;
+    font-size: 10px;
+    line-height: 1;
+  }
+  #igrisBugDot.show { display: inline-block; }
+  #igrisDebugModal {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 2147483647 !important;
+    display: none !important;
+    align-items: center;
+    justify-content: center;
+    background: rgba(2, 4, 10, 0.84);
+    backdrop-filter: blur(6px);
+    padding: 14px;
+    box-sizing: border-box;
+    font-family: system-ui, -apple-system, sans-serif;
+    pointer-events: auto !important;
+  }
+  #igrisDebugModal.open { display: flex !important; }
+  #igrisDebugCard {
+    width: 100%;
+    max-width: 440px;
+    max-height: 86vh;
+    display: flex;
+    flex-direction: column;
+    background: #0b0d14;
+    border: 1px solid rgba(255, 82, 82, 0.5);
+    border-radius: 16px;
+    padding: 14px;
+    color: #eef2ff;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.72);
+  }
+  .dg-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+  }
+  .dg-title {
+    font: 700 13px/1.2 monospace;
+    color: #ff8a80;
+    letter-spacing: 0.5px;
+  }
+  .dg-close {
+    background: transparent;
+    border: 1px solid rgba(255, 138, 128, 0.35);
+    color: #ffd0cc;
+    border-radius: 8px;
+    padding: 4px 9px;
+    cursor: pointer;
+  }
+  .dg-tabs {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 9px;
+  }
+  .dg-tab {
+    flex: 1;
+    background: #171a26;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #b7bfd6;
+    padding: 6px 3px;
+    border-radius: 9px;
+    font-size: 10px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .dg-tab.active {
+    background: rgba(255, 82, 82, 0.22);
+    border-color: #ff8a80;
+    color: #fff;
+  }
+  .dg-list {
+    flex: 1;
+    min-height: 200px;
+    max-height: 45vh;
+    overflow-y: auto;
+    background: #06070c;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    padding: 8px;
+    font: 11px/1.4 monospace;
+    white-space: pre-wrap;
+    word-break: break-word;
+    margin-bottom: 9px;
+  }
+  .dg-item {
+    border-left: 3px solid #607d8b;
+    padding: 5px 8px;
+    margin-bottom: 6px;
+    background: rgba(255, 255, 255, 0.03);
+    border-radius: 0 6px 6px 0;
+  }
+  .dg-item.voice { border-color: #ffb300; color: #ffecb3; }
+  .dg-item.cmd { border-color: #00e5ff; color: #ccfaff; }
+  .dg-item.reply { border-color: #69f0ae; color: #d5ffe8; }
+  .dg-item.bug { border-color: #ff5252; color: #ffd4d4; }
+  .dg-meta { font-size: 10px; opacity: 0.72; margin-bottom: 2px; }
+  .dg-actions { display: flex; gap: 5px; flex-wrap: wrap; }
+  .dg-btn {
+    flex: 1;
+    min-width: 72px;
+    border: none;
+    border-radius: 9px;
+    padding: 8px 6px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .dg-btn-mic { background: #ffb300; color: #161000; }
+  .dg-btn-copy { background: #00e5ff; color: #041016; }
+  .dg-btn-dl { background: #7b5cff; color: #fff; }
+  .dg-btn-clr { background: #262938; color: #ff9aa2; }
+  .dg-status {
+    font-size: 10px;
+    color: #9aa5c4;
+    margin-top: 7px;
+    text-align: center;
+  }
+</style>
+
+<button id="igrisDebugFab" type="button" aria-label="Open Dr Bug Reports">&#128030; Dr. Bug <span id="igrisBugDot">0</span></button>
+
+<div id="igrisDebugModal" role="dialog" aria-modal="true">
+  <div id="igrisDebugCard">
+    <div class="dg-head">
+      <div class="dg-title">DR. BUG // VOICE + REPORT v111</div>
+      <button class="dg-close" id="dgCloseBtn" type="button">&#10005;</button>
+    </div>
+
+    <div class="dg-tabs">
+      <button class="dg-tab active" data-dg-tab="all" type="button">All</button>
+      <button class="dg-tab" data-dg-tab="voice" type="button">Voice</button>
+      <button class="dg-tab" data-dg-tab="cmd" type="button">Cmds</button>
+      <button class="dg-tab" data-dg-tab="reply" type="button">Replies</button>
+      <button class="dg-tab" data-dg-tab="bug" type="button">Bugs</button>
+    </div>
+
+    <div class="dg-list" id="dgList"></div>
+
+    <div class="dg-actions">
+      <button class="dg-btn dg-btn-mic" id="dgMicBtn" type="button">&#127908; Speak</button>
+      <button class="dg-btn dg-btn-copy" id="dgCopyBtn" type="button">Copy Report</button>
+      <button class="dg-btn dg-btn-dl" id="dgDlBtn" type="button">Save .txt</button>
+      <button class="dg-btn dg-btn-clr" id="dgClrBtn" type="button">Clear</button>
+    </div>
+    <div class="dg-status" id="dgStatus">Voice transcripts, commands, replies &amp; bugs saved locally.</div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const STORE = 'igris_debug_logs_v110';
+  const VOICE_STORE = 'igris_voice_notes_v111';
+  const MAX_LOGS = 250;
+  const MAX_VOICE = 200;
+  let activeTab = 'all';
+
+  function redact(str) {
+    return String(str == null ? '' : str)
+      .replace(/AIza[0-9A-Za-z\-_]{15,}/g, 'AIza***REDACTED***')
+      .replace(/gsk_[0-9A-Za-z\-_]{15,}/g, 'gsk_***REDACTED***')
+      .replace(/ghp_[0-9A-Za-z\-_]{15,}/g, 'ghp_***REDACTED***')
+      .replace(/Bearer\s+[0-9A-Za-z\-_.]{12,}/gi, 'Bearer ***REDACTED***');
+  }
+
+  function loadArr(key) {
+    try {
+      const a = JSON.parse(localStorage.getItem(key) || '[]');
+      return Array.isArray(a) ? a : [];
+    } catch (e) { return []; }
+  }
+
+  let logs = loadArr(STORE);
+  let voiceNotes = loadArr(VOICE_STORE);
+
+  function saveAll() {
+    if (logs.length > MAX_LOGS) logs = logs.slice(-MAX_LOGS);
+    if (voiceNotes.length > MAX_VOICE) voiceNotes = voiceNotes.slice(-MAX_VOICE);
+    try { localStorage.setItem(STORE, JSON.stringify(logs)); } catch (e) {}
+    try { localStorage.setItem(VOICE_STORE, JSON.stringify(voiceNotes)); } catch (e) {}
+  }
+
+  function updateBadge() {
+    const dot = document.getElementById('igrisBugDot');
+    if (!dot) return;
+    const bugs = logs.filter(x => x.type === 'bug').length;
+    dot.textContent = bugs;
+    dot.classList.toggle('show', bugs > 0);
+  }
+
+  function addLog(type, source, text) {
+    const clean = redact(text).slice(0, 650);
+    if (!clean.trim()) return;
+    const ts = new Date().toLocaleTimeString();
+    logs.push({ ts, type, source: String(source || 'app'), text: clean });
+    if (type === 'voice') {
+      const last = voiceNotes[voiceNotes.length - 1];
+      if (!last || last.text !== clean) {
+        voiceNotes.push({ date: new Date().toLocaleDateString(), ts, source: String(source || 'voice'), text: clean });
+      }
+    }
+    saveAll();
+    updateBadge();
+    const modal = document.getElementById('igrisDebugModal');
+    if (modal && modal.classList.contains('open')) render();
+  }
+
+  window.IgrisDebug = {
+    logVoice: (text, src) => addLog('voice', src || 'voice', text),
+    logCmd: (text, src) => addLog('cmd', src || 'cmd', text),
+    logReply: (text, src) => addLog('reply', src || 'reply', text),
+    logBug: (text, src) => addLog('bug', src || 'bug', text),
+    getLogs: () => logs.slice(),
+    getVoiceNotes: () => voiceNotes.slice(),
+    buildReport: buildReportText
+  };
+
+  // Auto-hook Web Speech API (captures everything you speak via browser/WebView STT)
+  ['SpeechRecognition', 'webkitSpeechRecognition'].forEach(name => {
+    const Orig = window[name];
+    if (!Orig || Orig._igrisWrapped) return;
+    function WrappedRecognition() {
+      const inst = new Orig();
+      inst.addEventListener('result', (ev) => {
+        try {
+          for (let i = ev.resultIndex || 0; i < ev.results.length; i++) {
+            const res = ev.results[i];
+            if (res && res.isFinal && res[0] && res[0].transcript) {
+              addLog('voice', 'stt', res[0].transcript.trim());
+            }
+          }
+        } catch (e) {}
+      });
+      return inst;
+    }
+    WrappedRecognition.prototype = Orig.prototype;
+    WrappedRecognition._igrisWrapped = true;
+    window[name] = WrappedRecognition;
+  });
+
+  // Safely wrap common native Kotlin -> JS voice callbacks if they exist
+  ['onVoiceResult', 'onSpeechResult', 'handleVoiceCommand', 'igrisVoiceInput', 'onVoiceText'].forEach(fnName => {
+    if (typeof window[fnName] === 'function' && !window[fnName]._igrisWrapped) {
+      const origFn = window[fnName];
+      const wrapped = function () {
+        try {
+          const txt = arguments[0];
+          if (typeof txt === 'string' && txt.trim()) addLog('voice', fnName, txt.trim());
+        } catch (e) {}
+        return origFn.apply(this, arguments);
+      };
+      wrapped._igrisWrapped = true;
+      window[fnName] = wrapped;
+    }
+  });
+
+  // Runtime errors & unhandled promise rejections
+  window.addEventListener('error', (e) => {
+    const loc = (e.filename ? e.filename.split('/').pop() : 'inline') + ':' + (e.lineno || 0);
+    addLog('bug', 'error ' + loc, e.message || String(e));
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    const r = e.reason;
+    addLog('bug', 'promise', (r && r.message) ? r.message : String(r));
+  });
+
+  // console.error & console.warn
+  const origErr = console.error.bind(console);
+  console.error = function () {
+    try { addLog('bug', 'console.error', Array.from(arguments).join(' ')); } catch (e) {}
+    return origErr.apply(console, arguments);
+  };
+  const origWarn = console.warn.bind(console);
+  console.warn = function () {
+    try { addLog('bug', 'console.warn', Array.from(arguments).join(' ')); } catch (e) {}
+    return origWarn.apply(console, arguments);
+  };
+
+  // Capture typed commands & taps
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) {
+      const id = e.target.id || '';
+      if (id === 'icPwInput') return;
+      const v = (e.target.value || '').trim();
+      if (v) addLog('cmd', 'input:' + (id || e.target.tagName), v);
+    }
+  }, true);
+
+  document.addEventListener('click', (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest('button') : null;
+    if (!btn) return;
+    if (btn.closest('#igrisDebugModal') || btn.id === 'igrisDebugFab') return;
+    const label = (btn.innerText || btn.getAttribute('aria-label') || btn.id || '').trim().slice(0, 60);
+    if (/send|submit|ask|go/i.test(label + ' ' + (btn.id || ''))) {
+      const inp = document.querySelector('#msgInput, #chatInput, #userInput, textarea:not(#icScamInput):not(#icTopicInput), input[type="text"]:not(#icPwInput)');
+      if (inp && inp.value && inp.value.trim()) {
+        addLog('cmd', 'send', inp.value.trim());
+        return;
+      }
+    }
+    if (label) addLog('cmd', 'tap', label);
+  }, true);
+
+  // Capture spoken replies
+  if (window.speechSynthesis && typeof window.speechSynthesis.speak === 'function') {
+    const origSpeak = window.speechSynthesis.speak.bind(window.speechSynthesis);
+    window.speechSynthesis.speak = function (utter) {
+      try {
+        if (utter && utter.text) addLog('reply', 'tts', utter.text);
+      } catch (e) {}
+      return origSpeak(utter);
+    };
+  }
+
+  // Capture fetch replies & errors
+  if (typeof window.fetch === 'function') {
+    const origFetch = window.fetch.bind(window);
+    window.fetch = async function (resource, init) {
+      const urlStr = typeof resource === 'string' ? resource : (resource && resource.url ? resource.url : '');
+      const cleanUrl = urlStr.split('?')[0];
+      const t0 = Date.now();
+      try {
+        const res = await origFetch(resource, init);
+        const ms = Date.now() - t0;
+        let preview = '';
+        try {
+          const clone = res.clone();
+          preview = (await clone.text()).slice(0, 220);
+        } catch (e) {}
+        if (!res.ok) addLog('bug', 'fetch ' + res.status + ' ' + ms + 'ms', cleanUrl + ' -> ' + preview);
+        else addLog('reply', 'fetch ' + res.status + ' ' + ms + 'ms', cleanUrl + (preview ? ' -> ' + preview : ''));
+        return res;
+      } catch (err) {
+        addLog('bug', 'fetch FAIL', cleanUrl + ' -> ' + ((err && err.message) ? err.message : String(err)));
+        throw err;
+      }
+    };
+  }
+
+  function buildReportText() {
+    const cmds = logs.filter(x => x.type === 'cmd');
+    const reps = logs.filter(x => x.type === 'reply');
+    const bugs = logs.filter(x => x.type === 'bug');
+    const lines = [
+      '=== DR. BUG FULL REPORT (v111) ===',
+      'Time: ' + new Date().toLocaleString(),
+      'Counts: Voice=' + voiceNotes.length + ' | Cmds=' + cmds.length + ' | Replies=' + reps.length + ' | Bugs=' + bugs.length,
+      '',
+      '--- VOICE / SPOKEN MEMORY (' + voiceNotes.length + ') ---'
+    ];
+    voiceNotes.slice(-60).forEach(v => lines.push('[' + v.date + ' ' + v.ts + '] (' + v.source + ') ' + v.text));
+    lines.push('', '--- BUGS / ERRORS (' + bugs.length + ') ---');
+    bugs.slice(-40).forEach(x => lines.push('[' + x.ts + '] (' + x.source + ') ' + x.text));
+    lines.push('', '--- COMMANDS (' + cmds.length + ') ---');
+    cmds.slice(-40).forEach(x => lines.push('[' + x.ts + '] (' + x.source + ') ' + x.text));
+    lines.push('', '--- REPLIES / ANSWERS (' + reps.length + ') ---');
+    reps.slice(-40).forEach(x => lines.push('[' + x.ts + '] (' + x.source + ') ' + x.text));
+    return redact(lines.join('\n'));
+  }
+
+  function render() {
+    const list = document.getElementById('dgList');
+    if (!list) return;
+    const filtered = activeTab === 'all'
+      ? logs
+      : activeTab === 'voice'
+        ? voiceNotes.map(v => ({ ts: v.date + ' ' + v.ts, type: 'voice', source: v.source, text: v.text }))
+        : logs.filter(x => x.type === activeTab);
+    list.innerHTML = '';
+    if (!filtered.length) {
+      list.textContent = 'Abhi koi ' + activeTab + ' record nahi hua.';
+      return;
+    }
+    filtered.slice().reverse().forEach(item => {
+      const div = document.createElement('div');
+      div.className = 'dg-item ' + item.type;
+      const meta = document.createElement('div');
+      meta.className = 'dg-meta';
+      meta.textContent = '[' + item.ts + '] ' + item.type.toUpperCase() + ' · ' + item.source;
+      const body = document.createElement('div');
+      body.textContent = item.text;
+      div.appendChild(meta);
+      div.appendChild(body);
+      list.appendChild(div);
+    });
+  }
+
+  const fab = document.getElementById('igrisDebugFab');
+  const modal = document.getElementById('igrisDebugModal');
+  const closeBtn = document.getElementById('dgCloseBtn');
+  const status = document.getElementById('dgStatus');
+
+  fab.addEventListener('click', () => { render(); modal.classList.add('open'); });
+  closeBtn.addEventListener('click', () => modal.classList.remove('open'));
+  modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
+
+  modal.querySelectorAll('.dg-tab').forEach(btn => {
+    btn.addEventListener('click', () => {
+      modal.querySelectorAll('.dg-tab').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      activeTab = btn.dataset.dgTab;
+      render();
+    });
+  });
+
+  // Direct on-demand voice dictate inside Dr. Bug
+  document.getElementById('dgMicBtn').addEventListener('click', () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      status.textContent = 'WebView STT unavailable — native Igris voice commands auto-save when hooked.';
+      return;
+    }
+    try {
+      const r = new SR();
+      r.lang = 'hi-IN';
+      r.interimResults = false;
+      r.maxAlternatives = 1;
+      status.textContent = 'Sun raha hoon... bolo!';
+      r.onresult = (ev) => {
+        const txt = ev.results && ev.results[0] && ev.results[0][0] ? ev.results[0][0].transcript : '';
+        if (txt) {
+          addLog('voice', 'drbug-mic', txt);
+          status.textContent = 'Saved: "' + txt.slice(0, 45) + '"';
+        }
+      };
+      r.onerror = (ev) => { status.textContent = 'Mic error: ' + (ev.error || 'unknown'); };
+      r.start();
+    } catch (e) {
+      status.textContent = 'Mic start failed: ' + (e.message || e);
+    }
+  });
+
+  document.getElementById('dgCopyBtn').addEventListener('click', () => {
+    const txt = buildReportText();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(() => {
+        status.textContent = 'Full report copied! Yahan paste kar do.';
+      }).catch(() => { status.textContent = 'Clipboard blocked — Save .txt try karo.'; });
+    } else {
+      status.textContent = 'Clipboard unavailable — Save .txt try karo.';
+    }
+  });
+
+  document.getElementById('dgDlBtn').addEventListener('click', () => {
+    try {
+      const blob = new Blob([buildReportText()], { type: 'text/plain;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'dr_bug_report.txt';
+      a.click();
+      status.textContent = 'dr_bug_report.txt saved!';
+    } catch (e) { status.textContent = 'Save failed: ' + (e.message || e); }
+  });
+
+  document.getElementById('dgClrBtn').addEventListener('click', () => {
+    logs = [];
+    voiceNotes = [];
+    saveAll();
+    updateBadge();
+    render();
+    status.textContent = 'All logs & voice notes cleared.';
+  });
+
+  updateBadge();
+  addLog('reply', 'drbug', 'Dr. Bug Voice + Memory + Report v111 active');
+})();
+</script>
+<!-- IGRIS_DEBUG_V111_END -->
+
 </body>
 </html>
