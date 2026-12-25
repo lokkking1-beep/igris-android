@@ -1456,7 +1456,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         @JavascriptInterface
         fun tapText(label: String): Boolean {
             val svc = IgrisAccessibilityService.instance ?: return false
-            IgrisAccessibilityService.stopRequested = false
+            if (IgrisAccessibilityService.stopRequested) return false
             return svc.clickByText(label)
         }
 
