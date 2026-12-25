@@ -64,9 +64,9 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
     private var showingAlt = false
     private var demoIdx = 0
 
-    private var boardLeft = 0.02f
-    private var boardTop = 0.24f
-    private var boardSize = 0.96f
+    private var boardLeft = 0.0f
+    private var boardTop = 0.320f
+    private var boardSize = 1.0f
 
     private data class CoachInfo(
         val alt: String,
@@ -470,7 +470,7 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
                 caption.ifBlank { "Best: $fromUci | Next: $replyUci | Alt: $altUci" }
             }
             val line2 = if (showingAlt) altPlanText else planText
-            val py = (by - 86f).coerceAtLeast(220f)
+            val py = (by - 235f).coerceAtLeast(180f)
             val rect = RectF(24f, py - 48f, w - 24f, py + 44f)
             canvas.drawRoundRect(rect, 24f, 24f, pillBg)
             canvas.drawRoundRect(rect, 24f, 24f, goldPaint)
