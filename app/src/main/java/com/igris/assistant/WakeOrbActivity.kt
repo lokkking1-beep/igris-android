@@ -214,8 +214,9 @@ class WakeOrbActivity : Activity() {
         // 0. Smart YouTube search ("YouTube par GamerFleet ki video", "YouTube search lofi", etc.)
         val low = cmd.lowercase(Locale.ROOT)
         if (low.contains("youtube") || low.contains("यूट्यूब") || low.contains("युटुब")) {
-            val cleaned = low
-                .replace(Regex("(youtube|यूट्यूब|युटुब|open|kholo|khol|chalu|chala|chalao|laga do|lagao|laga|search|karo|dikhao|play|on|per|par|pe|mein|me|ki|ka|ke|video|videos|song|songs|gaana|पर|में|सर्च|करो|लगाओ|लगा|दो|दिखाओ|वीडियो|चलाओ|चला|खोलो|खोल|चालू|की|का|के|ओपन)"), " ")
+            val cleaned = (" " + low + " ")
+                .replace(Regex("\\b(youtube|open|kholo|khol|chalu|chala|chalao|lagao|laga|do|search|karo|dikhao|play|on|per|par|pe|mein|me|ki|ka|ke|video|videos|song|songs|gaana|the|a|in|for|please)\\b"), " ")
+                .replace(Regex("(?<=\\s)(यूट्यूब|युटुब|पर|में|सर्च|करो|लगाओ|लगा|दो|दिखाओ|वीडियो|चलाओ|चला|खोलो|खोल|चालू|की|का|के|ओपन)(?=\\s)"), " ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
             if (cleaned.length >= 2) {
