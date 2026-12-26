@@ -4418,10 +4418,8 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           <button id="testVoiceBtn" type="button">Test IGRIS Voice & Sound</button>
           <button class="primary" id="sSave">Save Configuration</button>
           <div style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.12);width:100%;">
-            <button type="button" id="sCheckUpdate" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid rgba(56,189,248,0.45);background:rgba(14,165,233,0.16);color:#e0f2fe;font-weight:700;cursor:pointer;">🔄 Check &amp; Install Update (GitHub)</button>
-            <button type="button" id="sQuickUiUpdate" style="width:100%;margin-top:8px;padding:9px 12px;border-radius:10px;border:1px solid rgba(250,204,21,0.45);background:rgba(250,204,21,0.14);color:#fef9c3;font-weight:700;cursor:pointer;">⚡ Quick UI/JS Update (2s, No APK)</button>
-            <button type="button" id="sResetUi" style="width:100%;margin-top:6px;padding:7px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.3);background:transparent;color:#94a3b8;font-size:11px;cursor:pointer;">↺ Reset UI to Built-in</button>
-            <div id="sUpdateStatus" style="margin-top:6px;font-size:12px;color:#94a3b8;text-align:center;"></div>
+            <button type="button" id="sSmartUpdate" onclick="window.igrisSmartUpdate && window.igrisSmartUpdate()" style="width:100%;padding:11px 14px;border-radius:10px;border:1px solid rgba(56,189,248,0.55);background:rgba(14,165,233,0.20);color:#e0f2fe;font-weight:700;cursor:pointer;position:relative;z-index:5;">🔄 Update Igris (Smart)</button>
+            <div id="sUpdateStatus" style="margin-top:6px;font-size:12px;color:#cbd5e1;text-align:center;min-height:16px;">Ready — tap to check GitHub</div>
           </div>
           <div style="display:flex;gap:8px;border-top:1px solid var(--border);padding-top:10px;">
             <button id="expBtn" style="flex:1;justify-content:center;">Export Backup JSON</button>
@@ -8162,147 +8160,85 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 
 <script>
 (function(){
-  const btn = document.getElementById("sCheckUpdate");
-  const st = document.getElementById("sUpdateStatus");
-  if (!btn || !st) return;
-  try {
-    if (window.IgrisNative && typeof window.IgrisNative.getBuildNumber === "function") {
-      const b = window.IgrisNative.getBuildNumber();
-      if (b > 0) st.textContent = "Installed Build #" + b;
-    }
-  } catch(_) {}
-  window.onIgrisUpdateStatus = function(msg) {
-    st.textContent = String(msg || "");
-    if (/up to date|error|failed|popup|allow/i.test(String(msg || ""))) {
-      btn.disabled = false;
-      btn.style.opacity = "1";
-    }
-  };
-  btn.addEventListener("click", function() {
-    if (!window.IgrisNative || typeof window.IgrisNative.checkGitHubUpdate !== "function") {
-      st.textContent = "Updater sirf Android APK build mein chalta hai.";
-      return;
-    }
-    btn.disabled = true;
-    btn.style.opacity = "0.65";
-    st.textContent = "Connecting to GitHub...";
-    window.IgrisNative.checkGitHubUpdate();
-  });
-})();
-</script>
-<script>
-(function(){
-  const qb = document.getElementById("sQuickUiUpdate");
-  const rb = document.getElementById("sResetUi");
-  const st = document.getElementById("sUpdateStatus");
-  if (qb) qb.addEventListener("click", function() {
-    if (!window.IgrisNative || typeof window.IgrisNative.quickUpdateUi !== "function") {
-      if (st) st.textContent = "Pehle v131 APK install karo.";
-      return;
-    }
-    if (st) st.textContent = "Pulling latest index.html from GitHub...";
-    window.IgrisNative.quickUpdateUi();
-  });
-  if (rb) rb.addEventListener("click", function() {
-    if (window.IgrisNative && typeof window.IgrisNative.resetUiToBuiltin === "function") {
-      if (st) st.textContent = "Resetting to built-in UI...";
-      window.IgrisNative.resetUiToBuiltin();
-    }
-  });
-})();
-</script>
-<script>
-(function(){
-  if (window.__igrisUpdaterV132) return;
-  window.__igrisUpdaterV132 = true;
+  window.__igrisSmartV133 = true;
 
   function setSt(msg) {
-    const st = document.getElementById("sUpdateStatus");
+    var st = document.getElementById("sUpdateStatus");
     if (st) st.textContent = String(msg || "");
     if (typeof igrisLog === "function") igrisLog("UPDATE", String(msg || ""), "info");
   }
 
+  function getInstalled() {
+    try {
+      if (window.IgrisNative && typeof window.IgrisNative.getBuildNumber === "function") {
+        return Number(window.IgrisNative.getBuildNumber()) || 0;
+      }
+    } catch (_) {}
+    return 0;
+  }
+
   window.onIgrisUpdateStatus = function(msg) {
     setSt(msg);
-    const btn = document.getElementById("sCheckUpdate");
-    if (btn && /up to date|error|failed|popup|allow|build #/i.test(String(msg || ""))) {
-      btn.disabled = false;
-      btn.style.opacity = "1";
+  };
+
+  window.refreshIgrisCiStatus = async function() {
+    var built = getInstalled();
+    try {
+      var r = await fetch("https://api.github.com/repos/lokkking1-beep/igris-android/actions/runs?per_page=1", { cache: "no-store" });
+      if (!r.ok) { setSt("Installed #" + built + " (CI HTTP " + r.status + ")"); return; }
+      var d = await r.json();
+      var run = d && d.workflow_runs && d.workflow_runs[0];
+      if (!run) { setSt("Installed #" + built); return; }
+      var badge = run.status !== "completed" ? "⏳ BUILDING" : (run.conclusion === "success" ? "✅ OK" : "❌ FAILED");
+      setSt("Installed #" + built + " | CI #" + run.run_number + ": " + badge);
+    } catch (e) {
+      setSt("Installed #" + built + " (tap to check)");
     }
   };
 
-  async function refreshCiStatus() {
-    let built = 0;
-    try {
-      if (window.IgrisNative && typeof window.IgrisNative.getBuildNumber === "function") {
-        built = window.IgrisNative.getBuildNumber() || 0;
-      }
-    } catch (_) {}
-    try {
-      const r = await fetch("https://api.github.com/repos/lokkking1-beep/igris-android/actions/runs?per_page=1", { cache: "no-store" });
-      if (!r.ok) { setSt("Installed #" + built + " (CI HTTP " + r.status + ")"); return; }
-      const d = await r.json();
-      const run = d && d.workflow_runs && d.workflow_runs[0];
-      if (!run) { setSt("Installed #" + built); return; }
-      const badge = run.status !== "completed" ? "⏳ BUILDING" : (run.conclusion === "success" ? "✅ SUCCESS" : "❌ " + String(run.conclusion || "FAILED").toUpperCase());
-      setSt("Installed #" + built + " | Latest CI #" + run.run_number + ": " + badge);
-    } catch (e) {
-      setSt("Installed #" + built + " (offline)");
+  window.igrisSmartUpdate = async function() {
+    setSt("Checking GitHub...");
+    var N = window.IgrisNative;
+    if (!N) {
+      setSt("ERR: Android bridge missing.");
+      return;
     }
-  }
+    var built = getInstalled();
+    try {
+      var r = await fetch("https://api.github.com/repos/lokkking1-beep/igris-android/releases/latest", { cache: "no-store" });
+      var latestBuild = 0;
+      if (r.ok) {
+        var rel = await r.json();
+        var text = String((rel && rel.name) || "") + " " + String((rel && rel.tag_name) || "");
+        var nums = text.match(/\d+/g);
+        if (nums && nums.length) latestBuild = Number(nums[nums.length - 1]) || 0;
+      }
 
-  document.addEventListener("click", function(e) {
-    const t = e.target;
-    if (!t || typeof t.closest !== "function") return;
-
-    const btnApk = t.closest("#sCheckUpdate");
-    if (btnApk) {
-      e.preventDefault();
-      if (!window.IgrisNative || typeof window.IgrisNative.checkGitHubUpdate !== "function") {
-        setSt("ERR: checkGitHubUpdate bridge missing — install latest APK.");
+      if (latestBuild > built && typeof N.checkGitHubUpdate === "function") {
+        setSt("New APK #" + latestBuild + " found — downloading...");
+        N.checkGitHubUpdate();
         return;
       }
-      setSt("Connecting to GitHub Releases...");
-      try {
-        window.IgrisNative.checkGitHubUpdate();
-      } catch (err) {
-        setSt("ERR: " + (err && err.message ? err.message : String(err)));
-      }
-      return;
-    }
 
-    const btnUi = t.closest("#sQuickUiUpdate");
-    if (btnUi) {
-      e.preventDefault();
-      if (!window.IgrisNative || typeof window.IgrisNative.quickUpdateUi !== "function") {
-        setSt("ERR: quickUpdateUi missing — pehle v131+ APK install karo.");
+      if (typeof N.quickUpdateUi === "function") {
+        setSt("APK up to date (#" + built + ") — pulling latest UI...");
+        N.quickUpdateUi();
         return;
       }
-      setSt("Pulling latest index.html...");
-      try {
-        window.IgrisNative.quickUpdateUi();
-      } catch (err) {
-        setSt("ERR: " + (err && err.message ? err.message : String(err)));
+
+      if (typeof N.checkGitHubUpdate === "function") {
+        setSt("Checking APK release...");
+        N.checkGitHubUpdate();
+        return;
       }
-      return;
-    }
 
-    const btnReset = t.closest("#sResetUi");
-    if (btnReset) {
-      e.preventDefault();
-      if (window.IgrisNative && typeof window.IgrisNative.resetUiToBuiltin === "function") {
-        setSt("Resetting to built-in UI...");
-        window.IgrisNative.resetUiToBuiltin();
-      }
-      return;
+      setSt("ERR: Updater bridge missing — install latest APK once.");
+    } catch (err) {
+      setSt("ERR: " + (err && err.message ? err.message : String(err)));
     }
+  };
 
-    if (/settings/i.test(t.textContent || "")) {
-      setTimeout(refreshCiStatus, 250);
-    }
-  }, true);
-
-  setTimeout(refreshCiStatus, 1200);
+  setTimeout(function(){ window.refreshIgrisCiStatus(); }, 1000);
 })();
 </script>
 </body>
