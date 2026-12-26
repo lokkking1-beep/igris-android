@@ -4393,7 +4393,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         });
       } else if (tab === "settings") {
         body.innerHTML = `
-            <div id="sVersionBanner" style="margin:0 0 12px;padding:9px 12px;border-radius:10px;border:1px solid rgba(250,204,21,0.45);background:rgba(250,204,21,0.12);color:#fde68a;font-size:12px;font-weight:700;text-align:center;letter-spacing:0.3px;">IGRIS v136${(window.IgrisNative && typeof window.IgrisNative.getBuildNumber === "function" && window.IgrisNative.getBuildNumber() > 0) ? " • Build #" + window.IgrisNative.getBuildNumber() : ""} (${String(location.href).indexOf("live_index.html") !== -1 ? "Live UI" : "Built-in"})</div>
+            <div id="sVersionBanner" style="margin:0 0 12px;padding:9px 12px;border-radius:10px;border:1px solid rgba(250,204,21,0.45);background:rgba(250,204,21,0.12);color:#fde68a;font-size:12px;font-weight:700;text-align:center;letter-spacing:0.3px;">IGRIS v137${(window.IgrisNative && typeof window.IgrisNative.getBuildNumber === "function" && window.IgrisNative.getBuildNumber() > 0) ? " • Build #" + window.IgrisNative.getBuildNumber() : ""} (${String(location.href).indexOf("live_index.html") !== -1 ? "Live UI" : "Built-in"})</div>
           <div class="field"><label>Assistant Name</label><input id="sName" value="${state.assistantName}"></div>
           <div class="field"><label>Wake Word</label><input id="sWake" value="${state.wakeWord}"></div>
           <div class="field"><label>Gemini API Key (Primary, free tier)</label><input id="sGem" type="password" value="${state.geminiKey}" placeholder="AIza..."></div>
@@ -4419,6 +4419,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           <button id="testVoiceBtn" type="button">Test IGRIS Voice & Sound</button>
           <button class="primary" id="sSave">Save Configuration</button>
           <div style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.12);width:100%;">
+            <div id="sUpdateCountBadge" style="margin:0 0 8px;padding:6px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.3);background:rgba(15,23,42,0.55);color:#cbd5e1;font-size:11px;font-weight:700;text-align:center;">Checking available updates...</div>
             <button type="button" id="sSmartUpdate" onclick="window.igrisSmartUpdate && window.igrisSmartUpdate()" style="width:100%;padding:11px 14px;border-radius:10px;border:1px solid rgba(56,189,248,0.55);background:rgba(14,165,233,0.20);color:#e0f2fe;font-weight:700;cursor:pointer;position:relative;z-index:5;">🔄 Update Igris (Smart)</button>
             <div id="sUpdateStatus" style="margin-top:6px;font-size:12px;color:#cbd5e1;text-align:center;min-height:16px;">Ready — tap to check GitHub</div>
           </div>
@@ -8318,6 +8319,85 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
   setInterval(syncFloatingPills, 450);
   document.addEventListener("click", function(){
     setTimeout(syncFloatingPills, 80);
+  }, true);
+})();
+</script>
+<script>
+(function(){
+  if (window.__igrisUpdateCountV137) return;
+  window.__igrisUpdateCountV137 = true;
+
+  var CURRENT_UI_VER = 137;
+  function getInstalledBuild() {
+    try {
+      if (window.IgrisNative && typeof window.IgrisNative.getBuildNumber === "function") {
+        return Number(window.IgrisNative.getBuildNumber()) || 0;
+      }
+    } catch (_) {}
+    return 0;
+  }
+
+  window.refreshIgrisUpdateCount = async function() {
+    var el = document.getElementById("sUpdateCountBadge");
+    if (!el) return;
+    try {
+      var built = getInstalledBuild();
+      var uiRes = await fetch("https://api.github.com/repos/lokkking1-beep/igris-android/commits?path=app/src/main/assets/index.html&per_page=15", { cache: "no-store" });
+      var newUiCount = 0;
+      var maxUiVer = CURRENT_UI_VER;
+      if (uiRes.ok) {
+        var commits = await uiRes.json();
+        if (Array.isArray(commits)) {
+          for (var i = 0; i < commits.length; i++) {
+            var msg = String((commits[i] && commits[i].commit && commits[i].commit.message) || "");
+            var m = msg.match(/\bv(\d+)\b/i);
+            if (m) {
+              var v = Number(m[1]) || 0;
+              if (v > CURRENT_UI_VER) {
+                newUiCount++;
+                if (v > maxUiVer) maxUiVer = v;
+              }
+            }
+          }
+        }
+      }
+
+      var apkAhead = 0;
+      var latestBuild = built;
+      var relRes = await fetch("https://api.github.com/repos/lokkking1-beep/igris-android/releases/latest", { cache: "no-store" });
+      if (relRes.ok) {
+        var rel = await relRes.json();
+        var txt = String((rel && rel.name) || "") + " " + String((rel && rel.tag_name) || "");
+        var nums = txt.match(/\d+/g);
+        if (nums && nums.length) {
+          latestBuild = Number(nums[nums.length - 1]) || built;
+          if (latestBuild > built && built > 0) apkAhead = latestBuild - built;
+        }
+      }
+
+      var total = Math.max(newUiCount, apkAhead);
+      if (total > 0) {
+        el.style.borderColor = "rgba(251,146,60,0.65)";
+        el.style.background = "rgba(234,88,12,0.18)";
+        el.style.color = "#fed7aa";
+        el.textContent = "🟠 " + total + (total === 1 ? " update" : " updates") + " available (v" + maxUiVer + " • Build #" + latestBuild + ")";
+      } else {
+        el.style.borderColor = "rgba(74,222,128,0.45)";
+        el.style.background = "rgba(22,163,74,0.16)";
+        el.style.color = "#bbf7d0";
+        el.textContent = "🟢 Up to date (no new updates)";
+      }
+    } catch (e) {
+      el.textContent = "Check updates (tap button below)";
+    }
+  };
+
+  setTimeout(function(){ window.refreshIgrisUpdateCount(); }, 500);
+  document.addEventListener("click", function(e){
+    var t = e && e.target;
+    if (t && /settings/i.test(t.textContent || "")) {
+      setTimeout(function(){ window.refreshIgrisUpdateCount(); }, 200);
+    }
   }, true);
 })();
 </script>
