@@ -211,6 +211,35 @@ class WakeOrbActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
         statusTv.text = cmd
 
+        // 0. Smart YouTube search ("YouTube par GamerFleet ki video", "YouTube search lofi", etc.)
+        val low = cmd.lowercase(Locale.ROOT)
+        if (low.contains("youtube") || low.contains("यूट्यूब") || low.contains("युटुब")) {
+            val cleaned = low
+                .replace(Regex("(youtube|यूट्यूब|युटुब|open|kholo|khol|chalu|chala|chalao|laga do|lagao|laga|search|karo|dikhao|play|on|per|par|pe|mein|me|ki|ka|ke|video|videos|song|songs|gaana|पर|में|सर्च|करो|लगाओ|लगा|दो|दिखाओ|वीडियो|चलाओ|चला|खोलो|खोल|चालू|की|का|के|ओपन)"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (cleaned.length >= 2) {
+                try {
+                    val enc = java.net.URLEncoder.encode(cleaned, "UTF-8")
+                    val ytUri = android.net.Uri.parse("https://www.youtube.com/results?search_query=$enc")
+                    val ytIntent = Intent(Intent.ACTION_VIEW, ytUri).apply {
+                        setPackage("com.google.android.youtube")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    try {
+                        startActivity(ytIntent)
+                    } catch (_: Exception) {
+                        startActivity(Intent(Intent.ACTION_VIEW, ytUri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                    }
+                    val msg = "YouTube par search: $cleaned"
+                    statusTv.text = msg
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                    handler.postDelayed({ finish() }, 450L)
+                    return
+                } catch (_: Exception) {}
+            }
+        }
+
         // 1. Try instant native reflex right inside Golden Orb (YouTube, Instagram, WhatsApp, etc.)
         val reflex = try { IgrisReflexRouter.tryHandle(this, cmd) } catch (_: Exception) { null }
         if (!reflex.isNullOrBlank()) {
