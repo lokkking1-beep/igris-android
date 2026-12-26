@@ -529,6 +529,142 @@ class WakeOrbActivity : Activity() {
         return out
     }
 
+    @Volatile private var aiRoutedOnce = false
+
+    private fun forwardToMain(cmd: String) {
+        try { logVoiceToBug("ORB_FWD", "Heard=\"$cmd\" -> MainActivity") } catch (_: Exception) {}
+        try {
+            val launch = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra("from_wake_word", true)
+                putExtra("wake_text", cmd)
+            }
+            startActivity(launch)
+        } catch (_: Exception) {}
+        finish()
+    }
+
+    private fun openAppByKey(key: String): Boolean {
+        val pkgs = when (key.lowercase(Locale.ROOT).trim()) {
+            "whatsapp" -> listOf("com.whatsapp", "com.whatsapp.w4b")
+            "instagram" -> listOf("com.instagram.android")
+            "youtube" -> listOf("com.google.android.youtube")
+            "telegram" -> listOf("org.telegram.messenger")
+            "chrome" -> listOf("com.android.chrome")
+            "maps" -> listOf("com.google.android.apps.maps")
+            "settings" -> listOf("com.android.settings")
+            "dialer", "phone" -> return try {
+                startActivity(Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            } catch (_: Exception) { false }
+            else -> emptyList()
+        }
+        for (pkg in pkgs) {
+            val li = packageManager.getLaunchIntentForPackage(pkg)
+            if (li != null) {
+                return try {
+                    li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(li)
+                    true
+                } catch (_: Exception) { false }
+            }
+        }
+        return false
+    }
+
+    private fun aiRouteWithGroq(cmd: String, groqKey: String) {
+        aiRoutedOnce = true
+        statusTv.text = "Soch raha hoon..."
+        Thread {
+            var dispatched = false
+            try {
+                val sysPrompt = "You are an intent router for an Android voice assistant in India (Hindi, Marathi, Hinglish, English). Output ONLY a single JSON object with one action: {\"action\":\"call\",\"target\":\"<contact name or number>\"} OR {\"action\":\"youtube_play\",\"query\":\"<topic/channel>\",\"latest\":true/false} OR {\"action\":\"torch\",\"on\":true/false} OR {\"action\":\"camera\"} OR {\"action\":\"battery\"} OR {\"action\":\"open_app\",\"app\":\"whatsapp|instagram|youtube|telegram|chrome|maps|settings|dialer\"} OR {\"action\":\"forward\"} for general chat, questions, web search, or unclear commands."
+                val payload = org.json.JSONObject().apply {
+                    put("model", "openai/gpt-oss-120b")
+                    put("temperature", 0.0)
+                    put("max_tokens", 120)
+                    put("response_format", org.json.JSONObject().put("type", "json_object"))
+                    put("messages", org.json.JSONArray()
+                        .put(org.json.JSONObject().put("role", "system").put("content", sysPrompt))
+                        .put(org.json.JSONObject().put("role", "user").put("content", cmd))
+                    )
+                }.toString()
+                val conn = (java.net.URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 6000
+                    readTimeout = 8000
+                    setRequestProperty("Authorization", "Bearer $groqKey")
+                    setRequestProperty("Content-Type", "application/json")
+                }
+                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                conn.disconnect()
+                if (code in 200..299) {
+                    val content = org.json.JSONObject(body)
+                        .getJSONArray("choices")
+                        .getJSONObject(0)
+                        .getJSONObject("message")
+                        .getString("content")
+                        .trim()
+                    val obj = org.json.JSONObject(content)
+                    val act = obj.optString("action", "forward").lowercase(Locale.ROOT)
+                    try { logVoiceToBug("ORB_AI", "$cmd -> $content") } catch (_: Exception) {}
+                    when (act) {
+                        "call" -> {
+                            val tgt = obj.optString("target", "").trim()
+                            if (tgt.length >= 2) {
+                                dispatched = true
+                                runOnUiThread { handleSpokenCommand("call $tgt") }
+                            }
+                        }
+                        "youtube_play" -> {
+                            val q = obj.optString("query", "").trim()
+                            val lat = obj.optBoolean("latest", false)
+                            if (q.length >= 2) {
+                                dispatched = true
+                                val rewritten = if (lat) "youtube latest video $q" else "youtube video $q"
+                                runOnUiThread { handleSpokenCommand(rewritten) }
+                            }
+                        }
+                        "torch" -> {
+                            val on = obj.optBoolean("on", true)
+                            dispatched = true
+                            runOnUiThread { handleSpokenCommand(if (on) "torch on" else "torch off") }
+                        }
+                        "camera" -> {
+                            dispatched = true
+                            runOnUiThread { handleSpokenCommand("camera open") }
+                        }
+                        "battery" -> {
+                            dispatched = true
+                            runOnUiThread { handleSpokenCommand("battery") }
+                        }
+                        "open_app" -> {
+                            val app = obj.optString("app", "").trim()
+                            if (app.isNotBlank()) {
+                                dispatched = true
+                                runOnUiThread {
+                                    if (openAppByKey(app)) {
+                                        statusTv.text = "Opening $app..."
+                                        handler.postDelayed({ finish() }, 500L)
+                                    } else {
+                                        forwardToMain(cmd)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+            if (!dispatched) {
+                runOnUiThread { forwardToMain(cmd) }
+            }
+        }.start()
+    }
+
     private fun handleSpokenCommand(cmd: String) {
         handled = true
         stopRecognizer()
@@ -793,17 +929,19 @@ class WakeOrbActivity : Activity() {
             return
         }
 
-        logVoiceToBug("ORB_FWD", "Heard=\"$cmd\" -> MainActivity")
-        // 2. Otherwise forward command directly to MainActivity (no lost speech!)
-        try {
-            val launch = Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                putExtra("from_wake_word", true)
-                putExtra("wake_text", cmd)
+        // 1b. AI JSON Intent Router (handles any natural Hindi/Marathi/Hinglish sentence!)
+        if (!aiRoutedOnce) {
+            val gk = try {
+                getSharedPreferences(IgrisReplyOverlayService.PREFS_KEY, android.content.Context.MODE_PRIVATE)
+                    .getString(IgrisReplyOverlayService.KEY_GROQ, "")?.trim().orEmpty()
+            } catch (_: Exception) { "" }
+            if (gk.startsWith("gsk_") && gk.length >= 25) {
+                aiRouteWithGroq(cmd, gk)
+                return
             }
-            startActivity(launch)
-        } catch (_: Exception) {}
-        finish()
+        }
+        // 2. Otherwise forward command directly to MainActivity (no lost speech!)
+        forwardToMain(cmd)
     }
 
     private fun openMainAndFinish(forwardCmd: String?) {
