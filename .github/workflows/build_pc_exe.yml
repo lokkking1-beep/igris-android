@@ -1,0 +1,20 @@
+name: Build IGRIS Portable PC EXE
+on:
+  push:
+    branches: [main]
+    paths: ["pc/igris_pc.py", ".github/workflows/build_pc_exe.yml"]
+  workflow_dispatch:
+jobs:
+  build-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install pyinstaller
+      - run: pyinstaller --onefile --noconfirm --name igris_pc pc/igris_pc.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: igris_pc_windows_exe
+          path: dist/igris_pc.exe
