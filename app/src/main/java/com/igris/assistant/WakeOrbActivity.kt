@@ -6,37 +6,35 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
-import android.media.AudioFormat
 import android.media.AudioManager
-import android.media.AudioRecord
-import android.media.MediaRecorder
 import android.media.ToneGenerator
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import kotlin.math.abs
+import android.widget.Toast
+import java.util.Locale
 
 class WakeOrbActivity : Activity() {
-
     private lateinit var orbView: GoldenOrbView
-    private lateinit var labelView: TextView
+    private lateinit var statusTv: TextView
     private val handler = Handler(Looper.getMainLooper())
-    private var audioThread: Thread? = null
-    @Volatile private var running = false
-    private var launchedMain = false
-    private var wakeText = "igris"
+    private var speechRec: SpeechRecognizer? = null
+    private var handled = false
+    private var wakeText: String = "arise"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        wakeText = intent?.getStringExtra("wake_text") ?: "igris"
 
-        // Allow showing over lock screen & turning screen on
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -44,14 +42,16 @@ class WakeOrbActivity : Activity() {
             @Suppress("DEPRECATION")
             window.addFlags(
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
             )
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        wakeText = intent?.getStringExtra("wake_text") ?: "arise"
 
         val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.argb(232, 3, 8, 16))
-            setOnClickListener { openMainAndFinish() }
+            setBackgroundColor(Color.parseColor("#05070E"))
+            setOnClickListener { openMainAndFinish(null) }
         }
 
         val col = LinearLayout(this).apply {
@@ -60,114 +60,198 @@ class WakeOrbActivity : Activity() {
         }
 
         orbView = GoldenOrbView(this)
-        val orbParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            0,
-            1f
-        )
-        col.addView(orbView, orbParams)
+        val orbSize = (resources.displayMetrics.widthPixels * 0.78f).toInt()
+        col.addView(orbView, LinearLayout.LayoutParams(orbSize, orbSize))
 
-        labelView = TextView(this).apply {
+        val titleTv = TextView(this).apply {
             text = "IGRIS · ARISE"
-            setTextColor(Color.argb(235, 255, 213, 79))
-            textSize = 15f
-            typeface = Typeface.MONOSPACE
-            letterSpacing = 0.25f
+            setTextColor(Color.parseColor("#FDE68A"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.18f
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 120)
         }
-        col.addView(labelView)
-        root.addView(col)
+        col.addView(titleTv, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = 20 })
+
+        statusTv = TextView(this).apply {
+            text = "Listening... bolo boss"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            gravity = Gravity.CENTER
+        }
+        col.addView(statusTv, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = 10 })
+
+        root.addView(col, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
         setContentView(root)
 
-        playExistingWakeTone()
-        startVoiceMeter()
-
-        handler.postDelayed({ openMainAndFinish() }, 5500L)
+        playWakeBeep()
+        // Short delay so wake beep doesn't pollute mic input
+        handler.postDelayed({ startOrbListening() }, 240L)
+        // Safety timeout so orb never hangs forever
+        handler.postDelayed({
+            if (!handled) openMainAndFinish(null)
+        }, 12000L)
     }
 
-    private fun playExistingWakeTone() {
+    private fun playWakeBeep() {
         try {
             val tg = ToneGenerator(AudioManager.STREAM_MUSIC, 100)
-            tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 180)
-            handler.postDelayed({ try { tg.release() } catch (_: Exception) {} }, 400L)
+            tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 160)
+            handler.postDelayed({ try { tg.release() } catch (_: Exception) {} }, 250L)
         } catch (_: Exception) {}
     }
 
-    private fun startVoiceMeter() {
+    private fun startOrbListening() {
+        if (handled) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
         ) {
+            statusTv.text = "Mic permission missing"
+            openMainAndFinish(null)
             return
         }
-        running = true
-        audioThread = Thread {
-            var recorder: AudioRecord? = null
-            try {
-                val sampleRate = 16000
-                val minBuf = AudioRecord.getMinBufferSize(
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT
-                )
-                if (minBuf <= 0) return@Thread
-                recorder = AudioRecord(
-                    MediaRecorder.AudioSource.MIC,
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    minBuf
-                )
-                val buf = ShortArray(minBuf)
-                recorder.startRecording()
-                while (running) {
-                    val read = recorder.read(buf, 0, buf.size)
-                    if (read > 0) {
-                        var sum = 0.0
-                        for (i in 0 until read) sum += abs(buf[i].toDouble())
-                        val avg = (sum / read) / 6500.0
-                        val amp = avg.toFloat().coerceIn(0.05f, 1f)
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            openMainAndFinish(null)
+            return
+        }
+        try {
+            stopRecognizer()
+            speechRec = SpeechRecognizer.createSpeechRecognizer(this).apply {
+                setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        runOnUiThread {
+                            statusTv.text = "Sun raha hoon boss..."
+                            orbView.setAmplitude(0.25f)
+                        }
+                    }
+
+                    override fun onBeginningOfSpeech() {
+                        runOnUiThread { orbView.setAmplitude(0.55f) }
+                    }
+
+                    override fun onRmsChanged(rmsdB: Float) {
+                        val amp = ((rmsdB + 2f) / 10f).coerceIn(0.08f, 1.0f)
                         runOnUiThread { orbView.setAmplitude(amp) }
                     }
-                }
-            } catch (_: Exception) {
-            } finally {
-                try { recorder?.stop() } catch (_: Exception) {}
-                try { recorder?.release() } catch (_: Exception) {}
+
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+
+                    override fun onEndOfSpeech() {
+                        runOnUiThread { statusTv.text = "Samajh raha hoon..." }
+                    }
+
+                    override fun onError(error: Int) {
+                        if (handled) return
+                        runOnUiThread {
+                            statusTv.text = "Opening IGRIS..."
+                            openMainAndFinish(null)
+                        }
+                    }
+
+                    override fun onResults(results: Bundle?) {
+                        if (handled) return
+                        val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        val cmd = matches?.firstOrNull()?.trim().orEmpty()
+                        if (cmd.isBlank()) {
+                            openMainAndFinish(null)
+                            return
+                        }
+                        handleSpokenCommand(cmd)
+                    }
+
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val pTxt = partialResults
+                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()
+                        if (!pTxt.isNullOrBlank()) {
+                            runOnUiThread { statusTv.text = pTxt }
+                        }
+                    }
+
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
             }
+
+            val ri = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN")
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
+            }
+            speechRec?.startListening(ri)
+        } catch (_: Exception) {
+            openMainAndFinish(null)
         }
-        audioThread?.start()
     }
 
-    private fun openMainAndFinish() {
-        if (launchedMain) return
-        launchedMain = true
-        stopMeter()
+    private fun handleSpokenCommand(cmd: String) {
+        handled = true
+        stopRecognizer()
         handler.removeCallbacksAndMessages(null)
+        statusTv.text = cmd
+
+        // 1. Try instant native reflex right inside Golden Orb (YouTube, Instagram, WhatsApp, etc.)
+        val reflex = try { IgrisReflexRouter.tryHandle(this, cmd) } catch (_: Exception) { null }
+        if (!reflex.isNullOrBlank()) {
+            statusTv.text = reflex
+            Toast.makeText(this, reflex, Toast.LENGTH_SHORT).show()
+            handler.postDelayed({ finish() }, 450L)
+            return
+        }
+
+        // 2. Otherwise forward command directly to MainActivity (no lost speech!)
         try {
             val launch = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 putExtra("from_wake_word", true)
-                putExtra("wake_text", wakeText)
+                putExtra("wake_text", cmd)
             }
             startActivity(launch)
         } catch (_: Exception) {}
         finish()
     }
 
-    private fun stopMeter() {
-        running = false
-        try { audioThread?.interrupt() } catch (_: Exception) {}
-        audioThread = null
+    private fun openMainAndFinish(forwardCmd: String?) {
+        if (handled) return
+        handled = true
+        stopRecognizer()
+        handler.removeCallbacksAndMessages(null)
+        try {
+            val launch = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra("from_wake_word", true)
+                putExtra("wake_text", forwardCmd ?: wakeText)
+            }
+            startActivity(launch)
+        } catch (_: Exception) {}
+        finish()
+    }
+
+    private fun stopRecognizer() {
+        try { speechRec?.cancel() } catch (_: Exception) {}
+        try { speechRec?.destroy() } catch (_: Exception) {}
+        speechRec = null
     }
 
     override fun onPause() {
+        stopRecognizer()
         super.onPause()
-        stopMeter()
     }
 
     override fun onDestroy() {
-        stopMeter()
+        stopRecognizer()
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
