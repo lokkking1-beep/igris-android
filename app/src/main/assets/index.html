@@ -4434,7 +4434,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         });
       } else if (tab === "settings") {
         body.innerHTML = `
-            <div id="sVersionBanner" style="margin:0 0 12px;padding:9px 12px;border-radius:10px;border:1px solid rgba(250,204,21,0.45);background:rgba(250,204,21,0.12);color:#fde68a;font-size:12px;font-weight:700;text-align:center;letter-spacing:0.3px;">IGRIS v137${(window.IgrisNative && typeof window.IgrisNative.getBuildNumber === "function" && window.IgrisNative.getBuildNumber() > 0) ? " • Build #" + window.IgrisNative.getBuildNumber() : ""} (${String(location.href).indexOf("live_index.html") !== -1 ? "Live UI" : "Built-in"})</div>
+            <div id="sVersionBanner" style="margin:0 0 12px;padding:9px 12px;border-radius:10px;border:1px solid rgba(250,204,21,0.45);background:rgba(250,204,21,0.12);color:#fde68a;font-size:12px;font-weight:700;text-align:center;letter-spacing:0.3px;">IGRIS v153${(window.IgrisNative && typeof window.IgrisNative.getBuildNumber === "function" && window.IgrisNative.getBuildNumber() > 0) ? " • Build #" + window.IgrisNative.getBuildNumber() : ""} (${String(location.href).indexOf("live_index.html") !== -1 ? "Live UI" : "Built-in"})</div>
           <div class="field"><label>Assistant Name</label><input id="sName" value="${state.assistantName}"></div>
           <div class="field"><label>Wake Word</label><input id="sWake" value="${state.wakeWord}"></div>
           <div class="field"><label>Gemini API Key (Primary, free tier)</label><input id="sGem" type="password" value="${state.geminiKey}" placeholder="AIza..."></div>
@@ -8470,5 +8470,28 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
   }, true);
 })();
 </script>
+<script>(function(){
+if(window.__igrisV153)return;window.__igrisV153=1;
+document.addEventListener("click",function(e){
+var b=e.target&&e.target.closest?e.target.closest("button"):null;
+if(b&&(b.textContent||"").indexOf("Update Igris")>=0){
+try{Object.keys(localStorage).forEach(function(k){if(k.indexOf("igris_gh_c_")===0)localStorage.removeItem(k);});}catch(_){}
+}},true);
+var tags=["Hub","Key","Weather","Dr. Bug","Core","@cyber"],last=null;
+function sync(){
+var v=document.getElementById("sVersionBanner");
+var open=!!(v&&v.getBoundingClientRect().height>8);
+if(open===last)return;last=open;
+var els=document.querySelectorAll("button,div");
+for(var i=0;i<els.length;i++){
+var e=els[i],t=(e.textContent||"").trim();
+if(e.children.length>2||t.length>16)continue;
+if(getComputedStyle(e).position!=="fixed")continue;
+if(tags.some(function(x){return t.indexOf(x)>=0;})){
+e.style.visibility=open?"hidden":"visible";
+e.style.pointerEvents=open?"none":"auto";
+}}}
+setInterval(sync,250);
+})();</script>
 </body>
 </html>
