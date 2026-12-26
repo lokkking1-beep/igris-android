@@ -212,6 +212,104 @@ class WakeOrbActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
         statusTv.text = cmd
 
+        // 0a. Smart Voice Call (contact name ya phone number)
+        val lowCall = cmd.lowercase(Locale.ROOT)
+        val isCallCmd = !lowCall.contains("youtube") && !lowCall.contains("video") && !lowCall.contains("whatsapp") && (
+            Regex("\\b(call|dial)\\b").containsMatchIn(lowCall) ||
+            lowCall.contains("phone lagao") || lowCall.contains("phone karo") || lowCall.contains("phone mila") ||
+            lowCall.contains("कॉल") || lowCall.contains("फोन लगाओ") || lowCall.contains("फोन करो") || lowCall.contains("फोन मिला")
+        )
+        if (isCallCmd) {
+            val digits = cmd.replace(Regex("[^0-9+]"), "")
+            var targetNum: String? = if (digits.count { it.isDigit() } >= 7) digits else null
+            var targetLabel = targetNum ?: ""
+            val nameQuery = (" " + lowCall + " ")
+                .replace(Regex("\\b(call|dial|phone|lagao|laga|karo|kar|do|de|mila|milao|ko|please|pls|bhai|yaar|now|abhi|ek|zara|jara|to|the|my|me)\\b"), " ")
+                .replace(Regex("(?<=\\s)(कॉल|फोन|लगाओ|लगा|करो|कर|दो|दे|मिलाओ|मिला|को|जरा|ज़रा|अभी|एक)(?=\\s)"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (targetNum == null && nameQuery.length >= 2) {
+                val hasContacts = androidx.core.content.ContextCompat.checkSelfPermission(
+                    this, android.Manifest.permission.READ_CONTACTS
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (!hasContacts) {
+                    statusTv.text = "Contacts permission Allow karo!"
+                    try {
+                        val sp = getSharedPreferences("igris_voice_log", android.content.Context.MODE_PRIVATE)
+                        val prev = sp.getString("log", "") ?: ""
+                        val lines = (prev.split("\n").filter { it.isNotBlank() } + "ORB_CALL_PERM_DENIED | $cmd").takeLast(40)
+                        sp.edit().putString("log", lines.joinToString("\n")).apply()
+                    } catch (_: Exception) {}
+                    handler.postDelayed({ finish() }, 1600L)
+                    return
+                }
+                try {
+                    val proj = arrayOf(
+                        android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                        android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
+                    )
+                    val cur = contentResolver.query(
+                        android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                        proj, null, null, null
+                    )
+                    cur?.use { c ->
+                        val qTokens = nameQuery.split(" ").filter { it.length >= 2 }
+                        var bestScore = 0
+                        while (c.moveToNext()) {
+                            val dn = (c.getString(0) ?: "").trim()
+                            val num = (c.getString(1) ?: "").replace(Regex("[^0-9+]"), "")
+                            if (dn.isEmpty() || num.length < 7) continue
+                            val dl = dn.lowercase(Locale.ROOT)
+                            val score = when {
+                                dl == nameQuery -> 100
+                                dl.contains(nameQuery) -> 80
+                                qTokens.isNotEmpty() && qTokens.all { dl.contains(it) } -> 60
+                                qTokens.any { dl.contains(it) } -> 30
+                                else -> 0
+                            }
+                            if (score > bestScore) {
+                                bestScore = score
+                                targetNum = num
+                                targetLabel = dn
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+            if (!targetNum.isNullOrBlank()) {
+                val hasCallPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+                    this, android.Manifest.permission.CALL_PHONE
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                val action = if (hasCallPerm) Intent.ACTION_CALL else Intent.ACTION_DIAL
+                val callIntent = Intent(action, android.net.Uri.parse("tel:$targetNum")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                try {
+                    startActivity(callIntent)
+                    statusTv.text = "Calling $targetLabel..."
+                    val sp = getSharedPreferences("igris_voice_log", android.content.Context.MODE_PRIVATE)
+                    val prev = sp.getString("log", "") ?: ""
+                    val tag = if (hasCallPerm) "ORB_CALL" else "ORB_DIAL"
+                    val lines = (prev.split("\n").filter { it.isNotBlank() } + "$tag | $targetLabel ($targetNum)").takeLast(40)
+                    sp.edit().putString("log", lines.joinToString("\n")).apply()
+                } catch (e: Exception) {
+                    statusTv.text = "Call failed: ${e.message}"
+                }
+                handler.postDelayed({ finish() }, 600L)
+                return
+            } else if (nameQuery.length >= 2) {
+                statusTv.text = "Contact nahi mila: $nameQuery"
+                try {
+                    val sp = getSharedPreferences("igris_voice_log", android.content.Context.MODE_PRIVATE)
+                    val prev = sp.getString("log", "") ?: ""
+                    val lines = (prev.split("\n").filter { it.isNotBlank() } + "ORB_CALL_MISS | $nameQuery").takeLast(40)
+                    sp.edit().putString("log", lines.joinToString("\n")).apply()
+                } catch (_: Exception) {}
+                handler.postDelayed({ finish() }, 1600L)
+                return
+            }
+        }
+
         // 0. Smart YouTube search ("YouTube par GamerFleet ki video", "YouTube search lofi", etc.)
         val low = cmd.lowercase(Locale.ROOT)
         if (low.contains("youtube") || low.contains("यूट्यूब") || low.contains("युटुब") || low.contains("ki video") || low.contains("video lagao") || low.contains("video dikhao") || low.contains("video chalao") || low.contains("video chalu") || low.contains("latest video") || low.contains("letest video") || low.contains("lest video") || low.contains("video latest") || low.contains("video letest") || low.contains("video lest") || low.contains("new video") || low.contains("nayi video") || low.contains("naya video") || low.contains("last video") || low.contains("song lagao") || low.contains("gaana") || low.contains("लेटेस्ट") || low.contains("नई वीडियो")) {
