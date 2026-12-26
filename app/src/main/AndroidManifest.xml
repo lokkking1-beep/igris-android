@@ -125,5 +125,13 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/igris_file_paths" />
         </provider>
+            <service
+            android:name=".IgrisNotifListener"
+            android:exported="false"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

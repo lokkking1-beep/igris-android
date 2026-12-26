@@ -698,6 +698,30 @@ class WakeOrbActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
         statusTv.text = cmd
         val normCmd = normalizeVoiceCmd(cmd)
+        // 00e. Notification Reader ("koi naya message aaya hai kya?")
+        if (normCmd.contains("notification") || normCmd.contains("naya message") || normCmd.contains("message aaya") || normCmd.contains("unread") || normCmd.contains("message check") || normCmd.contains("नवीन मेसेज") || normCmd.contains("नया मैसेज")) {
+            if (!IgrisNotifListener.hasAccess(this)) {
+                statusTv.text = "Notification access ON karo"
+                try { speakOrb("Notification access allow kar do") } catch (_: Exception) {}
+                try { startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+                handler.postDelayed({ finish() }, 900L)
+                return
+            }
+            val items = IgrisNotifListener.getSummary(3)
+            if (items.isEmpty()) {
+                statusTv.text = "Koi naya message nahi hai"
+                try { speakOrb("Abhi koi naya message nahi hai") } catch (_: Exception) {}
+                handler.postDelayed({ finish() }, 1800L)
+            } else {
+                val msg = items.joinToString("\n")
+                statusTv.text = msg
+                try { speakOrb(items.joinToString(". ")) } catch (_: Exception) {}
+                try { logVoiceToBug("ORB_NOTIF", "${items.size} read") } catch (_: Exception) {}
+                handler.postDelayed({ finish() }, 4500L)
+            }
+            return
+        }
+
         // 00d. Instant Maps Navigation, Google Search & Offline App Open
         if (normCmd.contains("ka rasta") || normCmd.contains("maps par") || normCmd.contains("map par") || normCmd.contains("navigate to")) {
             val q = normCmd
