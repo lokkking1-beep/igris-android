@@ -112,6 +112,168 @@ class WakeOrbActivity : Activity() {
         } catch (_: Exception) {}
     }
 
+    @Volatile private var skipWhisperOnce = false
+    @Volatile private var whisperCancelled = false
+
+    private fun startWhisperListening(groqKey: String) {
+        if (handled) return
+        whisperCancelled = false
+        statusTv.text = "Listening (Whisper)..."
+        val appCtx = applicationContext
+        Thread {
+            var recorder: android.media.AudioRecord? = null
+            var fallbackReason = ""
+            try {
+                val sampleRate = 16000
+                val channel = android.media.AudioFormat.CHANNEL_IN_MONO
+                val encoding = android.media.AudioFormat.ENCODING_PCM_16BIT
+                val minBuf = android.media.AudioRecord.getMinBufferSize(sampleRate, channel, encoding)
+                val bufSize = maxOf(minBuf * 2, sampleRate)
+                recorder = android.media.AudioRecord(
+                    android.media.MediaRecorder.AudioSource.MIC,
+                    sampleRate, channel, encoding, bufSize
+                )
+                if (recorder.state != android.media.AudioRecord.STATE_INITIALIZED) {
+                    throw RuntimeException("AudioRecord init failed")
+                }
+                val pcmOut = java.io.ByteArrayOutputStream()
+                val readBuf = ShortArray(1600) // 100ms chunks at 16kHz
+                recorder.startRecording()
+
+                val startMs = System.currentTimeMillis()
+                var speechStarted = false
+                var lastVoiceMs = startMs
+                val threshold = 650.0
+
+                while (!whisperCancelled && !handled) {
+                    val n = recorder.read(readBuf, 0, readBuf.size)
+                    if (n <= 0) continue
+                    var sumSq = 0.0
+                    for (i in 0 until n) {
+                        val v = readBuf[i].toDouble()
+                        sumSq += v * v
+                    }
+                    val rms = kotlin.math.sqrt(sumSq / n)
+                    val bb = java.nio.ByteBuffer.allocate(n * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    for (i in 0 until n) bb.putShort(readBuf[i])
+                    pcmOut.write(bb.array())
+
+                    val now = System.currentTimeMillis()
+                    if (rms >= threshold) {
+                        speechStarted = true
+                        lastVoiceMs = now
+                    }
+                    if (!speechStarted && now - startMs > 3200L) {
+                        break
+                    }
+                    if (speechStarted && now - lastVoiceMs > 1100L) {
+                        break
+                    }
+                    if (now - startMs > 6000L) {
+                        break
+                    }
+                }
+                try { recorder.stop() } catch (_: Exception) {}
+                try { recorder.release() } catch (_: Exception) {}
+                recorder = null
+
+                if (whisperCancelled || handled) return@Thread
+                val pcm = pcmOut.toByteArray()
+                if (!speechStarted || pcm.size < 6400) {
+                    fallbackReason = "no_speech"
+                } else {
+                    runOnUiThread { if (!handled) statusTv.text = "Samajh raha hoon..." }
+                    val wav = java.io.ByteArrayOutputStream(44 + pcm.size)
+                    val totalDataLen = pcm.size + 36
+                    val byteRate = sampleRate * 2
+                    val hdr = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    hdr.put("RIFF".toByteArray(Charsets.US_ASCII))
+                    hdr.putInt(totalDataLen)
+                    hdr.put("WAVE".toByteArray(Charsets.US_ASCII))
+                    hdr.put("fmt ".toByteArray(Charsets.US_ASCII))
+                    hdr.putInt(16)
+                    hdr.putShort(1.toShort())
+                    hdr.putShort(1.toShort())
+                    hdr.putInt(sampleRate)
+                    hdr.putInt(byteRate)
+                    hdr.putShort(2.toShort())
+                    hdr.putShort(16.toShort())
+                    hdr.put("data".toByteArray(Charsets.US_ASCII))
+                    hdr.putInt(pcm.size)
+                    wav.write(hdr.array())
+                    wav.write(pcm)
+                    val wavBytes = wav.toByteArray()
+
+                    val boundary = "----IgrisWhisper${System.currentTimeMillis()}"
+                    val conn = (java.net.URL("https://api.groq.com/openai/v1/audio/transcriptions").openConnection() as java.net.HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        doOutput = true
+                        connectTimeout = 8000
+                        readTimeout = 12000
+                        setRequestProperty("Authorization", "Bearer $groqKey")
+                        setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+                    }
+                    java.io.DataOutputStream(conn.outputStream).use { dos ->
+                        fun writeField(name: String, value: String) {
+                            dos.writeBytes("--$boundary\r\n")
+                            dos.writeBytes("Content-Disposition: form-data; name=\"$name\"\r\n\r\n")
+                            dos.write(value.toByteArray(Charsets.UTF_8))
+                            dos.writeBytes("\r\n")
+                        }
+                        writeField("model", "whisper-large-v3")
+                        writeField("prompt", "Igris, Pappa, Mummy, Aai, Baba, GamerFleet, YouTube, WhatsApp, Instagram, camera, torch, battery, latest video, call karo, phone lav, ughda, batti jalao.")
+                        dos.writeBytes("--$boundary\r\n")
+                        dos.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"cmd.wav\"\r\n")
+                        dos.writeBytes("Content-Type: audio/wav\r\n\r\n")
+                        dos.write(wavBytes)
+                        dos.writeBytes("\r\n--$boundary--\r\n")
+                        dos.flush()
+                    }
+                    val code = conn.responseCode
+                    val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                        ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                    conn.disconnect()
+                    if (code in 200..299) {
+                        val txt = org.json.JSONObject(body).optString("text", "").trim()
+                        if (txt.isNotBlank()) {
+                            try {
+                                val sp = appCtx.getSharedPreferences("igris_voice_log", android.content.Context.MODE_PRIVATE)
+                                val prev = sp.getString("log", "") ?: ""
+                                val lines = (prev.split("\n").filter { it.isNotBlank() } + "ORB_WHISPER | $txt").takeLast(40)
+                                sp.edit().putString("log", lines.joinToString("\n")).apply()
+                            } catch (_: Exception) {}
+                            runOnUiThread { if (!handled) handleSpokenCommand(txt) }
+                            return@Thread
+                        } else {
+                            fallbackReason = "empty_text"
+                        }
+                    } else {
+                        fallbackReason = "http_$code"
+                    }
+                }
+            } catch (e: Exception) {
+                fallbackReason = e.javaClass.simpleName
+            } finally {
+                try { recorder?.stop() } catch (_: Exception) {}
+                try { recorder?.release() } catch (_: Exception) {}
+            }
+            if (!whisperCancelled && !handled) {
+                try {
+                    val sp = appCtx.getSharedPreferences("igris_voice_log", android.content.Context.MODE_PRIVATE)
+                    val prev = sp.getString("log", "") ?: ""
+                    val lines = (prev.split("\n").filter { it.isNotBlank() } + "ORB_WHISPER_FB | $fallbackReason").takeLast(40)
+                    sp.edit().putString("log", lines.joinToString("\n")).apply()
+                } catch (_: Exception) {}
+                runOnUiThread {
+                    if (!handled) {
+                        skipWhisperOnce = true
+                        startOrbListening()
+                    }
+                }
+            }
+        }.start()
+    }
+
     private fun startOrbListening() {
         if (handled) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
@@ -121,6 +283,17 @@ class WakeOrbActivity : Activity() {
             openMainAndFinish(null)
             return
         }
+        if (!skipWhisperOnce) {
+            val gk = try {
+                getSharedPreferences(IgrisReplyOverlayService.PREFS_KEY, android.content.Context.MODE_PRIVATE)
+                    .getString(IgrisReplyOverlayService.KEY_GROQ, "")?.trim().orEmpty()
+            } catch (_: Exception) { "" }
+            if (gk.startsWith("gsk_") && gk.length >= 25) {
+                startWhisperListening(gk)
+                return
+            }
+        }
+        skipWhisperOnce = false
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             openMainAndFinish(null)
             return
@@ -662,6 +835,7 @@ class WakeOrbActivity : Activity() {
     }
 
     private fun stopRecognizer() {
+        whisperCancelled = true
         try { speechRec?.cancel() } catch (_: Exception) {}
         try { speechRec?.destroy() } catch (_: Exception) {}
         speechRec = null
