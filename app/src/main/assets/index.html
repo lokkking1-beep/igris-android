@@ -1069,6 +1069,47 @@
   <div class="toast" id="toast"></div>
 
   <script>
+(function(){
+  if (!window.fetch || window.__igrisGhCache) return;
+  window.__igrisGhCache = true;
+  var origFetch = window.fetch.bind(window);
+  var TTL = 10 * 60 * 1000;
+  window.fetch = function(input, init) {
+    var url = typeof input === "string" ? input : (input && input.url) || "";
+    var method = (init && init.method ? String(init.method) : "GET").toUpperCase();
+    if (method !== "GET" || url.indexOf("https://api.github.com/") !== 0) {
+      return origFetch(input, init);
+    }
+    var key = "igris_gh_c_" + url;
+    var cached = null;
+    try {
+      var raw = localStorage.getItem(key);
+      if (raw) cached = JSON.parse(raw);
+    } catch (e) {}
+    if (cached && (Date.now() - cached.t) < TTL) {
+      return Promise.resolve(new Response(cached.b, { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+    return origFetch(input, init).then(function(res) {
+      if (res.ok) {
+        return res.clone().text().then(function(txt) {
+          try { localStorage.setItem(key, JSON.stringify({ t: Date.now(), b: txt })); } catch (e) {}
+          return res;
+        });
+      }
+      if (res.status === 403 && cached && cached.b) {
+        return new Response(cached.b, { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return res;
+    }).catch(function(err) {
+      if (cached && cached.b) {
+        return new Response(cached.b, { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      throw err;
+    });
+  };
+})();
+</script>
+<script>
     window.addEventListener("error", function (ev) {
       try {
         var bar = document.getElementById("igrisErrBar");

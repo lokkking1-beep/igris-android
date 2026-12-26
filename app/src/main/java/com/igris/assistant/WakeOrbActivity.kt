@@ -271,6 +271,91 @@ class WakeOrbActivity : Activity() {
         return t
     }
 
+    private fun phoneticNorm(raw: String): String {
+        var t = raw.lowercase(Locale.ROOT)
+            .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val parts = t.split(" ").map { w ->
+            when {
+                w.length > 5 && w.endsWith("nna") -> w.dropLast(3)
+                w.length > 5 && w.endsWith("anna") -> w.dropLast(2)
+                w.length > 4 && (w.endsWith("laa") || w.endsWith("cha")) -> w.dropLast(3)
+                w.length > 4 && (w.endsWith("la") || w.endsWith("na") || w.endsWith("ji")) -> w.dropLast(2)
+                else -> w
+            }
+        }
+        t = parts.joinToString(" ")
+        t = t.replace("aa", "a")
+            .replace("ee", "i")
+            .replace("oo", "u")
+            .replace("ph", "f")
+            .replace("bh", "b")
+            .replace("dh", "d")
+            .replace("th", "t")
+            .replace("gh", "g")
+            .replace("kh", "k")
+            .replace("sh", "s")
+            .replace("w", "v")
+            .replace("z", "j")
+            .replace(Regex("([a-z])\\1+"), "$1")
+        return t.trim()
+    }
+
+    private fun editDist(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        var prev = IntArray(b.length + 1) { it }
+        var curr = IntArray(b.length + 1)
+        for (i in a.indices) {
+            curr[0] = i + 1
+            for (j in b.indices) {
+                val cost = if (a[i] == b[j]) 0 else 1
+                curr[j + 1] = minOf(curr[j] + 1, prev[j + 1] + 1, prev[j] + cost)
+            }
+            val tmp = prev; prev = curr; curr = tmp
+        }
+        return prev[b.length]
+    }
+
+    private fun contactAliases(raw: String): Set<String> {
+        val q = raw.lowercase(Locale.ROOT).trim()
+        val qp = phoneticNorm(q)
+        val groups = listOf(
+            listOf("papa", "pappa", "baba", "dad", "daddy", "father", "pitaji", "pita", "appa", "abba", "abbu", "पापा", "पप्पा", "बाबा", "डॅड", "पिताजी", "आप्पा", "अब्बा"),
+            listOf("mummy", "mummi", "mom", "mum", "maa", "ma", "mataji", "mata", "aai", "ai", "amma", "ammi", "मम्मी", "ममी", "आई", "माँ", "मां", "अम्मा", "अम्मी"),
+            listOf("bhai", "bhau", "bhaiya", "bhayya", "dada", "bro", "brother", "anna", "भाई", "भाऊ", "भैया", "दादा"),
+            listOf("didi", "tai", "behen", "bahan", "bahin", "sis", "sister", "di", "दीदी", "ताई", "बहन", "बहीण"),
+            listOf("kaka", "chacha", "uncle", "काका", "चाचा"),
+            listOf("kaki", "chachi", "aunty", "aunt", "काकी", "चाची"),
+            listOf("mama", "मामा"),
+            listOf("mami", "मामी"),
+            listOf("mavshi", "mausi", "masi", "मावशी", "मौसी", "मासी"),
+            listOf("atya", "bua", "foi", "आत्या", "बुआ"),
+            listOf("ajoba", "dadaji", "grandpa", "आजोबा", "दादाजी"),
+            listOf("aji", "aaji", "dadi", "dadiji", "grandma", "आजी", "दादी", "दादीजी"),
+            listOf("nana", "nanaji", "नाना", "नानाजी"),
+            listOf("nani", "naniji", "नानी", "नानीजी"),
+            listOf("wife", "biwi", "bayko", "बायको", "बीवी"),
+            listOf("ghar", "home", "house", "घर"),
+            listOf("dost", "friend", "mitra", "दोस्त", "मित्र"),
+            listOf("boss", "sir", "saheb", "sahab", "सर", "साहेब"),
+            listOf("bhabhi", "vahini", "वहनी", "भाभी"),
+            listOf("jiju", "bhauji", "mevna", "जीजू", "भाऊजी"),
+            listOf("office", "kaam", "work", "ऑफिस", "काम"),
+            listOf("dukaan", "dokan", "shop", "store", "दुकान"),
+            listOf("doctor", "dr", "dawakhana", "hospital", "डॉक्टर", "दवाखाना"),
+            listOf("fufa", "fufi", "mausa", "kaku", "काकू", "फूफा", "फूफी")
+        )
+        val out = linkedSetOf(q)
+        if (qp.isNotBlank()) out.add(qp)
+        for (g in groups) {
+            if (g.any { it == q || phoneticNorm(it) == qp }) out.addAll(g)
+        }
+        return out
+    }
+
     private fun handleSpokenCommand(cmd: String) {
         handled = true
         stopRecognizer()
@@ -325,20 +410,23 @@ class WakeOrbActivity : Activity() {
             return
         }
 
-        // 0a. Smart Voice Call (contact name ya phone number)
+        // 0a. Smart Voice Call (Hindi + Marathi + English + Fuzzy Match)
         val lowCall = normCmd
         val isCallCmd = !lowCall.contains("youtube") && !lowCall.contains("video") && !lowCall.contains("whatsapp") && (
             Regex("\\b(call|dial)\\b").containsMatchIn(lowCall) ||
             lowCall.contains("phone lagao") || lowCall.contains("phone karo") || lowCall.contains("phone mila") ||
-            lowCall.contains("कॉल") || lowCall.contains("फोन लगाओ") || lowCall.contains("फोन करो") || lowCall.contains("फोन मिला")
+            lowCall.contains("phone lav") || lowCall.contains("phone lava") || lowCall.contains("call kara") ||
+            lowCall.contains("कॉल") || lowCall.contains("फोन लगाओ") || lowCall.contains("फोन करो") ||
+            lowCall.contains("फोन मिला") || lowCall.contains("फोन लाव") || lowCall.contains("फोन लावा") ||
+            lowCall.contains("कॉल करा") || lowCall.contains("कॉल लाव") || lowCall.contains("कॉल लावा")
         )
         if (isCallCmd) {
             val digits = cmd.replace(Regex("[^0-9+]"), "")
             var targetNum: String? = if (digits.count { it.isDigit() } >= 7) digits else null
             var targetLabel = targetNum ?: ""
             val nameQuery = (" " + lowCall + " ")
-                .replace(Regex("\\b(call|dial|phone|lagao|laga|karo|kar|do|de|mila|milao|ko|please|pls|bhai|yaar|now|abhi|ek|zara|jara|to|the|my|me)\\b"), " ")
-                .replace(Regex("(?<=\\s)(कॉल|फोन|लगाओ|लगा|करो|कर|दो|दे|मिलाओ|मिला|को|जरा|ज़रा|अभी|एक)(?=\\s)"), " ")
+                .replace(Regex("\\b(call|dial|phone|lagao|laga|karo|kar|kara|lav|lava|do|de|mila|milao|ko|la|na|please|pls|bhai|yaar|now|abhi|ek|zara|jara|to|the|my|me|ki|ka|ke)\\b"), " ")
+                .replace(Regex("(?<=\\s)(कॉल|फोन|लगाओ|लगा|करो|कर|करा|लाव|लावा|दो|दे|मिलाओ|मिला|को|ला|ना|जरा|ज़रा|अभी|एक|कृपया)(?=\\s)"), " ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
             if (targetNum == null && nameQuery.length >= 2) {
@@ -356,6 +444,8 @@ class WakeOrbActivity : Activity() {
                     handler.postDelayed({ finish() }, 1600L)
                     return
                 }
+                val aliases = contactAliases(nameQuery)
+                val aliasPhons = aliases.map { phoneticNorm(it) }.filter { it.length >= 2 }.toSet()
                 try {
                     val proj = arrayOf(
                         android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
@@ -366,19 +456,36 @@ class WakeOrbActivity : Activity() {
                         proj, null, null, null
                     )
                     cur?.use { c ->
-                        val qTokens = nameQuery.split(" ").filter { it.length >= 2 }
                         var bestScore = 0
                         while (c.moveToNext()) {
                             val dn = (c.getString(0) ?: "").trim()
                             val num = (c.getString(1) ?: "").replace(Regex("[^0-9+]"), "")
                             if (dn.isEmpty() || num.length < 7) continue
                             val dl = dn.lowercase(Locale.ROOT)
-                            val score = when {
-                                dl == nameQuery -> 100
-                                dl.contains(nameQuery) -> 80
-                                qTokens.isNotEmpty() && qTokens.all { dl.contains(it) } -> 60
-                                qTokens.any { dl.contains(it) } -> 30
-                                else -> 0
+                            val dp = phoneticNorm(dn)
+                            val dWords = dl.split(Regex("\\s+")).filter { it.length >= 2 }
+                            val dWordPhons = dWords.map { phoneticNorm(it) }.filter { it.length >= 2 }
+                            var score = 0
+                            for (a in aliases) {
+                                if (a.length < 2) continue
+                                if (dl == a) score = maxOf(score, 100)
+                                else if (dWords.any { it == a }) score = maxOf(score, 92)
+                                else if (dl.contains(a)) score = maxOf(score, 82)
+                            }
+                            if (score < 95) {
+                                for (ap in aliasPhons) {
+                                    if (dp == ap) score = maxOf(score, 95)
+                                    else if (dWordPhons.any { it == ap }) score = maxOf(score, 88)
+                                    else if (dp.contains(ap)) score = maxOf(score, 76)
+                                    else {
+                                        for (wp in dWordPhons) {
+                                            val dist = editDist(wp, ap)
+                                            val maxLen = maxOf(wp.length, ap.length)
+                                            if (maxLen >= 4 && dist == 1) score = maxOf(score, 72)
+                                            else if (maxLen >= 6 && dist <= 2) score = maxOf(score, 64)
+                                        }
+                                    }
+                                }
                             }
                             if (score > bestScore) {
                                 bestScore = score
@@ -403,7 +510,7 @@ class WakeOrbActivity : Activity() {
                     val sp = getSharedPreferences("igris_voice_log", android.content.Context.MODE_PRIVATE)
                     val prev = sp.getString("log", "") ?: ""
                     val tag = if (hasCallPerm) "ORB_CALL" else "ORB_DIAL"
-                    val lines = (prev.split("\n").filter { it.isNotBlank() } + "$tag | $targetLabel ($targetNum)").takeLast(40)
+                    val lines = (prev.split("\n").filter { it.isNotBlank() } + "$tag | $nameQuery -> $targetLabel ($targetNum)").takeLast(40)
                     sp.edit().putString("log", lines.joinToString("\n")).apply()
                 } catch (e: Exception) {
                     statusTv.text = "Call failed: ${e.message}"
