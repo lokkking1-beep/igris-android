@@ -698,6 +698,47 @@ class WakeOrbActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
         statusTv.text = cmd
         val normCmd = normalizeVoiceCmd(cmd)
+        // 00a. Daily Controls: Time, Date, Volume, Mute (Hindi + Marathi + English)
+        if (normCmd.contains("time") || normCmd.contains("kitne baje") || normCmd.contains("kiti vajle") || normCmd.contains("समय") || normCmd.contains("किती वाजले")) {
+            val tStr = java.text.SimpleDateFormat("h:mm a", Locale.US).format(java.util.Date())
+            statusTv.text = "Time: $tStr"
+            try { speakOrb("Abhi $tStr ho rahe hain") } catch (_: Exception) {}
+            try { logVoiceToBug("ORB_TIME", tStr) } catch (_: Exception) {}
+            handler.postDelayed({ finish() }, 2000L)
+            return
+        }
+        if (normCmd.contains("date") || normCmd.contains("tarikh") || normCmd.contains("tareekh") || normCmd.contains("kaun sa din") || normCmd.contains("तारीख") || normCmd.contains("दिनांक")) {
+            val dStr = java.text.SimpleDateFormat("EEEE, d MMMM yyyy", Locale.US).format(java.util.Date())
+            statusTv.text = dStr
+            try { speakOrb("Aaj $dStr hai") } catch (_: Exception) {}
+            try { logVoiceToBug("ORB_DATE", dStr) } catch (_: Exception) {}
+            handler.postDelayed({ finish() }, 2200L)
+            return
+        }
+        val am = getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+        if (normCmd.contains("volume badha") || normCmd.contains("volume up") || normCmd.contains("awaz tej") || normCmd.contains("awaz badha") || normCmd.contains("sound badha") || normCmd.contains("आवाज वाढव") || normCmd.contains("आवाज तेज")) {
+            am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI)
+            am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, 0)
+            statusTv.text = "Volume UP"
+            try { speakOrb("Volume badha diya") } catch (_: Exception) {}
+            handler.postDelayed({ finish() }, 1000L)
+            return
+        }
+        if (normCmd.contains("volume kam") || normCmd.contains("volume down") || normCmd.contains("awaz kam") || normCmd.contains("awaz dheemi") || normCmd.contains("sound kam") || normCmd.contains("आवाज कमी")) {
+            am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
+            am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, 0)
+            statusTv.text = "Volume DOWN"
+            try { speakOrb("Volume kam kar diya") } catch (_: Exception) {}
+            handler.postDelayed({ finish() }, 1000L)
+            return
+        }
+        if (normCmd.contains("mute") || normCmd.contains("silent") || normCmd.contains("chup") || normCmd.contains("म्यूट") || normCmd.contains("सायलेंट")) {
+            am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_MUTE, android.media.AudioManager.FLAG_SHOW_UI)
+            statusTv.text = "Muted"
+            handler.postDelayed({ finish() }, 900L)
+            return
+        }
+
 
         // 00. Instant Hindi/Marathi/English Quick Actions (Torch, Camera, Battery)
         if (normCmd.contains("torch on") || normCmd.contains("torch chalu") || (normCmd.contains("torch") && normCmd.contains("on"))) {
