@@ -33,6 +33,12 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            val ks = file("${rootDir}/igris.keystore")
+            if (ks.exists()) {
+                signingConfig = signingConfigs.getByName("igrisDebug")
+            }
+        }
         release {
             isMinifyEnabled = false
         }
