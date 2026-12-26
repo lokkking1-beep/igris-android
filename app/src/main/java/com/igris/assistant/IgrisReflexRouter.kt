@@ -142,13 +142,31 @@ object IgrisReflexRouter {
         val apps = mapOf(
             "youtube" to "com.google.android.youtube",
             "whatsapp" to "com.whatsapp",
+            "यूट्यूब" to "com.google.android.youtube",
+            "यू ट्यूब" to "com.google.android.youtube",
+            "व्हाट्सएप" to "com.whatsapp",
+            "व्हाट्सऐप" to "com.whatsapp",
+            "इंस्टाग्राम" to "com.instagram.android",
+            "टेलीग्राम" to "org.telegram.messenger",
+            "गूगल" to "com.google.android.googlequicksearchbox",
+            "मैप्स" to "com.google.android.apps.maps",
+            "स्पॉटिफाई" to "com.spotify.music",
+            "कैमरा" to "com.android.camera",
+            "सेटिंग्स" to "com.android.settings",
+            "सेटिंग" to "com.android.settings",
             "instagram" to "com.instagram.android",
             "maps" to "com.google.android.apps.maps",
             "chess" to "com.chess",
             "chrome" to "com.android.chrome",
             "settings" to "com.android.settings"
         )
-        if (q.startsWith("open ") || q.contains(" kholo")) {
+        val isOpenCmd = q.startsWith("open ") || q.contains(" kholo") ||
+            q.contains("laga do") || q.contains("lagao") || q.contains("chala do") ||
+            q.contains("chalao") || q.contains("chalu karo") || q.contains("open karo") ||
+            q.contains("लगा दो") || q.contains("लगाओ") || q.contains("खोलो") ||
+            q.contains("खोल दो") || q.contains("चलाओ") || q.contains("चला दो") ||
+            q.contains("चालू करो") || q.contains("ओपन करो")
+        if (isOpenCmd) {
             for ((name, pkgName) in apps) {
                 if (q.contains(name)) {
                     val launch = ctx.packageManager.getLaunchIntentForPackage(pkgName)
