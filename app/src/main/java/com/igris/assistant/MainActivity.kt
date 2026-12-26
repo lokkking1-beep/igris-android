@@ -115,7 +115,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
             addJavascriptInterface(IgrisBridge(this@MainActivity), "IgrisNative")
             addJavascriptInterface(CoreBridge(this@MainActivity), "IgrisCore")
-            loadUrl("file:///android_asset/index.html")
+            loadUrl(IgrisUpdater.getStartUrl(this@MainActivity))
         }
         volumeControlStream = AudioManager.STREAM_MUSIC
         window.statusBarColor = Color.parseColor("#03060E")
@@ -963,6 +963,55 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         android.widget.Toast.makeText(act, msg, android.widget.Toast.LENGTH_SHORT).show()
                     }
                 }
+            }
+        }
+
+        @JavascriptInterface
+        fun quickUpdateUi() {
+            val findWv: () -> android.webkit.WebView? = {
+                var wv: android.webkit.WebView? = null
+                val stack = java.util.ArrayDeque<android.view.View>()
+                act.window?.decorView?.let { stack.add(it) }
+                while (stack.isNotEmpty() && wv == null) {
+                    val v = stack.removeFirst()
+                    if (v is android.webkit.WebView) { wv = v; break }
+                    if (v is android.view.ViewGroup) {
+                        for (i in 0 until v.childCount) stack.add(v.getChildAt(i))
+                    }
+                }
+                wv
+            }
+            IgrisUpdater.updateLiveHtml(act, { msg ->
+                act.runOnUiThread {
+                    val q = org.json.JSONObject.quote(msg)
+                    val wv = findWv()
+                    if (wv != null) wv.evaluateJavascript("window.onIgrisUpdateStatus && window.onIgrisUpdateStatus($q);", null)
+                    else android.widget.Toast.makeText(act, msg, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }, { newUrl ->
+                if (newUrl != null) {
+                    act.runOnUiThread {
+                        findWv()?.loadUrl(newUrl)
+                    }
+                }
+            })
+        }
+
+        @JavascriptInterface
+        fun resetUiToBuiltin() {
+            val url = IgrisUpdater.resetLiveHtml(act)
+            act.runOnUiThread {
+                var wv: android.webkit.WebView? = null
+                val stack = java.util.ArrayDeque<android.view.View>()
+                act.window?.decorView?.let { stack.add(it) }
+                while (stack.isNotEmpty() && wv == null) {
+                    val v = stack.removeFirst()
+                    if (v is android.webkit.WebView) { wv = v; break }
+                    if (v is android.view.ViewGroup) {
+                        for (i in 0 until v.childCount) stack.add(v.getChildAt(i))
+                    }
+                }
+                wv?.loadUrl(url)
             }
         }
 

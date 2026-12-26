@@ -142,4 +142,61 @@ object IgrisUpdater {
             }
         }.start()
     }
+
+    private const val RAW_INDEX_URL = "https://raw.githubusercontent.com/lokkking1-beep/igris-android/main/app/src/main/assets/index.html"
+
+    fun getStartUrl(ctx: Context): String {
+        val f = File(ctx.filesDir, "live_index.html")
+        return if (f.exists() && f.length() > 50_000L) "file://${f.absolutePath}"
+        else "file:///android_asset/index.html"
+    }
+
+    fun resetLiveHtml(ctx: Context): String {
+        val f = File(ctx.filesDir, "live_index.html")
+        if (f.exists()) f.delete()
+        return "file:///android_asset/index.html"
+    }
+
+    fun updateLiveHtml(ctx: Context, onStatus: (String) -> Unit, onDone: (String?) -> Unit) {
+        Thread {
+            try {
+                onStatus("Downloading latest UI/JS...")
+                val url = "$RAW_INDEX_URL?ts=${System.currentTimeMillis()}"
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 15000
+                    readTimeout = 20000
+                    setRequestProperty("Cache-Control", "no-cache")
+                    setRequestProperty("User-Agent", "IgrisAndroidUpdater")
+                }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    conn.disconnect()
+                    onStatus("UI update failed (HTTP $code)")
+                    onDone(null)
+                    return@Thread
+                }
+                val html = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                conn.disconnect()
+
+                val low = html.lowercase()
+                if (html.length < 50_000 || !low.contains("<html") || !low.contains("</html>")) {
+                    onStatus("Downloaded HTML invalid — purana UI safe hai.")
+                    onDone(null)
+                    return@Thread
+                }
+
+                val tmp = File(ctx.filesDir, "live_index.html.tmp")
+                val out = File(ctx.filesDir, "live_index.html")
+                tmp.writeText(html, Charsets.UTF_8)
+                if (out.exists()) out.delete()
+                tmp.renameTo(out)
+                onStatus("UI updated (${html.length / 1024} KB)! Reloading...")
+                onDone("file://${out.absolutePath}")
+            } catch (e: Exception) {
+                onStatus("UI update error: ${e.message ?: "unknown"}")
+                onDone(null)
+            }
+        }.start()
+    }
 }
