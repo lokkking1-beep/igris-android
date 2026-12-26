@@ -29,6 +29,33 @@ object IgrisUpdater {
                 val installed = getInstalledBuild(ctx)
                 onStatus("Checking GitHub (installed #$installed)...")
 
+            var title = ""
+            var tag = ""
+            var latestBuild = 0
+            var apkUrl = ""
+
+            // 1. Primary: Rate-limit-free GitHub web redirect (no api.github.com 60/hr limit)
+            try {
+                val rConn = (URL("https://github.com/lokkking1-beep/igris-android/releases/latest").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "HEAD"
+                    instanceFollowRedirects = false
+                    connectTimeout = 10000
+                    readTimeout = 10000
+                    setRequestProperty("User-Agent", "IgrisAndroidUpdater")
+                }
+                val loc = rConn.getHeaderField("Location") ?: ""
+                rConn.disconnect()
+                if (loc.contains("/tag/")) {
+                    tag = loc.substringAfter("/tag/").substringBefore("?").trim()
+                    title = tag
+                    val nm = Regex("(\\d+)").findAll(tag).lastOrNull()
+                    latestBuild = nm?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                    apkUrl = "https://github.com/lokkking1-beep/igris-android/releases/latest/download/app-debug.apk"
+                }
+            } catch (_: Exception) {}
+
+            // 2. Fallback: GitHub REST API (if redirect check did not return a tag)
+            if (apkUrl.isBlank() || latestBuild == 0) {
                 val conn = (URL(API_LATEST).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 15000
@@ -38,30 +65,33 @@ object IgrisUpdater {
                 }
                 val code = conn.responseCode
                 if (code !in 200..299) {
-                    onStatus("GitHub check failed (HTTP $code)")
-                    return@Thread
-                }
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                conn.disconnect()
+                    conn.disconnect()
+                    if (apkUrl.isBlank()) {
+                        onStatus("GitHub check failed (HTTP $code)")
+                        return@Thread
+                    }
+                } else {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    conn.disconnect()
+                    val json = JSONObject(body)
+                    title = json.optString("name", "")
+                    tag = json.optString("tag_name", "")
+                    val numMatch = Regex("(\\d+)").findAll("$title $tag").lastOrNull()
+                    latestBuild = numMatch?.groupValues?.get(1)?.toIntOrNull() ?: 0
 
-                val json = JSONObject(body)
-                val title = json.optString("name", "")
-                val tag = json.optString("tag_name", "")
-                val numMatch = Regex("(\\d+)").findAll("$title $tag").lastOrNull()
-                val latestBuild = numMatch?.groupValues?.get(1)?.toIntOrNull() ?: 0
-
-                val assets = json.optJSONArray("assets")
-                var apkUrl = ""
-                if (assets != null) {
-                    for (i in 0 until assets.length()) {
-                        val a = assets.getJSONObject(i)
-                        val name = a.optString("name", "").lowercase()
-                        if (name.endsWith(".apk")) {
-                            apkUrl = a.optString("browser_download_url", "")
-                            break
+                    val assets = json.optJSONArray("assets")
+                    if (assets != null) {
+                        for (i in 0 until assets.length()) {
+                            val a = assets.getJSONObject(i)
+                            val name = a.optString("name", "").lowercase()
+                            if (name.endsWith(".apk")) {
+                                apkUrl = a.optString("browser_download_url", "")
+                                break
+                            }
                         }
                     }
                 }
+            }
                 if (apkUrl.isBlank()) {
                     onStatus("Latest release mein APK nahi mila.")
                     return@Thread
