@@ -698,6 +698,148 @@ class WakeOrbActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
         statusTv.text = cmd
         val normCmd = normalizeVoiceCmd(cmd)
+        // 00f. v161 Follow-Up Memory ("dobara batao", "aur badhao")
+        val ctxPrefs = getSharedPreferences("igris_last_ctx", android.content.Context.MODE_PRIVATE)
+        if (normCmd.contains("dobara") || normCmd.contains("repeat") || normCmd.contains("phir se bolo") || normCmd.contains("fir se bolo") || normCmd.contains("पुन्हा सांग")) {
+            val last = ctxPrefs.getString("last_reply", "") ?: ""
+            val msg = if (last.isBlank()) "Pehle koi jawab nahi tha" else last
+            statusTv.text = msg
+            try { speakOrb(msg) } catch (_: Exception) {}
+            handler.postDelayed({ finish() }, 2800L)
+            return
+        }
+        if (normCmd.contains("aur badha") || normCmd.contains("thoda aur badha")) {
+            val am2 = getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+            am2.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI)
+            am2.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, 0)
+            statusTv.text = "Volume aur badha diya"
+            try { speakOrb("Volume aur badha diya") } catch (_: Exception) {}
+            handler.postDelayed({ finish() }, 900L)
+            return
+        }
+        if (normCmd.contains("aur kam") || normCmd.contains("thoda aur kam")) {
+            val am2 = getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+            am2.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
+            am2.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, 0)
+            statusTv.text = "Volume aur kam kar diya"
+            try { speakOrb("Volume aur kam kar diya") } catch (_: Exception) {}
+            handler.postDelayed({ finish() }, 900L)
+            return
+        }
+
+        // 00g. v162 Live Weather (Open-Meteo, no API key needed)
+        if (normCmd.contains("weather") || normCmd.contains("mausam") || normCmd.contains("temperature") || normCmd.contains("हवामान") || normCmd.contains("मौसम")) {
+            val city = normCmd.replace(Regex("(weather|mausam|temperature|aaj ka|kaisa hai|kitna hai|batao|in|ka|ki|ke|हवामान|मौसम|आज)"), " ").replace(Regex("\\s+"), " ").trim().ifBlank { "Pune" }
+            statusTv.text = "Weather check: $city..."
+            Thread {
+                var reply = "$city ka weather nahi mil paya"
+                try {
+                    val enc = java.net.URLEncoder.encode(city, "UTF-8")
+                    val gUrl = "https://geocoding-api.open-meteo.com/v1/search?name=$enc&count=1"
+                    val gBody = java.net.URL(gUrl).readText()
+                    val arr = org.json.JSONObject(gBody).optJSONArray("results")
+                    if (arr != null && arr.length() > 0) {
+                        val o = arr.getJSONObject(0)
+                        val lat = o.getDouble("latitude")
+                        val lon = o.getDouble("longitude")
+                        val nm = o.optString("name", city)
+                        val wUrl = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current_weather=true"
+                        val cw = org.json.JSONObject(java.net.URL(wUrl).readText()).getJSONObject("current_weather")
+                        val temp = cw.optDouble("temperature", 0.0)
+                        val wind = cw.optDouble("windspeed", 0.0)
+                        reply = "$nm me abhi $temp degree Celsius hai, hawa $wind km/h."
+                    }
+                } catch (_: Exception) {}
+                ctxPrefs.edit().putString("last_reply", reply).apply()
+                try { logVoiceToBug("ORB_WEATHER", reply) } catch (_: Exception) {}
+                runOnUiThread {
+                    statusTv.text = reply
+                    try { speakOrb(reply) } catch (_: Exception) {}
+                    handler.postDelayed({ finish() }, 3500L)
+                }
+            }.start()
+            return
+        }
+
+        // 00h. v162 Live News (India top 2 headlines via rss2json)
+        if (normCmd.contains("news") || normCmd.contains("khabar") || normCmd.contains("samachar") || normCmd.contains("बातम्या") || normCmd.contains("समाचार")) {
+            statusTv.text = "Headlines la raha hoon..."
+            Thread {
+                var reply = "Abhi news nahi mil payi"
+                try {
+                    val nUrl = "https://api.rss2json.com/v1/api.json?rss_url=https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en"
+                    val items = org.json.JSONObject(java.net.URL(nUrl).readText()).optJSONArray("items")
+                    if (items != null && items.length() > 0) {
+                        val list = mutableListOf<String>()
+                        for (i in 0 until minOf(2, items.length())) {
+                            val t = items.getJSONObject(i).optString("title", "").substringBeforeLast(" - ").trim()
+                            if (t.isNotBlank()) list.add(t)
+                        }
+                        if (list.isNotEmpty()) reply = list.joinToString(". ")
+                    }
+                } catch (_: Exception) {}
+                ctxPrefs.edit().putString("last_reply", reply).apply()
+                try { logVoiceToBug("ORB_NEWS", reply.take(80)) } catch (_: Exception) {}
+                runOnUiThread {
+                    statusTv.text = reply
+                    try { speakOrb(reply) } catch (_: Exception) {}
+                    handler.postDelayed({ finish() }, 4800L)
+                }
+            }.start()
+            return
+        }
+
+        // 00i. v163 Pre-filled WhatsApp Message ("pappa ko whatsapp karo main aa raha hoon")
+        if (normCmd.contains("whatsapp") && (normCmd.contains("message") || normCmd.contains("msg") || normCmd.contains("karo") || normCmd.contains("bhej") || normCmd.contains("likh"))) {
+            val wm = Regex("([\\p{L}]+)\\s+ko\\s+whatsapp\\s+(?:karo|message|msg|bhejo|likho)\\s+(.+)").find(normCmd)
+                ?: Regex("whatsapp\\s+(?:par|pe)?\\s*([\\p{L}]+)\\s+ko\\s+(?:message|msg|bhejo|likho)\\s+(.+)").find(normCmd)
+            val whoRaw = wm?.groupValues?.get(1)?.trim().orEmpty()
+            val msgTxt = wm?.groupValues?.get(2)?.trim().orEmpty()
+            if (whoRaw.length >= 2 && msgTxt.isNotBlank()) {
+                val nPrefs = getSharedPreferences("igris_nicknames", android.content.Context.MODE_PRIVATE)
+                val who = nPrefs.getString(whoRaw, whoRaw) ?: whoRaw
+                val aliases = contactAliases(who)
+                var num = ""
+                var label = who
+                try {
+                    val cur = contentResolver.query(
+                        android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                        arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER),
+                        null, null, null
+                    )
+                    cur?.use { c ->
+                        var best = 0
+                        while (c.moveToNext()) {
+                            val dn = (c.getString(0) ?: "").trim()
+                            val n = (c.getString(1) ?: "").replace(Regex("[^0-9]"), "")
+                            if (dn.isEmpty() || n.length < 10) continue
+                            val dl = dn.lowercase(Locale.ROOT)
+                            val sc = when {
+                                aliases.any { dl == it } -> 100
+                                aliases.any { dl.contains(it) } -> 80
+                                else -> 0
+                            }
+                            if (sc > best) { best = sc; num = if (n.length == 10) "91$n" else n; label = dn }
+                        }
+                    }
+                } catch (_: Exception) {}
+                if (num.isNotBlank()) {
+                    val encM = java.net.URLEncoder.encode(msgTxt, "UTF-8")
+                    val wi = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://api.whatsapp.com/send?phone=$num&text=$encM")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    try {
+                        startActivity(wi)
+                        statusTv.text = "WhatsApp draft -> $label"
+                        try { speakOrb("$label ke WhatsApp me message likh diya, send dabao") } catch (_: Exception) {}
+                        try { logVoiceToBug("ORB_WA", "$label | $msgTxt") } catch (_: Exception) {}
+                    } catch (_: Exception) {}
+                    handler.postDelayed({ finish() }, 900L)
+                    return
+                }
+            }
+        }
+
         // 00e. Notification Reader ("koi naya message aaya hai kya?")
         if (normCmd.contains("notification") || normCmd.contains("naya message") || normCmd.contains("message aaya") || normCmd.contains("unread") || normCmd.contains("message check") || normCmd.contains("नवीन मेसेज") || normCmd.contains("नया मैसेज")) {
             if (!IgrisNotifListener.hasAccess(this)) {
