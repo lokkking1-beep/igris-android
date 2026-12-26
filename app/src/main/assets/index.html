@@ -4434,7 +4434,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         });
       } else if (tab === "settings") {
         body.innerHTML = `
-            <div id="sVersionBanner" style="margin:0 0 12px;padding:9px 12px;border-radius:10px;border:1px solid rgba(250,204,21,0.45);background:rgba(250,204,21,0.12);color:#fde68a;font-size:12px;font-weight:700;text-align:center;letter-spacing:0.3px;">IGRIS v153${(window.IgrisNative && typeof window.IgrisNative.getBuildNumber === "function" && window.IgrisNative.getBuildNumber() > 0) ? " • Build #" + window.IgrisNative.getBuildNumber() : ""} (${String(location.href).indexOf("live_index.html") !== -1 ? "Live UI" : "Built-in"})</div>
+            <div id="sVersionBanner" style="margin:0 0 12px;padding:9px 12px;border-radius:10px;border:1px solid rgba(250,204,21,0.45);background:rgba(250,204,21,0.12);color:#fde68a;font-size:12px;font-weight:700;text-align:center;letter-spacing:0.3px;">IGRIS v164${(window.IgrisNative && typeof window.IgrisNative.getBuildNumber === "function" && window.IgrisNative.getBuildNumber() > 0) ? " • Build #" + window.IgrisNative.getBuildNumber() : ""} (${String(location.href).indexOf("live_index.html") !== -1 ? "Live UI" : "Built-in"})</div>
           <div class="field"><label>Assistant Name</label><input id="sName" value="${state.assistantName}"></div>
           <div class="field"><label>Wake Word</label><input id="sWake" value="${state.wakeWord}"></div>
           <div class="field"><label>Gemini API Key (Primary, free tier)</label><input id="sGem" type="password" value="${state.geminiKey}" placeholder="AIza..."></div>
@@ -8522,6 +8522,25 @@ return Promise.resolve(new Response(JSON.stringify({choices:[{message:{content:"
 }
 return orig(inp,init);
 };
+})();</script>
+<script>(function(){
+if(window.__igrisV164)return;window.__igrisV164=1;
+function inject(){
+var b=document.getElementById("sVersionBanner");
+if(!b||document.getElementById("v164Cheat"))return;
+var d=document.createElement("details");
+d.id="v164Cheat";
+d.style.cssText="margin:8px 0;padding:8px 10px;border:1px solid rgba(255,193,7,.35);border-radius:10px;background:rgba(255,193,7,.06);font-size:12px;color:#eee;";
+d.innerHTML='<summary style="cursor:pointer;font-weight:700;color:#ffd54f;">🎙️ Igris Voice Commands (v164)</summary>'+
+'<div style="margin-top:6px;line-height:1.55;">'+
+'<b>📞 Call & WhatsApp:</b> "papa ko call karo", "yaad rakho mera bhai rohit hai", "pappa ko whatsapp karo main aa raha hoon"<br>'+
+'<b>🎬 YouTube & Audio:</b> "gamerfleet ki latest wali video chalu kar do", "volume badhao", "aur badhao", "mute karo"<br>'+
+'<b>⏰ Daily:</b> "time kya hua", "aaj ki date", "5 minute timer", "alarm 7:30", "batti jalao", "battery kitni hai", "camera ughda"<br>'+
+'<b>🌤️ Live & Smart:</b> "Nashik weather", "aaj ki news", "koi naya message aaya hai", "dobara batao", "nashik ka rasta", "thoda andhera hai"'+
+'</div>';
+b.insertAdjacentElement("afterend",d);
+}
+setInterval(inject,500);
 })();</script>
 </body>
 </html>
