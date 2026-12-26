@@ -8401,5 +8401,33 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
   }, true);
 })();
 </script>
+<script>
+(function(){
+  window.__igrisOrbVoiceLogV144 = true;
+  document.addEventListener("click", function(e) {
+    var t = e && e.target;
+    if (!t) return;
+    var txt = String(t.textContent || "");
+    if (/Copy Report|Dr\.\s*Bug/i.test(txt) && window.IgrisNative && typeof window.IgrisNative.getOrbVoiceLog === "function") {
+      try {
+        var vlog = String(window.IgrisNative.getOrbVoiceLog() || "").trim();
+        if (vlog && typeof igrisLog === "function" && /Copy Report/i.test(txt)) {
+          setTimeout(function() {
+            if (navigator.clipboard && navigator.clipboard.readText && navigator.clipboard.writeText) {
+              navigator.clipboard.readText().then(function(cur) {
+                if (cur && cur.indexOf("GOLDEN ORB VOICE LOG") === -1) {
+                  var lines = vlog.split("\n").filter(Boolean);
+                  var out = cur + "\n\n--- GOLDEN ORB VOICE LOG (" + lines.length + ") ---\n" + vlog;
+                  navigator.clipboard.writeText(out).catch(function(){});
+                }
+              }).catch(function(){});
+            }
+          }, 180);
+        }
+      } catch (_) {}
+    }
+  }, true);
+})();
+</script>
 </body>
 </html>

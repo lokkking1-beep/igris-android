@@ -1016,6 +1016,22 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         @JavascriptInterface
+        fun getOrbVoiceLog(): String {
+            return try {
+                act.getSharedPreferences("igris_voice_log", android.content.Context.MODE_PRIVATE)
+                    .getString("entries", "") ?: ""
+            } catch (_: Exception) { "" }
+        }
+
+        @JavascriptInterface
+        fun clearOrbVoiceLog() {
+            try {
+                act.getSharedPreferences("igris_voice_log", android.content.Context.MODE_PRIVATE)
+                    .edit().remove("entries").apply()
+            } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
         fun tryReflex(text: String): String {
             return try { IgrisReflexRouter.tryHandle(act, text) ?: "" } catch (_: Exception) { "" }
         }

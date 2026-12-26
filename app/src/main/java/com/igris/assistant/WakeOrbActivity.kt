@@ -161,6 +161,7 @@ class WakeOrbActivity : Activity() {
                                 handler.postDelayed({ startOrbListening() }, 400L)
                                 return@runOnUiThread
                             }
+                            logVoiceToBug("ORB_ERR", "Mic err=$error")
                             statusTv.text = "Mic err=$error — opening IGRIS"
                             handler.postDelayed({ openMainAndFinish(null) }, 350L)
                         }
@@ -233,6 +234,7 @@ class WakeOrbActivity : Activity() {
                         startActivity(Intent(Intent.ACTION_VIEW, ytUri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
                     }
                     val msg = "YouTube par search: $cleaned"
+                    logVoiceToBug("ORB_YT", "Heard=\"$cmd\" -> $msg")
                     statusTv.text = msg
                     Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                     handler.postDelayed({ finish() }, 450L)
@@ -244,12 +246,14 @@ class WakeOrbActivity : Activity() {
         // 1. Try instant native reflex right inside Golden Orb (YouTube, Instagram, WhatsApp, etc.)
         val reflex = try { IgrisReflexRouter.tryHandle(this, cmd) } catch (_: Exception) { null }
         if (!reflex.isNullOrBlank()) {
+            logVoiceToBug("ORB_REFLEX", "Heard=\"$cmd\" -> $reflex")
             statusTv.text = reflex
             Toast.makeText(this, reflex, Toast.LENGTH_SHORT).show()
             handler.postDelayed({ finish() }, 450L)
             return
         }
 
+        logVoiceToBug("ORB_FWD", "Heard=\"$cmd\" -> MainActivity")
         // 2. Otherwise forward command directly to MainActivity (no lost speech!)
         try {
             val launch = Intent(this, MainActivity::class.java).apply {
@@ -276,6 +280,18 @@ class WakeOrbActivity : Activity() {
             startActivity(launch)
         } catch (_: Exception) {}
         finish()
+    }
+
+
+    private fun logVoiceToBug(tag: String, msg: String) {
+        try {
+            val prefs = getSharedPreferences("igris_voice_log", MODE_PRIVATE)
+            val old = prefs.getString("entries", "").orEmpty()
+            val ts = java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date())
+            val line = "[$ts] [$tag] $msg"
+            val list = (old.lines().filter { it.isNotBlank() } + line).takeLast(40)
+            prefs.edit().putString("entries", list.joinToString("\n")).apply()
+        } catch (_: Exception) {}
     }
 
     private fun stopRecognizer() {
