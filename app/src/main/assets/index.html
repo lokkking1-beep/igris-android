@@ -4417,6 +4417,10 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           <label style="display:flex;gap:8px;align-items:center;font-size:13px;"><input type="checkbox" id="sSfx" ${state.sfxEnabled ? "checked" : ""}> Futuristic Touch Sounds (SFX)</label>
           <button id="testVoiceBtn" type="button">Test IGRIS Voice & Sound</button>
           <button class="primary" id="sSave">Save Configuration</button>
+          <div style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.12);width:100%;">
+            <button type="button" id="sCheckUpdate" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid rgba(56,189,248,0.45);background:rgba(14,165,233,0.16);color:#e0f2fe;font-weight:700;cursor:pointer;">🔄 Check &amp; Install Update (GitHub)</button>
+            <div id="sUpdateStatus" style="margin-top:6px;font-size:12px;color:#94a3b8;text-align:center;"></div>
+          </div>
           <div style="display:flex;gap:8px;border-top:1px solid var(--border);padding-top:10px;">
             <button id="expBtn" style="flex:1;justify-content:center;">Export Backup JSON</button>
             <button id="clrChatBtn" class="danger" style="flex:1;justify-content:center;">Clear Chat</button>
@@ -8154,5 +8158,35 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 </script>
 <!-- IGRIS_MR_SPEAK_V1221_END -->
 
+<script>
+(function(){
+  const btn = document.getElementById("sCheckUpdate");
+  const st = document.getElementById("sUpdateStatus");
+  if (!btn || !st) return;
+  try {
+    if (window.IgrisNative && typeof window.IgrisNative.getBuildNumber === "function") {
+      const b = window.IgrisNative.getBuildNumber();
+      if (b > 0) st.textContent = "Installed Build #" + b;
+    }
+  } catch(_) {}
+  window.onIgrisUpdateStatus = function(msg) {
+    st.textContent = String(msg || "");
+    if (/up to date|error|failed|popup|allow/i.test(String(msg || ""))) {
+      btn.disabled = false;
+      btn.style.opacity = "1";
+    }
+  };
+  btn.addEventListener("click", function() {
+    if (!window.IgrisNative || typeof window.IgrisNative.checkGitHubUpdate !== "function") {
+      st.textContent = "Updater sirf Android APK build mein chalta hai.";
+      return;
+    }
+    btn.disabled = true;
+    btn.style.opacity = "0.65";
+    st.textContent = "Connecting to GitHub...";
+    window.IgrisNative.checkGitHubUpdate();
+  });
+})();
+</script>
 </body>
 </html>

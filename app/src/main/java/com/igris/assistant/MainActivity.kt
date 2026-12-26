@@ -936,6 +936,23 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         @JavascriptInterface
+                @JavascriptInterface
+        fun getBuildNumber(): Int = IgrisUpdater.getInstalledBuild(this@MainActivity)
+
+        @JavascriptInterface
+        fun checkGitHubUpdate() {
+            IgrisUpdater.checkAndUpdate(this@MainActivity) { msg ->
+                runOnUiThread {
+                    try {
+                        val q = org.json.JSONObject.quote(msg)
+                        webView.evaluateJavascript("window.onIgrisUpdateStatus && window.onIgrisUpdateStatus($q);", null)
+                    } catch (_: Exception) {
+                        android.widget.Toast.makeText(this@MainActivity, msg, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+
         fun tryReflex(text: String): String {
             return try { IgrisReflexRouter.tryHandle(act, text) ?: "" } catch (_: Exception) { "" }
         }
