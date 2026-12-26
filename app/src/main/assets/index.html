@@ -4393,6 +4393,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         });
       } else if (tab === "settings") {
         body.innerHTML = `
+            <div id="sVersionBanner" style="margin:0 0 12px;padding:9px 12px;border-radius:10px;border:1px solid rgba(250,204,21,0.45);background:rgba(250,204,21,0.12);color:#fde68a;font-size:12px;font-weight:700;text-align:center;letter-spacing:0.3px;">IGRIS v134${(window.IgrisNative && typeof window.IgrisNative.getBuildNumber === "function" && window.IgrisNative.getBuildNumber() > 0) ? " • Build #" + window.IgrisNative.getBuildNumber() : ""} (${String(location.href).indexOf("live_index.html") !== -1 ? "Live UI" : "Built-in"})</div>
           <div class="field"><label>Assistant Name</label><input id="sName" value="${state.assistantName}"></div>
           <div class="field"><label>Wake Word</label><input id="sWake" value="${state.wakeWord}"></div>
           <div class="field"><label>Gemini API Key (Primary, free tier)</label><input id="sGem" type="password" value="${state.geminiKey}" placeholder="AIza..."></div>
