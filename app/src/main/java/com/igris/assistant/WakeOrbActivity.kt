@@ -35,6 +35,7 @@ class WakeOrbActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        initOrbTts()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
@@ -665,6 +666,32 @@ class WakeOrbActivity : Activity() {
         }.start()
     }
 
+    private var orbTts: android.speech.tts.TextToSpeech? = null
+    @Volatile private var orbTtsReady = false
+
+    private fun initOrbTts() {
+        try {
+            orbTts = android.speech.tts.TextToSpeech(applicationContext) { st ->
+                if (st == android.speech.tts.TextToSpeech.SUCCESS) {
+                    try {
+                        orbTts?.language = Locale("en", "IN")
+                        orbTts?.setSpeechRate(0.98f)
+                        orbTts?.setPitch(0.90f)
+                        orbTtsReady = true
+                    } catch (_: Exception) {}
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun speakOrb(text: String) {
+        try {
+            if (orbTtsReady) {
+                orbTts?.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "orb_${System.currentTimeMillis()}")
+            }
+        } catch (_: Exception) {}
+    }
+
     private fun handleSpokenCommand(cmd: String) {
         handled = true
         stopRecognizer()
@@ -678,6 +705,7 @@ class WakeOrbActivity : Activity() {
                 val cm = getSystemService(android.content.Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
                 cm.cameraIdList.firstOrNull()?.let { cm.setTorchMode(it, true) }
                 statusTv.text = "Torch ON!"
+                speakOrb("Torch on kar diya boss")
             } catch (e: Exception) {
                 statusTv.text = "Torch error: ${e.message}"
             }
@@ -689,6 +717,7 @@ class WakeOrbActivity : Activity() {
                 val cm = getSystemService(android.content.Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
                 cm.cameraIdList.firstOrNull()?.let { cm.setTorchMode(it, false) }
                 statusTv.text = "Torch OFF!"
+                speakOrb("Torch band kar diya")
             } catch (e: Exception) {
                 statusTv.text = "Torch error: ${e.message}"
             }
@@ -699,6 +728,7 @@ class WakeOrbActivity : Activity() {
             try {
                 startActivity(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 statusTv.text = "Camera khol diya!"
+                speakOrb("Camera khol raha hoon")
             } catch (_: Exception) {}
             handler.postDelayed({ finish() }, 600L)
             return
@@ -708,6 +738,7 @@ class WakeOrbActivity : Activity() {
                 val bm = getSystemService(android.content.Context.BATTERY_SERVICE) as android.os.BatteryManager
                 val pct = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
                 statusTv.text = "Battery: $pct%"
+                speakOrb("Battery $pct percent hai")
                 try {
                     val sp = getSharedPreferences("igris_voice_log", android.content.Context.MODE_PRIVATE)
                     val prev = sp.getString("log", "") ?: ""
@@ -816,6 +847,7 @@ class WakeOrbActivity : Activity() {
                 try {
                     startActivity(callIntent)
                     statusTv.text = "Calling $targetLabel..."
+                    speakOrb("$targetLabel ko call laga raha hoon")
                     val sp = getSharedPreferences("igris_voice_log", android.content.Context.MODE_PRIVATE)
                     val prev = sp.getString("log", "") ?: ""
                     val tag = if (hasCallPerm) "ORB_CALL" else "ORB_DIAL"
@@ -828,6 +860,7 @@ class WakeOrbActivity : Activity() {
                 return
             } else if (nameQuery.length >= 2) {
                 statusTv.text = "Contact nahi mila: $nameQuery"
+                speakOrb("$nameQuery contact nahi mila")
                 try {
                     val sp = getSharedPreferences("igris_voice_log", android.content.Context.MODE_PRIVATE)
                     val prev = sp.getString("log", "") ?: ""
