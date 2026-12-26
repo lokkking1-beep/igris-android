@@ -166,7 +166,7 @@ object IgrisReflexRouter {
             q.contains("chalao") || q.contains("chalu karo") || q.contains("open karo") ||
             q.contains("लगा दो") || q.contains("लगाओ") || q.contains("खोलो") ||
             q.contains("खोल दो") || q.contains("चलाओ") || q.contains("चला दो") ||
-            q.contains("चालू करो") || q.contains("ओपन करो") || q.contains("स्टार्ट करो") || q.contains("start karo")
+            q.contains("चालू करो") || q.contains("ओपन") || q.contains("स्टार्ट") || q.contains("खोल") || q.contains("चला") || q.contains("लगा") || q.contains("ओपन करो") || q.contains("स्टार्ट करो") || q.contains("start karo")
         if (isOpenCmd) {
             for ((name, pkgName) in apps) {
                 if (q.contains(name)) {

@@ -6260,6 +6260,18 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
   }
 
   async function askGroqAuto(prompt, contextText) {
+      if (window.IgrisNative && typeof window.IgrisNative.tryReflex === "function") {
+        try {
+          const _gr = window.IgrisNative.tryReflex(String(prompt || ""));
+          if (_gr && String(_gr).trim()) {
+            const _gTxt = String(_gr).trim();
+            if (typeof igrisLog === "function") igrisLog("REFLEX", _gTxt, "info");
+            return _gTxt;
+          }
+        } catch (_ge) {
+          if (typeof igrisLog === "function") igrisLog("REFLEX", String(_ge), "warn");
+        }
+      }
     const key = getCleanGroqKey();
     if (!key.startsWith("gsk_") || key.length < 20) return "";
     const model = await pickActiveGroqModel(key);
