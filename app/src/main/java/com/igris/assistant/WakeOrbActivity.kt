@@ -214,26 +214,75 @@ class WakeOrbActivity : Activity() {
 
         // 0. Smart YouTube search ("YouTube par GamerFleet ki video", "YouTube search lofi", etc.)
         val low = cmd.lowercase(Locale.ROOT)
-        if (low.contains("youtube") || low.contains("यूट्यूब") || low.contains("युटुब") || low.contains("ki video") || low.contains("video lagao") || low.contains("video dikhao") || low.contains("video chalao") || low.contains("song lagao") || low.contains("gaana")) {
+        if (low.contains("youtube") || low.contains("यूट्यूब") || low.contains("युटुब") || low.contains("ki video") || low.contains("video lagao") || low.contains("video dikhao") || low.contains("video chalao") || low.contains("video chalu") || low.contains("latest video") || low.contains("letest video") || low.contains("lest video") || low.contains("video latest") || low.contains("video letest") || low.contains("video lest") || low.contains("new video") || low.contains("nayi video") || low.contains("naya video") || low.contains("last video") || low.contains("song lagao") || low.contains("gaana") || low.contains("लेटेस्ट") || low.contains("नई वीडियो")) {
             val cleaned = (" " + low + " ")
-                .replace(Regex("\\b(youtube|open|kholo|khol|chalu|chala|chalao|lagao|laga|do|search|karo|dikhao|play|on|per|par|pe|mein|me|usmein|usme|ismein|isme|ki|ka|ke|video|videos|song|songs|gaana|the|a|in|for|please)\\b"), " ")
-                .replace(Regex("(?<=\\s)(यूट्यूब|युटुब|पर|में|सर्च|करो|लगाओ|लगा|दो|दिखाओ|वीडियो|चलाओ|चला|खोलो|खोल|चालू|की|का|के|ओपन)(?=\\s)"), " ")
+                .replace(Regex("\\b(youtube|open|kholo|khol|chalu|chala|chalao|lagao|laga|do|de|dena|kar|search|karo|dikhao|play|on|per|par|pe|mein|me|usmein|usme|ismein|isme|ki|ka|ke|video|videos|song|songs|gaana|latest|letest|lest|last|new|naya|nayi|nai|recent|taza|taaza|wali|vali|the|a|in|for|please)\\b"), " ")
+                .replace(Regex("(?<=\\s)(यूट्यूब|युटुब|पर|में|सर्च|करो|कर|लगाओ|लगा|दो|दे|दिखाओ|वीडियो|चलाओ|चला|खोलो|खोल|चालू|की|का|के|ओपन|लेटेस्ट|नई|नया|लास्ट|वाली)(?=\\s)"), " ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
             if (cleaned.length >= 2) {
                 try {
                     val enc = java.net.URLEncoder.encode(cleaned, "UTF-8")
-                    val ytUri = android.net.Uri.parse("https://www.youtube.com/results?search_query=$enc")
-                    val ytIntent = Intent(Intent.ACTION_VIEW, ytUri).apply {
-                        setPackage("com.google.android.youtube")
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    val isLatest = Regex("\\b(latest|letest|lest|last|new|naya|nayi|nai|recent|taza|taaza)\\b").containsMatchIn(low) || low.contains("लेटेस्ट") || low.contains("नई") || low.contains("नया") || low.contains("लास्ट")
+                    val wantsSearchOnly = Regex("\\bsearch\\b").containsMatchIn(low) || low.contains("सर्च")
+                    val wantsPlay = !wantsSearchOnly && (isLatest || Regex("\\b(play|chalu|chala|chalao|laga|lagao)\\b").containsMatchIn(low) || low.contains("लगाओ") || low.contains("लगा") || low.contains("चलाओ") || low.contains("चालू"))
+                    val sortParam = if (isLatest) "&sp=CAI%3D" else ""
+                    val searchUrl = "https://www.youtube.com/results?search_query=$enc$sortParam"
+                    if (wantsPlay) {
+                        val appCtx = applicationContext
+                        val qLog = cleaned
+                        Thread {
+                            var videoId: String? = null
+                            try {
+                                val conn = (java.net.URL(searchUrl).openConnection() as java.net.HttpURLConnection).apply {
+                                    connectTimeout = 4500
+                                    readTimeout = 4500
+                                    requestMethod = "GET"
+                                    setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+                                    setRequestProperty("Accept-Language", "en-US,en;q=0.9,hi;q=0.8")
+                                }
+                                if (conn.responseCode == 200) {
+                                    val html = conn.inputStream.bufferedReader().use { it.readText() }
+                                    val m1 = Regex("\"videoRenderer\":\\{\"videoId\":\"([a-zA-Z0-9_-]{11})\"").find(html)
+                                    val m2 = Regex("\"videoId\":\"([a-zA-Z0-9_-]{11})\"").find(html)
+                                    videoId = m1?.groupValues?.get(1) ?: m2?.groupValues?.get(1)
+                                }
+                                conn.disconnect()
+                            } catch (_: Exception) {}
+                            val playUrl = if (videoId != null) "https://www.youtube.com/watch?v=$videoId" else searchUrl
+                            val ytUri = android.net.Uri.parse(playUrl)
+                            val ytIntent = Intent(Intent.ACTION_VIEW, ytUri).apply {
+                                setPackage("com.google.android.youtube")
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            try {
+                                appCtx.startActivity(ytIntent)
+                            } catch (_: Exception) {
+                                try {
+                                    appCtx.startActivity(Intent(Intent.ACTION_VIEW, ytUri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                                } catch (_: Exception) {}
+                            }
+                            try {
+                                val tag = if (videoId != null) "ORB_YT_PLAY:$videoId" else "ORB_YT_FALLBACK"
+                                val sp = appCtx.getSharedPreferences("igris_voice_log", android.content.Context.MODE_PRIVATE)
+                                val prev = sp.getString("log", "") ?: ""
+                                val lines = (prev.split("\n").filter { it.isNotBlank() } + "$tag | $qLog").takeLast(40)
+                                sp.edit().putString("log", lines.joinToString("\n")).apply()
+                            } catch (_: Exception) {}
+                        }.start()
+                    } else {
+                        val ytUri = android.net.Uri.parse(searchUrl)
+                        val ytIntent = Intent(Intent.ACTION_VIEW, ytUri).apply {
+                            setPackage("com.google.android.youtube")
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        try {
+                            startActivity(ytIntent)
+                        } catch (_: Exception) {
+                            startActivity(Intent(Intent.ACTION_VIEW, ytUri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                        }
                     }
-                    try {
-                        startActivity(ytIntent)
-                    } catch (_: Exception) {
-                        startActivity(Intent(Intent.ACTION_VIEW, ytUri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
-                    }
-                    val msg = "YouTube par search: $cleaned"
+                    val msg = if (wantsPlay) "YouTube par play: $cleaned" else "YouTube par search: $cleaned"
                     logVoiceToBug("ORB_YT", "Heard=\"$cmd\" -> $msg")
                     statusTv.text = msg
                     Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
