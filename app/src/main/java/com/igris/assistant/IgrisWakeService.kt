@@ -31,10 +31,16 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
         @Volatile private var activeInstance: IgrisWakeService? = null
         fun pauseForOrb() {
             orbActive = true
-            try { activeInstance?.speechService?.stop() } catch (_: Exception) {}
+            activeInstance?.let { s ->
+                s.handoffUntil = System.currentTimeMillis() + 18000L
+                try { s.speechService?.stop() } catch (_: Exception) {}
+                try { s.speechService?.shutdown() } catch (_: Exception) {}
+                s.speechService = null
+            }
         }
         fun resumeAfterOrb() {
             orbActive = false
+            activeInstance?.handoffUntil = 0L
             try { activeInstance?.let { s -> if (s.running) s.handler.postDelayed({ if (!orbActive && s.running) s.startVoskListening() }, 700L) } } catch (_: Exception) {}
         }
         const val CHANNEL_ID = "igris_wake_channel"
@@ -128,7 +134,7 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
         val waitMs = (text.length * 95L).coerceIn(3200L, 6500L) + 800L
         handler.postDelayed({
             isSpeaking = false
-            if (System.currentTimeMillis() >= handoffUntil) { try { speechService?.setPause(false) } catch (_: Exception) {} }
+            if (System.currentTimeMillis() >= handoffUntil && !orbActive) { try { speechService?.setPause(false) } catch (_: Exception) {} }
         }, waitMs)
     }
 
@@ -176,6 +182,7 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
     }
 
     private fun startVoskListening() {
+        if (orbActive) return
         val m = model ?: return
         try {
             speechService?.stop()
