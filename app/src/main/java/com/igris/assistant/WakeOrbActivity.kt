@@ -698,6 +698,58 @@ class WakeOrbActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
         statusTv.text = cmd
         val normCmd = normalizeVoiceCmd(cmd)
+        // 00d. Instant Maps Navigation, Google Search & Offline App Open
+        if (normCmd.contains("ka rasta") || normCmd.contains("maps par") || normCmd.contains("map par") || normCmd.contains("navigate to")) {
+            val q = normCmd
+                .replace(Regex("(maps par|map par|ka rasta batao|ka rasta dikhao|ka rasta|navigate to|dikhao|batao|kholo|open)"), " ")
+                .replace(Regex("\\s+"), " ").trim()
+            if (q.length >= 2) {
+                try {
+                    val enc = java.net.URLEncoder.encode(q, "UTF-8")
+                    val mi = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:0,0?q=$enc")).apply {
+                        setPackage("com.google.android.apps.maps")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(mi)
+                    statusTv.text = "Maps: $q"
+                    try { speakOrb("Maps par $q dikha raha hoon") } catch (_: Exception) {}
+                    try { logVoiceToBug("ORB_MAPS", q) } catch (_: Exception) {}
+                } catch (_: Exception) {}
+                handler.postDelayed({ finish() }, 600L)
+                return
+            }
+        }
+        if (normCmd.startsWith("google par ") || normCmd.startsWith("google pe ") || normCmd.startsWith("search google ")) {
+            val q = normCmd
+                .replace(Regex("^(google par|google pe|search google)"), "")
+                .replace(Regex("\\b(search karo|search|dikhao|batao)\\b"), "")
+                .replace(Regex("\\s+"), " ").trim()
+            if (q.length >= 2) {
+                try {
+                    val enc = java.net.URLEncoder.encode(q, "UTF-8")
+                    startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.google.com/search?q=$enc")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    statusTv.text = "Google: $q"
+                    try { speakOrb("Google par $q search kar raha hoon") } catch (_: Exception) {}
+                    try { logVoiceToBug("ORB_SEARCH", q) } catch (_: Exception) {}
+                } catch (_: Exception) {}
+                handler.postDelayed({ finish() }, 600L)
+                return
+            }
+        }
+        if (Regex("\\b(open|kholo|khol|chalu|start|launch)\\b").containsMatchIn(normCmd) || normCmd.contains("खोलो") || normCmd.contains("उघडा")) {
+            val appKeys = listOf("whatsapp", "instagram", "telegram", "gpay", "phonepe", "paytm", "spotify", "chrome", "maps", "settings", "dialer")
+            val hit = appKeys.firstOrNull { normCmd.contains(it) }
+            if (hit != null && !normCmd.contains("video")) {
+                if (openAppByKey(hit)) {
+                    statusTv.text = "Opening $hit..."
+                    try { speakOrb("$hit khol raha hoon") } catch (_: Exception) {}
+                    try { logVoiceToBug("ORB_APP", hit) } catch (_: Exception) {}
+                    handler.postDelayed({ finish() }, 500L)
+                    return
+                }
+            }
+        }
+
         // 00c. Personal Nickname Memory ("yaad rakho mera bhai rohit hai")
         val nickPrefs = getSharedPreferences("igris_nicknames", android.content.Context.MODE_PRIVATE)
         if (normCmd.contains("yaad rakho") || normCmd.contains("save nickname") || normCmd.contains("याद रखो")) {
