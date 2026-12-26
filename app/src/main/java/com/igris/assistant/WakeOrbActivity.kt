@@ -698,6 +698,82 @@ class WakeOrbActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
         statusTv.text = cmd
         val normCmd = normalizeVoiceCmd(cmd)
+        // 00b. Voice Timer, Alarm & Quick Settings Panels
+        if (normCmd.contains("timer") || normCmd.contains("टाइमर")) {
+            val tm = Regex("(\\d+)\\s*(sec|second|seconds|s|min|minute|minutes|m|hr|hour|hours|ghanta|ghante|सेकंड|मिनट|घंटा)?").find(normCmd)
+            val num = tm?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val unit = tm?.groupValues?.get(2) ?: "min"
+            if (num > 0) {
+                val secs = when {
+                    unit.startsWith("s") || unit.contains("सेकंड") -> num
+                    unit.startsWith("h") || unit.startsWith("ghant") || unit.contains("घंटा") -> num * 3600
+                    else -> num * 60
+                }
+                val ti = Intent(android.provider.AlarmClock.ACTION_SET_TIMER).apply {
+                    putExtra(android.provider.AlarmClock.EXTRA_LENGTH, secs)
+                    putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, "IGRIS Timer")
+                    putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, false)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                try {
+                    startActivity(ti)
+                    statusTv.text = "Timer set: $num $unit"
+                    try { speakOrb("$num $unit ka timer laga diya") } catch (_: Exception) {}
+                    try { logVoiceToBug("ORB_TIMER", "${num}${unit}") } catch (_: Exception) {}
+                } catch (_: Exception) {
+                    statusTv.text = "Clock app nahi mila"
+                }
+                handler.postDelayed({ finish() }, 900L)
+                return
+            }
+        }
+        if (normCmd.contains("alarm") || normCmd.contains("अलार्म")) {
+            val am1 = Regex("(\\d{1,2})(?::(\\d{2}))?").find(normCmd)
+            var hr = am1?.groupValues?.get(1)?.toIntOrNull() ?: -1
+            val mn = am1?.groupValues?.get(2)?.toIntOrNull() ?: 0
+            if (hr in 0..23 && mn in 0..59) {
+                if ((normCmd.contains("sham") || normCmd.contains("raat") || normCmd.contains("pm")) && hr in 1..11) hr += 12
+                val ai = Intent(android.provider.AlarmClock.ACTION_SET_ALARM).apply {
+                    putExtra(android.provider.AlarmClock.EXTRA_HOUR, hr)
+                    putExtra(android.provider.AlarmClock.EXTRA_MINUTES, mn)
+                    putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, "IGRIS Alarm")
+                    putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, false)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                try {
+                    startActivity(ai)
+                    val lbl = "%02d:%02d".format(hr, mn)
+                    statusTv.text = "Alarm set: $lbl"
+                    try { speakOrb("$lbl ka alarm laga diya") } catch (_: Exception) {}
+                    try { logVoiceToBug("ORB_ALARM", lbl) } catch (_: Exception) {}
+                } catch (_: Exception) {
+                    statusTv.text = "Clock app nahi mila"
+                }
+                handler.postDelayed({ finish() }, 900L)
+                return
+            }
+        }
+        if (normCmd.contains("wifi") || normCmd.contains("wi-fi") || normCmd.contains("वायफाय") || normCmd.contains("वाईफाई")) {
+            try {
+                val wi = if (android.os.Build.VERSION.SDK_INT >= 29) Intent(android.provider.Settings.Panel.ACTION_WIFI)
+                         else Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)
+                startActivity(wi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                statusTv.text = "Wi-Fi panel opened"
+                try { speakOrb("Wi-Fi khol diya") } catch (_: Exception) {}
+            } catch (_: Exception) {}
+            handler.postDelayed({ finish() }, 600L)
+            return
+        }
+        if (normCmd.contains("bluetooth") || normCmd.contains("ब्लूटूथ")) {
+            try {
+                startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                statusTv.text = "Bluetooth opened"
+                try { speakOrb("Bluetooth settings khol di") } catch (_: Exception) {}
+            } catch (_: Exception) {}
+            handler.postDelayed({ finish() }, 600L)
+            return
+        }
+
         // 00a. Daily Controls: Time, Date, Volume, Mute (Hindi + Marathi + English)
         if (normCmd.contains("time") || normCmd.contains("kitne baje") || normCmd.contains("kiti vajle") || normCmd.contains("समय") || normCmd.contains("किती वाजले")) {
             val tStr = java.text.SimpleDateFormat("h:mm a", Locale.US).format(java.util.Date())
