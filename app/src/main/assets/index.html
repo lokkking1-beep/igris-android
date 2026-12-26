@@ -4393,7 +4393,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         });
       } else if (tab === "settings") {
         body.innerHTML = `
-            <div id="sVersionBanner" style="margin:0 0 12px;padding:9px 12px;border-radius:10px;border:1px solid rgba(250,204,21,0.45);background:rgba(250,204,21,0.12);color:#fde68a;font-size:12px;font-weight:700;text-align:center;letter-spacing:0.3px;">IGRIS v134${(window.IgrisNative && typeof window.IgrisNative.getBuildNumber === "function" && window.IgrisNative.getBuildNumber() > 0) ? " • Build #" + window.IgrisNative.getBuildNumber() : ""} (${String(location.href).indexOf("live_index.html") !== -1 ? "Live UI" : "Built-in"})</div>
+            <div id="sVersionBanner" style="margin:0 0 12px;padding:9px 12px;border-radius:10px;border:1px solid rgba(250,204,21,0.45);background:rgba(250,204,21,0.12);color:#fde68a;font-size:12px;font-weight:700;text-align:center;letter-spacing:0.3px;">IGRIS v136${(window.IgrisNative && typeof window.IgrisNative.getBuildNumber === "function" && window.IgrisNative.getBuildNumber() > 0) ? " • Build #" + window.IgrisNative.getBuildNumber() : ""} (${String(location.href).indexOf("live_index.html") !== -1 ? "Live UI" : "Built-in"})</div>
           <div class="field"><label>Assistant Name</label><input id="sName" value="${state.assistantName}"></div>
           <div class="field"><label>Wake Word</label><input id="sWake" value="${state.wakeWord}"></div>
           <div class="field"><label>Gemini API Key (Primary, free tier)</label><input id="sGem" type="password" value="${state.geminiKey}" placeholder="AIza..."></div>
@@ -8240,6 +8240,85 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
   };
 
   setTimeout(function(){ window.refreshIgrisCiStatus(); }, 1000);
+})();
+</script>
+<script>
+(function(){
+  if (window.__igrisPolishV136) return;
+  window.__igrisPolishV136 = true;
+
+  var DEMO_CMDS = [
+    "weather in Pune",
+    "calculate 125 * 48 + 15%",
+    "convert 10 km to miles",
+    "joke sunao",
+    "wiki Nikola Tesla",
+    "make me a tip calculator",
+    "add task complete Python notes",
+    "message Mom: on my way",
+    "currency 100 usd to inr",
+    "define resilience",
+    "ohm v=230 r=46",
+    "reel script Hanuman",
+    "teach: work mode => dnd on and brightness 75",
+    "autopilot open Spotify and play lofi"
+  ];
+
+  var showDemos = false;
+  function applyDemoCollapse() {
+    var chips = document.querySelectorAll("[data-cmd]");
+    var lastAnchor = null;
+    chips.forEach(function(el) {
+      var cmd = el.getAttribute("data-cmd") || "";
+      if (cmd === "help") lastAnchor = el;
+      if (DEMO_CMDS.indexOf(cmd) !== -1) {
+        el.style.display = showDemos ? "" : "none";
+      }
+    });
+    if (lastAnchor && !document.getElementById("igrisDemoToggle")) {
+      var btn = document.createElement(lastAnchor.tagName || "button");
+      btn.id = "igrisDemoToggle";
+      btn.className = lastAnchor.className || "";
+      btn.type = "button";
+      btn.textContent = "Demos ▾";
+      btn.style.opacity = "0.85";
+      btn.addEventListener("click", function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        showDemos = !showDemos;
+        btn.textContent = showDemos ? "Demos ▴" : "Demos ▾";
+        applyDemoCollapse();
+      });
+      if (lastAnchor.parentNode) {
+        lastAnchor.parentNode.insertBefore(btn, lastAnchor.nextSibling);
+      }
+    }
+  }
+
+  // Auto-hide floating side pills when Settings/modal is open so Save & Update never overlap
+  var PILL_RE = /^(?:\s*(?:🧠\s*Hub|🔑\s*Key|🌤️\s*Weather|🐞\s*Dr\.\s*Bug|⚡\s*Core|🛡️\s*@cyber)\s*)$/i;
+  function syncFloatingPills() {
+    var sOpen = false;
+    var sv = document.getElementById("sVersionBanner") || document.getElementById("sSave");
+    if (sv && sv.offsetParent !== null) sOpen = true;
+    var btns = document.querySelectorAll("button, div");
+    for (var i = 0; i < btns.length; i++) {
+      var el = btns[i];
+      if (!el.style) continue;
+      var z = parseInt(el.style.zIndex || "0", 10);
+      if (z >= 2147483000 && el.children.length === 0 && PILL_RE.test(el.textContent || "")) {
+        el.style.visibility = sOpen ? "hidden" : "visible";
+        el.style.pointerEvents = sOpen ? "none" : "auto";
+      }
+    }
+  }
+
+  setTimeout(applyDemoCollapse, 250);
+  setTimeout(syncFloatingPills, 250);
+  setInterval(syncFloatingPills, 450);
+  document.addEventListener("click", function(){
+    setTimeout(syncFloatingPills, 80);
+  }, true);
 })();
 </script>
 </body>
