@@ -30,6 +30,7 @@ class WakeOrbActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var speechRec: SpeechRecognizer? = null
     private var handled = false
+    private var retried = false
     private var wakeText: String = "arise"
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -93,9 +94,10 @@ class WakeOrbActivity : Activity() {
         ))
         setContentView(root)
 
+        try { IgrisWakeService.pauseForOrb() } catch (_: Exception) {}
         playWakeBeep()
         // Short delay so wake beep doesn't pollute mic input
-        handler.postDelayed({ startOrbListening() }, 240L)
+        handler.postDelayed({ startOrbListening() }, 650L)
         // Safety timeout so orb never hangs forever
         handler.postDelayed({
             if (!handled) openMainAndFinish(null)
@@ -152,8 +154,15 @@ class WakeOrbActivity : Activity() {
                     override fun onError(error: Int) {
                         if (handled) return
                         runOnUiThread {
-                            statusTv.text = "Opening IGRIS..."
-                            openMainAndFinish(null)
+                            if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) && !retried) {
+                                retried = true
+                                statusTv.text = "Dobara sun raha hoon..."
+                                stopRecognizer()
+                                handler.postDelayed({ startOrbListening() }, 400L)
+                                return@runOnUiThread
+                            }
+                            statusTv.text = "Mic err=$error — opening IGRIS"
+                            handler.postDelayed({ openMainAndFinish(null) }, 350L)
                         }
                     }
 
@@ -252,6 +261,7 @@ class WakeOrbActivity : Activity() {
 
     override fun onDestroy() {
         stopRecognizer()
+        try { IgrisWakeService.resumeAfterOrb() } catch (_: Exception) {}
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }

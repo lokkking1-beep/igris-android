@@ -27,6 +27,16 @@ import kotlin.random.Random
 
 class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionListener {
     companion object {
+        @Volatile var orbActive: Boolean = false
+        @Volatile private var activeInstance: IgrisWakeService? = null
+        fun pauseForOrb() {
+            orbActive = true
+            try { activeInstance?.speechService?.stop() } catch (_: Exception) {}
+        }
+        fun resumeAfterOrb() {
+            orbActive = false
+            try { activeInstance?.let { s -> if (s.running) s.handler.postDelayed({ if (!orbActive && s.running) s.startVoskListening() }, 700L) } } catch (_: Exception) {}
+        }
         const val CHANNEL_ID = "igris_wake_channel"
         const val ACTION_STOP = "com.igris.assistant.STOP_WAKE"
         private const val VOSK_GRAMMAR = """["arise","a rise","igris","iris","[unk]"]"""
@@ -55,6 +65,7 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         createChannel()
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Igris::WakeMicLock").apply {
@@ -436,6 +447,8 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
+        orbActive = false
         running = false
         handler.removeCallbacksAndMessages(null)
         try { speechService?.stop(); speechService?.shutdown() } catch (_: Exception) {}
