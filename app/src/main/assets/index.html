@@ -8493,5 +8493,35 @@ e.style.pointerEvents=open?"none":"auto";
 }}}
 setInterval(sync,250);
 })();</script>
+<script>(function(){
+if(window.__igrisV155||!window.fetch)return;window.__igrisV155=1;
+var orig=window.fetch.bind(window);
+var lastUiTap=0;
+var skipTxt=["demos","all commands","auto-learn","save configuration","update igris"];
+document.addEventListener("click",function(e){
+var b=e.target&&e.target.closest?e.target.closest("button"):null;
+var t=b?(b.textContent||"").toLowerCase():"";
+if(skipTxt.some(function(x){return t.indexOf(x)>=0;}))lastUiTap=Date.now();
+},true);
+window.fetch=function(inp,init){
+var url=typeof inp==="string"?inp:(inp&&inp.url)||"";
+if(url.indexOf("https://api.groq.com/openai/v1/models")===0){
+try{
+var c=JSON.parse(localStorage.getItem("igris_groq_models_c")||"null");
+if(c&&Date.now()-c.t<1800000){
+return Promise.resolve(new Response(c.b,{status:200,headers:{"Content-Type":"application/json"}}));
+}}catch(_){}
+return orig(inp,init).then(function(r){
+if(r.ok)return r.clone().text().then(function(txt){
+try{localStorage.setItem("igris_groq_models_c",JSON.stringify({t:Date.now(),b:txt}));}catch(_){}
+return r;});
+return r;});
+}
+if(url.indexOf("https://api.groq.com/openai/v1/chat/completions")===0&&(Date.now()-lastUiTap<1500)){
+return Promise.resolve(new Response(JSON.stringify({choices:[{message:{content:""}}]}),{status:200,headers:{"Content-Type":"application/json"}}));
+}
+return orig(inp,init);
+};
+})();</script>
 </body>
 </html>
