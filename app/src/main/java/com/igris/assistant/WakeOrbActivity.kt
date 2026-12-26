@@ -698,6 +698,30 @@ class WakeOrbActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
         statusTv.text = cmd
         val normCmd = normalizeVoiceCmd(cmd)
+        // 00c. Personal Nickname Memory ("yaad rakho mera bhai rohit hai")
+        val nickPrefs = getSharedPreferences("igris_nicknames", android.content.Context.MODE_PRIVATE)
+        if (normCmd.contains("yaad rakho") || normCmd.contains("save nickname") || normCmd.contains("याद रखो")) {
+            val nm = Regex("(?:yaad rakho|save nickname|याद रखो)\\s+(?:mera\\s+|meri\\s+|mere\\s+|my\\s+)?(\\S+)\\s+(?:ka naam\\s+|name\\s+|is\\s+)?([\\p{L}\\s]{2,24}?)(?:\\s+hai|\\s+आहे|$)").find(normCmd)
+            val key = nm?.groupValues?.get(1)?.trim().orEmpty()
+            val valName = nm?.groupValues?.get(2)?.trim().orEmpty()
+            if (key.length >= 2 && valName.length >= 2) {
+                nickPrefs.edit().putString(key, valName).apply()
+                statusTv.text = "Saved: $key -> $valName"
+                try { speakOrb("Yaad rakh liya, $key matlab $valName") } catch (_: Exception) {}
+                try { logVoiceToBug("ORB_NICK", "$key=$valName") } catch (_: Exception) {}
+                handler.postDelayed({ finish() }, 1800L)
+                return
+            }
+        }
+        if (normCmd.contains("nicknames") || normCmd.contains("nickname dikhao") || normCmd.contains("kya yaad hai")) {
+            val all = nickPrefs.all.entries.joinToString(", ") { "${it.key}=${it.value}" }
+            val msg = if (all.isBlank()) "Koi nickname saved nahi hai" else all
+            statusTv.text = msg
+            try { speakOrb(if (all.isBlank()) "Abhi koi nickname saved nahi hai" else "Saved nicknames dikha diye") } catch (_: Exception) {}
+            handler.postDelayed({ finish() }, 2400L)
+            return
+        }
+
         // 00b. Voice Timer, Alarm & Quick Settings Panels
         if (normCmd.contains("timer") || normCmd.contains("टाइमर")) {
             val tm = Regex("(\\d+)\\s*(sec|second|seconds|s|min|minute|minutes|m|hr|hour|hours|ghanta|ghante|सेकंड|मिनट|घंटा)?").find(normCmd)
@@ -901,7 +925,9 @@ class WakeOrbActivity : Activity() {
                     handler.postDelayed({ finish() }, 1600L)
                     return
                 }
-                val aliases = contactAliases(nameQuery)
+                val mappedNick = nickPrefs.getString(nameQuery, null)
+                val resolvedName = if (!mappedNick.isNullOrBlank()) mappedNick else nameQuery
+                val aliases = contactAliases(resolvedName)
                 val aliasPhons = aliases.map { phoneticNorm(it) }.filter { it.length >= 2 }.toSet()
                 try {
                     val proj = arrayOf(
