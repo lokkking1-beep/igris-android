@@ -206,14 +206,127 @@ class WakeOrbActivity : Activity() {
         }
     }
 
+    private fun normalizeVoiceCmd(raw: String): String {
+        var t = raw.trim().lowercase(Locale.ROOT)
+        // Common STT app-name fixes
+        val fixes = listOf(
+            "what's app" to "whatsapp",
+            "whats app" to "whatsapp",
+            "watsapp" to "whatsapp",
+            "what app" to "whatsapp",
+            "whatsapp" to "whatsapp",
+            "you tube" to "youtube",
+            "u tube" to "youtube",
+            "yutub" to "youtube",
+            "utube" to "youtube",
+            "insta gram" to "instagram",
+            "instagrm" to "instagram",
+            "tele gram" to "telegram",
+            "face book" to "facebook",
+            "snap chat" to "snapchat",
+            "g pay" to "gpay",
+            "google pay" to "gpay",
+            "phone pay" to "phonepe",
+            "pay tm" to "paytm",
+            "gamer flat" to "gamerfleet",
+            "gamer flip" to "gamerfleet",
+            "gamer flit" to "gamerfleet",
+            "gamer flight" to "gamerfleet",
+            "garfleet" to "gamerfleet",
+            "batti jalao" to "torch on",
+            "batti chalu" to "torch on",
+            "batti band" to "torch off",
+            "flash on" to "torch on",
+            "flash off" to "torch off",
+            "flashlight on" to "torch on",
+            "flashlight off" to "torch off",
+            "टॉर्च चालू" to "torch on",
+            "टॉर्च बंद" to "torch off",
+            "बत्ती चालू" to "torch on",
+            "बत्ती बंद" to "torch off",
+            "उजेड चालू" to "torch on",
+            "उजेड बंद" to "torch off",
+            "फ्लॅशलाइट चालू" to "torch on",
+            "फ्लॅशलाइट बंद" to "torch off",
+            "कॅमेरा उघडा" to "camera open",
+            "कैमरा खोलो" to "camera open",
+            "camera kholo" to "camera open",
+            "camera ughda" to "camera open",
+            "photo khicho" to "camera open",
+            "selfie lo" to "camera open",
+            "ughada" to "open",
+            "ughda" to "open",
+            "ughad" to "open",
+            "उघडा" to "open",
+            "उघड" to "open"
+        )
+        for ((bad, good) in fixes) {
+            if (t.contains(bad)) t = t.replace(bad, good)
+        }
+        // Single-word STT verb/alias fixes
+        t = t.replace(Regex("\\b(col|kol|kaal)\\b"), "call")
+            .replace(Regex("\\b(lest|letest)\\b"), "latest")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return t
+    }
+
     private fun handleSpokenCommand(cmd: String) {
         handled = true
         stopRecognizer()
         handler.removeCallbacksAndMessages(null)
         statusTv.text = cmd
+        val normCmd = normalizeVoiceCmd(cmd)
+
+        // 00. Instant Hindi/Marathi/English Quick Actions (Torch, Camera, Battery)
+        if (normCmd.contains("torch on") || normCmd.contains("torch chalu") || (normCmd.contains("torch") && normCmd.contains("on"))) {
+            try {
+                val cm = getSystemService(android.content.Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+                cm.cameraIdList.firstOrNull()?.let { cm.setTorchMode(it, true) }
+                statusTv.text = "Torch ON!"
+            } catch (e: Exception) {
+                statusTv.text = "Torch error: ${e.message}"
+            }
+            handler.postDelayed({ finish() }, 900L)
+            return
+        }
+        if (normCmd.contains("torch off") || normCmd.contains("torch band") || (normCmd.contains("torch") && normCmd.contains("off"))) {
+            try {
+                val cm = getSystemService(android.content.Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+                cm.cameraIdList.firstOrNull()?.let { cm.setTorchMode(it, false) }
+                statusTv.text = "Torch OFF!"
+            } catch (e: Exception) {
+                statusTv.text = "Torch error: ${e.message}"
+            }
+            handler.postDelayed({ finish() }, 900L)
+            return
+        }
+        if (normCmd.contains("camera open") || normCmd.contains("open camera")) {
+            try {
+                startActivity(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                statusTv.text = "Camera khol diya!"
+            } catch (_: Exception) {}
+            handler.postDelayed({ finish() }, 600L)
+            return
+        }
+        if (normCmd.contains("battery") || normCmd.contains("charge kitna") || normCmd.contains("बॅटरी") || normCmd.contains("बैटरी")) {
+            try {
+                val bm = getSystemService(android.content.Context.BATTERY_SERVICE) as android.os.BatteryManager
+                val pct = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                statusTv.text = "Battery: $pct%"
+                try {
+                    val sp = getSharedPreferences("igris_voice_log", android.content.Context.MODE_PRIVATE)
+                    val prev = sp.getString("log", "") ?: ""
+                    val lines = (prev.split("\n").filter { it.isNotBlank() } + "ORB_BAT | $pct%").takeLast(40)
+                    sp.edit().putString("log", lines.joinToString("\n")).apply()
+                } catch (_: Exception) {}
+            } catch (_: Exception) {}
+            handler.postDelayed({ finish() }, 1800L)
+            return
+        }
 
         // 0a. Smart Voice Call (contact name ya phone number)
-        val lowCall = cmd.lowercase(Locale.ROOT)
+        val lowCall = normCmd
         val isCallCmd = !lowCall.contains("youtube") && !lowCall.contains("video") && !lowCall.contains("whatsapp") && (
             Regex("\\b(call|dial)\\b").containsMatchIn(lowCall) ||
             lowCall.contains("phone lagao") || lowCall.contains("phone karo") || lowCall.contains("phone mila") ||
@@ -311,7 +424,7 @@ class WakeOrbActivity : Activity() {
         }
 
         // 0. Smart YouTube search ("YouTube par GamerFleet ki video", "YouTube search lofi", etc.)
-        val low = cmd.lowercase(Locale.ROOT)
+        val low = normCmd
         if (low.contains("youtube") || low.contains("यूट्यूब") || low.contains("युटुब") || low.contains("ki video") || low.contains("video lagao") || low.contains("video dikhao") || low.contains("video chalao") || low.contains("video chalu") || low.contains("latest video") || low.contains("letest video") || low.contains("lest video") || low.contains("video latest") || low.contains("video letest") || low.contains("video lest") || low.contains("new video") || low.contains("nayi video") || low.contains("naya video") || low.contains("last video") || low.contains("song lagao") || low.contains("gaana") || low.contains("लेटेस्ट") || low.contains("नई वीडियो")) {
             val cleaned = (" " + low + " ")
                 .replace(Regex("\\b(youtube|open|kholo|khol|chalu|chala|chalao|lagao|laga|do|de|dena|kar|search|karo|dikhao|play|on|per|par|pe|mein|me|usmein|usme|ismein|isme|ki|ka|ke|video|videos|song|songs|gaana|latest|letest|lest|last|new|naya|nayi|nai|recent|taza|taaza|wali|vali|the|a|in|for|please)\\b"), " ")
