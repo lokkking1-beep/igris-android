@@ -5124,6 +5124,19 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         if (isBugCommand(cmd)) return showBugReportInChat();
         const t0 = Date.now();
         igrisLog("CMD", cmd, "info");
+      if (window.IgrisNative && typeof window.IgrisNative.tryReflex === "function") {
+        try {
+          const _rflx = window.IgrisNative.tryReflex(String(cmd || ""));
+          if (_rflx && String(_rflx).trim()) {
+            const _rTxt = String(_rflx).trim();
+            igrisLog("REFLEX", _rTxt, "info");
+            if (typeof speakText === "function") speakText(_rTxt);
+            else if (typeof addBubble === "function") addBubble("igris", _rTxt);
+            else if (typeof window.IgrisNative.toast === "function") window.IgrisNative.toast(_rTxt);
+            return _rTxt;
+          }
+        } catch (_re) { igrisLog("REFLEX", String(_re), "warn"); }
+      }
         try {
           const out = await origExec.apply(this, arguments);
           const dt = Date.now() - t0;

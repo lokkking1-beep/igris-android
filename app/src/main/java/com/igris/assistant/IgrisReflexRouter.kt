@@ -143,6 +143,7 @@ object IgrisReflexRouter {
             "youtube" to "com.google.android.youtube",
             "whatsapp" to "com.whatsapp",
             "यूट्यूब" to "com.google.android.youtube",
+            "युटुब" to "com.google.android.youtube",
             "यू ट्यूब" to "com.google.android.youtube",
             "व्हाट्सएप" to "com.whatsapp",
             "व्हाट्सऐप" to "com.whatsapp",
@@ -165,7 +166,7 @@ object IgrisReflexRouter {
             q.contains("chalao") || q.contains("chalu karo") || q.contains("open karo") ||
             q.contains("लगा दो") || q.contains("लगाओ") || q.contains("खोलो") ||
             q.contains("खोल दो") || q.contains("चलाओ") || q.contains("चला दो") ||
-            q.contains("चालू करो") || q.contains("ओपन करो")
+            q.contains("चालू करो") || q.contains("ओपन करो") || q.contains("स्टार्ट करो") || q.contains("start karo")
         if (isOpenCmd) {
             for ((name, pkgName) in apps) {
                 if (q.contains(name)) {
