@@ -936,23 +936,37 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         @JavascriptInterface
-                @JavascriptInterface
-        fun getBuildNumber(): Int = IgrisUpdater.getInstalledBuild(this@MainActivity)
+        fun getBuildNumber(): Int = IgrisUpdater.getInstalledBuild(act)
 
         @JavascriptInterface
         fun checkGitHubUpdate() {
-            IgrisUpdater.checkAndUpdate(this@MainActivity) { msg ->
-                runOnUiThread {
+            IgrisUpdater.checkAndUpdate(act) { msg ->
+                act.runOnUiThread {
                     try {
                         val q = org.json.JSONObject.quote(msg)
-                        webView.evaluateJavascript("window.onIgrisUpdateStatus && window.onIgrisUpdateStatus($q);", null)
+                        var wv: android.webkit.WebView? = null
+                        val stack = java.util.ArrayDeque<android.view.View>()
+                        act.window?.decorView?.let { stack.add(it) }
+                        while (stack.isNotEmpty() && wv == null) {
+                            val v = stack.removeFirst()
+                            if (v is android.webkit.WebView) { wv = v; break }
+                            if (v is android.view.ViewGroup) {
+                                for (i in 0 until v.childCount) stack.add(v.getChildAt(i))
+                            }
+                        }
+                        if (wv != null) {
+                            wv.evaluateJavascript("window.onIgrisUpdateStatus && window.onIgrisUpdateStatus($q);", null)
+                        } else {
+                            android.widget.Toast.makeText(act, msg, android.widget.Toast.LENGTH_SHORT).show()
+                        }
                     } catch (_: Exception) {
-                        android.widget.Toast.makeText(this@MainActivity, msg, android.widget.Toast.LENGTH_SHORT).show()
+                        android.widget.Toast.makeText(act, msg, android.widget.Toast.LENGTH_SHORT).show()
                     }
                 }
             }
         }
 
+        @JavascriptInterface
         fun tryReflex(text: String): String {
             return try { IgrisReflexRouter.tryHandle(act, text) ?: "" } catch (_: Exception) { "" }
         }
