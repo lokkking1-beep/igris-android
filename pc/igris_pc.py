@@ -23,7 +23,7 @@ except ImportError:
     psutil = None
 
 PORT = 8765
-VERSION = 'v5.6'
+VERSION = 'v5.7'
 RAW_PY_URL = 'https://raw.githubusercontent.com/lokkking1-beep/igris-android/main/pc/igris_pc.py'
 CACHE_DIR = os.path.join(os.getenv('LOCALAPPDATA') or os.path.expanduser('~'), 'IGRIS')
 HUD_CACHE = os.path.join(CACHE_DIR, 'hud_cache.html')
@@ -41,6 +41,7 @@ STATE = {
     "net_kb": 0.0,
     "last_cmd": "v5.0 boot",
     "last_reply": "Stark Expo Hyper-Engine online",
+    "last_seq": 0,
     "theme": "cyan",
     "host": platform.node(),
 }
@@ -172,6 +173,20 @@ def press_vk(code_hex):
         pass
 
 
+def speak_win(text):
+    if not IS_WIN or not text:
+        return
+    clean = re.sub(r"[^a-zA-Z0-9 .,:!?'-]", " ", str(text))[:180].replace("'", " ")
+    def _run():
+        try:
+            ps = f"Add-Type -AssemblyName System.Speech;$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;$s.Rate=0;$s.Volume=100;$s.Speak('{clean}')"
+            subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12)
+        except Exception:
+            pass
+    threading.Thread(target=_run, daemon=True).start()
+
+
 def execute_cmd(raw):
     cmd = (raw or "").strip()
     lc = cmd.lower()
@@ -236,6 +251,8 @@ def execute_cmd(raw):
     else:
         rep = f"Executed: {cmd}"
     STATE["last_reply"] = rep
+    STATE["last_seq"] = STATE.get("last_seq", 0) + 1
+    speak_win(rep)
     return rep
 
 
@@ -357,6 +374,7 @@ HUD_HTML = r"""<!DOCTYPE html>
         <button class="btn" data-th="green">Green</button>
       </div>
       <div class="pills">
+        <button class="btn" id="micB" title="Speak directly to PC">🎤 Mic</button>
         <button class="btn" id="sfxB">🔇 SFX</button>
         <button class="btn" id="mp3B" title="Load your HUD MP3 once">🎵 MP3</button>
         <button class="btn" id="voiB">🔊 Voice</button>
@@ -558,9 +576,33 @@ HUD_HTML = r"""<!DOCTYPE html>
   window.cmd=async c=>{if(!c)return;blade(c.includes("lock")||c.includes("clean"));fire(1.3);try{const j=await(await fetch("/cmd",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cmd:c})})).json();$("rep").textContent="» "+c+" → "+(j.reply||"OK");toast(j.reply||"OK");if(c.includes("theme "))setTh(c.split(" ")[1]);poll();}catch(e){}};
   $("cf").onsubmit=e=>{e.preventDefault();const v=$("ci").value.trim();if(v){cmd(v);$("ci").value="";}};
   const nh=Array(32).fill(4),ng=$("ng").getContext("2d");
+  let seenSeq=0;
+  function speakHUD(txt){try{const u=new SpeechSynthesisUtterance(txt);u.lang="en-IN";u.rate=.94;u.pitch=.72;speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}}
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  let rec=null,listening=false;
+  $("micB").onclick=()=>{
+    if(!SR){toast("Chrome mic unsupported here");return;}
+    if(!rec){
+      rec=new SR();rec.lang="en-IN";rec.continuous=false;rec.interimResults=false;
+      rec.onstart=()=>{listening=true;$("micB").textContent="🔴 Sun raha...";$("micB").classList.add("act");fire(.8);};
+      rec.onend=()=>{listening=false;$("micB").textContent="🎤 Mic";$("micB").classList.remove("act");};
+      rec.onerror=()=>{listening=false;$("micB").textContent="🎤 Mic";$("micB").classList.remove("act");toast("Mic error - permission check karo");};
+      rec.onresult=e=>{const t=e.results[0][0].transcript.trim();if(t){toast("🎤 "+t);cmd(t);}};
+    }
+    if(listening){rec.stop();}else{try{rec.start();}catch(e){}}
+  };
   async function poll(){
     try{
       const s=await(await fetch("/status")).json();
+      if(typeof s.last_seq==="number"&&s.last_seq>seenSeq){
+        const first=(seenSeq===0); seenSeq=s.last_seq;
+        if(!first){
+          $("rep").textContent="» "+s.last_cmd+" → "+s.last_reply;
+          toast("📱 "+s.last_reply);
+          fire(1.55);
+          if(sfx)speakHUD(s.last_reply);
+        }
+      }
       $("cpuV").textContent=s.cpu+"%";$("cpuR").setAttribute("stroke-dashoffset",String(194.8*(1-s.cpu/100)));
       $("ramV").textContent=s.ram+"%";$("ramR").setAttribute("stroke-dashoffset",String(219.9*(1-s.ram/100)));
       $("batV").textContent=s.bat+"%";$("batR").setAttribute("stroke-dashoffset",String(182.2*(1-s.bat/100)));
@@ -936,7 +978,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     ip = local_ip()
-    print(f"IGRIS PC v5.6 (IGRIS ARISE Crystalline Hex Mesh Ball + Smart Update): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
+    print(f"IGRIS PC v5.7 (Phone-to-PC Native Voice Reply + Mic + Smart Update): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
     threading.Thread(target=stats_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     threading.Thread(target=lambda: (time.sleep(0.8), webbrowser.open(f"http://127.0.0.1:{PORT}/hud")), daemon=True).start()
