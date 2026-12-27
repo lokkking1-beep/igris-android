@@ -28,6 +28,12 @@ object IgrisPcBridge {
         var q = raw.lowercase()
         q = q.replace(Regex("\\b(igris|pc|laptop|computer|desktop|windows|par|per|pe|mein|me|ka|ki|ke|ko|ek|koi|naya|new|latest|video|videos|gaana|gana|song|songs|music|youtube|yt|laga|lagao|laga do|lagado|chala|chalao|chala do|chalado|baja|bajao|baja do|play|kholo|khol|karo|kardo|kar do|du|do|de|ya|bhai|yaar)\\b"), " ")
         q = q.replace(Regex("\\s+"), " ").trim()
+        // Phonetic STT auto-fixes for Indian YouTube creators
+        q = q.replace(Regex("\\bgamer\\s*(seat|feat|feet|sweet|flit|fleet|fit|beat|cheat|street)\\b"), "gamerfleet")
+        q = q.replace(Regex("\\b(techno|tekno)\\s*gamers?z?\\b"), "techno gamerz")
+        q = q.replace(Regex("\\bcarry\\s*minati\\b"), "carryminati")
+        q = q.replace(Regex("\\btotal\\s*gaming\\b"), "total gaming")
+        q = q.replace(Regex("\\btriggered\\s*insan\\b"), "triggered insaan")
         return q
     }
 
