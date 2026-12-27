@@ -40,7 +40,8 @@ object IgrisPcBridge {
         val wantsMedia = Regex("\\b(play|laga|lagao|lagado|chala|chalao|chalado|baja|bajao|video|gaana|gana|song|music)\\b").containsMatchIn(lc)
         if (wantsMedia) {
             val q = extractPlayQuery(raw)
-            if (q.isNotBlank()) return "play $q"
+            val isLat = Regex("\\b(latest|new|naya|recent|aaj)\\b").containsMatchIn(lc)
+            if (q.isNotBlank()) return if (isLat) "play latest $q" else "play $q"
         }
         return when {
             lc.contains("lock") || lc.contains("band karo") -> "lock"
