@@ -23,7 +23,7 @@ except ImportError:
     psutil = None
 
 PORT = 8765
-VERSION = 'v5.9'
+VERSION = 'v6.0'
 RAW_PY_URL = 'https://raw.githubusercontent.com/lokkking1-beep/igris-android/main/pc/igris_pc.py'
 CACHE_DIR = os.path.join(os.getenv('LOCALAPPDATA') or os.path.expanduser('~'), 'IGRIS')
 HUD_CACHE = os.path.join(CACHE_DIR, 'hud_cache.html')
@@ -187,34 +187,61 @@ def speak_win(text):
     threading.Thread(target=_run, daemon=True).start()
 
 
+def _yt_get(url):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+    })
+    return urllib.request.urlopen(req, timeout=6).read().decode("utf-8", "ignore")
+
+
 def open_youtube_query(q, latest=False):
     q = re.sub(r"\s+", " ", q).strip()
     if not q:
         webbrowser.open("https://www.youtube.com")
         return "YouTube opened"
     enc = urllib.parse.quote_plus(q)
-    # sp=CAI%253D sorts YouTube results by Upload Date (newest/latest first)
+    q_compact = re.sub(r"[^a-z0-9]", "", q.lower())
+    # 1. Try OFFICIAL channel lookup first (sp=EgIQAg%253D%253D = Channels filter)
+    # A channel's /videos tab ALWAYS lists its real latest official upload first (zero fan/clip channels!)
+    try:
+        ch_html = _yt_get(f"https://www.youtube.com/results?search_query={enc}&sp=EgIQAg%253D%253D")
+        ch_id = None
+        ch_name = q
+        for m in re.finditer(r'"channelRenderer":\{"channelId":"(UC[a-zA-Z0-9_-]{22})".*?"title":\{"simpleText":"([^"]+)"', ch_html):
+            cid, cname = m.group(1), m.group(2)
+            cnorm = re.sub(r"[^a-z0-9]", "", cname.lower())
+            if q_compact and (q_compact in cnorm or cnorm in q_compact):
+                ch_id, ch_name = cid, cname
+                break
+        if not ch_id:
+            m0 = re.search(r'"channelRenderer":\{"channelId":"(UC[a-zA-Z0-9_-]{22})".*?"title":\{"simpleText":"([^"]+)"', ch_html)
+            if m0 and len(q.split()) <= 3 and latest:
+                ch_id, ch_name = m0.group(1), m0.group(2)
+        if ch_id:
+            v_html = _yt_get(f"https://www.youtube.com/channel/{ch_id}/videos")
+            vm = re.search(r'"videoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})"', v_html)
+            if vm:
+                webbrowser.open(f"https://www.youtube.com/watch?v={vm.group(1)}&autoplay=1")
+                return f"Playing latest video from {ch_name}"
+    except Exception:
+        pass
+    # 2. Fallback: regular video search (good for songs/topics like "Kesariya Arijit")
     target = f"https://www.youtube.com/results?search_query={enc}" + ("&sp=CAI%253D" if latest else "")
     vid = None
     try:
-        req = urllib.request.Request(target, headers={
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
-            "Accept-Language": "en-US,en;q=0.9",
-        })
-        html = urllib.request.urlopen(req, timeout=6).read().decode("utf-8", "ignore")
-        # Prefer full videoRenderer entries over ads/shorts
-        for vm in re.finditer(r'"videoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})"', html):
+        html = _yt_get(target)
+        vm = re.search(r'"videoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})"', html)
+        if vm:
             vid = vm.group(1)
-            break
-        if not vid:
+        else:
             m = re.search(r'"videoId":"([a-zA-Z0-9_-]{11})"', html)
             if m:
                 vid = m.group(1)
     except Exception:
         pass
     if vid:
-        url = f"https://www.youtube.com/watch?v={vid}&autoplay=1"
-        webbrowser.open(url)
+        webbrowser.open(f"https://www.youtube.com/watch?v={vid}&autoplay=1")
         return f"Playing {'latest ' if latest else ''}{q} on YouTube"
     webbrowser.open(target)
     return f"Searching {'latest ' if latest else ''}{q} on YouTube"
@@ -1021,7 +1048,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     ip = local_ip()
-    print(f"IGRIS PC v5.9 (YouTube LATEST Video Auto-Play + Native Voice Reply): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
+    print(f"IGRIS PC v6.0 (Official Channel Latest Video Auto-Play): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
     threading.Thread(target=stats_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     threading.Thread(target=lambda: (time.sleep(0.8), webbrowser.open(f"http://127.0.0.1:{PORT}/hud")), daemon=True).start()
