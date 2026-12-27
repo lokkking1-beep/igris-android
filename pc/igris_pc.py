@@ -23,7 +23,7 @@ except ImportError:
     psutil = None
 
 PORT = 8765
-VERSION = 'v6.2'
+VERSION = 'v6.3'
 RAW_PY_URL = 'https://raw.githubusercontent.com/lokkking1-beep/igris-android/main/pc/igris_pc.py'
 CACHE_DIR = os.path.join(os.getenv('LOCALAPPDATA') or os.path.expanduser('~'), 'IGRIS')
 HUD_CACHE = os.path.join(CACHE_DIR, 'hud_cache.html')
@@ -1087,6 +1087,7 @@ def start_floating_orb():
         W, H = 190, 215
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         root.geometry(f"{W}x{H}+{sw - W - 26}+{sh - H - 72}")
+        print("Floating Golden IGRIS Orb active!")
 
         cv = tk.Canvas(root, width=W, height=H, bg=bg, highlightthickness=0, bd=0, cursor="hand2")
         cv.pack()
@@ -1197,17 +1198,23 @@ def start_floating_orb():
 
         tick()
         root.mainloop()
-    except Exception:
-        pass
+    except Exception as e:
+        print("Orb error:", e)
 
 
 def main():
     ip = local_ip()
-    print(f"IGRIS PC v6.2 (Floating Golden Orb + Shadow-Knight Voice): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
+    print(f"IGRIS PC v6.3 (Main-Thread Floating Golden Orb): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
     threading.Thread(target=stats_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     threading.Thread(target=lambda: (time.sleep(0.8), webbrowser.open(f"http://127.0.0.1:{PORT}/hud")), daemon=True).start()
-    threading.Thread(target=start_floating_orb, daemon=True).start()
+    if IS_WIN:
+        # Run HTTP server in background daemon so Tkinter Floating Orb owns the MAIN thread (required on Windows!)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            start_floating_orb()
+        except Exception as e:
+            print("Floating orb error:", e)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
