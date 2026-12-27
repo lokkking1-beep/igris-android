@@ -26,7 +26,7 @@ object IgrisPcBridge {
 
     private fun mapToPcCmd(raw: String, norm: String): String {
         val lc = (raw + " " + norm).lowercase()
-        val typeM = Regex("(?:pc\s+)?(?:type|likho)\s+(.+)").find(raw.trim(), 0)
+        val typeM = Regex("(?:pc\\s+)?(?:type|likho)\\s+(.+)").find(raw.trim(), 0)
         if (typeM != null && (lc.contains("pc") || lc.contains("laptop") || lc.contains("computer"))) {
             return "type " + typeM.groupValues[1].trim()
         }
@@ -47,7 +47,7 @@ object IgrisPcBridge {
             lc.contains("cyan") || lc.contains("blue") -> "theme cyan"
             lc.contains("red") || lc.contains("lal") -> "theme red"
             lc.contains("green") || lc.contains("hara") -> "theme green"
-            else -> raw.replace(Regex("(?i)\b(pc|laptop|computer|desktop|par|pe|mein|me|karo|kardo|kar do)\b"), "").trim().ifBlank { "status" }
+            else -> raw.replace(Regex("(?i)\\b(pc|laptop|computer|desktop|par|pe|mein|me|karo|kardo|kar do)\\b"), "").trim().ifBlank { "status" }
         }
     }
 
@@ -85,15 +85,14 @@ object IgrisPcBridge {
         onReply: (String) -> Unit
     ): Boolean {
         val lc = (rawCmd + " " + normCmd).lowercase()
-        // Set PC IP by voice: "pc ip 192.168.1.9"
-        val ipM = Regex("(?:pc|laptop|computer)\s*ip\s*([0-9]{1,3}(?:\.[0-9]{1,3}){3})").find(lc)
+        val ipM = Regex("(?:pc|laptop|computer)\\s*ip\\s*([0-9]{1,3}(?:\\.[0-9]{1,3}){3})").find(lc)
         if (ipM != null) {
             val newIp = ipM.groupValues[1]
             setIp(ctx, newIp)
             onReply("PC IP set ho gaya: $newIp")
             return true
         }
-        val isPc = Regex("\b(pc|laptop|computer|desktop|windows)\b").containsMatchIn(lc)
+        val isPc = Regex("\\b(pc|laptop|computer|desktop|windows)\\b").containsMatchIn(lc)
         if (!isPc) return false
 
         val pcCmd = mapToPcCmd(rawCmd, normCmd)
