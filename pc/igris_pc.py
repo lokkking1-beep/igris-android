@@ -23,7 +23,7 @@ except ImportError:
     psutil = None
 
 PORT = 8765
-VERSION = 'v6.0'
+VERSION = 'v6.1'
 RAW_PY_URL = 'https://raw.githubusercontent.com/lokkking1-beep/igris-android/main/pc/igris_pc.py'
 CACHE_DIR = os.path.join(os.getenv('LOCALAPPDATA') or os.path.expanduser('~'), 'IGRIS')
 HUD_CACHE = os.path.join(CACHE_DIR, 'hud_cache.html')
@@ -173,15 +173,34 @@ def press_vk(code_hex):
         pass
 
 
+def _igris_chime():
+    if not IS_WIN:
+        return
+    try:
+        import winsound
+        winsound.Beep(523, 55)
+        winsound.Beep(784, 70)
+    except Exception:
+        pass
+
+
 def speak_win(text):
     if not IS_WIN or not text:
         return
     clean = re.sub(r"[^a-zA-Z0-9 .,:!?'-]", " ", str(text))[:180].replace("'", " ")
     def _run():
+        _igris_chime()
         try:
-            ps = f"Add-Type -AssemblyName System.Speech;$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;$s.Rate=0;$s.Volume=100;$s.Speak('{clean}')"
+            ps = (
+                "Add-Type -AssemblyName System.Speech;"
+                "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;"
+                "$v=$s.GetInstalledVoices()|Where-Object{$_.VoiceInfo.Gender -eq 'Male' -or $_.VoiceInfo.Name -match 'David|Mark|Ravi|George'}|Select-Object -First 1;"
+                "if($v){$s.SelectVoice($v.VoiceInfo.Name)};"
+                "$s.Rate=-1;$s.Volume=100;"
+                f"$s.Speak('{clean}')"
+            )
             subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12)
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=14)
         except Exception:
             pass
     threading.Thread(target=_run, daemon=True).start()
@@ -223,7 +242,7 @@ def open_youtube_query(q, latest=False):
             vm = re.search(r'"videoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})"', v_html)
             if vm:
                 webbrowser.open(f"https://www.youtube.com/watch?v={vm.group(1)}&autoplay=1")
-                return f"Playing latest video from {ch_name}"
+                return f"Yes boss. Playing latest video from {ch_name}"
     except Exception:
         pass
     # 2. Fallback: regular video search (good for songs/topics like "Kesariya Arijit")
@@ -242,7 +261,7 @@ def open_youtube_query(q, latest=False):
         pass
     if vid:
         webbrowser.open(f"https://www.youtube.com/watch?v={vid}&autoplay=1")
-        return f"Playing {'latest ' if latest else ''}{q} on YouTube"
+        return f"Yes boss. Playing {'latest ' if latest else ''}{q} on YouTube"
     webbrowser.open(target)
     return f"Searching {'latest ' if latest else ''}{q} on YouTube"
 
@@ -301,7 +320,7 @@ def execute_cmd(raw):
     elif "lock" in lc:
         if IS_WIN:
             subprocess.Popen(["rundll32.exe", "user32.dll,LockWorkStation"])
-        rep = "Workstation locked"
+        rep = "Workstation locked, boss."
     elif "vol up" in lc:
         press_vk("0xAF"); press_vk("0xAF"); rep = "Volume up"
     elif "vol down" in lc:
@@ -647,7 +666,7 @@ HUD_HTML = r"""<!DOCTYPE html>
   $("cf").onsubmit=e=>{e.preventDefault();const v=$("ci").value.trim();if(v){cmd(v);$("ci").value="";}};
   const nh=Array(32).fill(4),ng=$("ng").getContext("2d");
   let seenSeq=0;
-  function speakHUD(txt){try{const u=new SpeechSynthesisUtterance(txt);u.lang="en-IN";u.rate=.94;u.pitch=.72;speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}}
+  function speakHUD(txt){try{const u=new SpeechSynthesisUtterance(txt);u.lang="en-IN";u.rate=.88;u.pitch=.58;speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}}
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
   let rec=null,listening=false;
   $("micB").onclick=()=>{
@@ -668,9 +687,9 @@ HUD_HTML = r"""<!DOCTYPE html>
         const first=(seenSeq===0); seenSeq=s.last_seq;
         if(!first){
           $("rep").textContent="» "+s.last_cmd+" → "+s.last_reply;
-          toast("📱 "+s.last_reply);
-          fire(1.55);
-          if(sfx)speakHUD(s.last_reply);
+          toast("⚔️ "+s.last_reply);
+          fire(1.75);
+          if(sfx){playConnChime();dataTicks(4);speakHUD(s.last_reply);}
         }
       }
       $("cpuV").textContent=s.cpu+"%";$("cpuR").setAttribute("stroke-dashoffset",String(194.8*(1-s.cpu/100)));
@@ -1048,7 +1067,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     ip = local_ip()
-    print(f"IGRIS PC v6.0 (Official Channel Latest Video Auto-Play): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
+    print(f"IGRIS PC v6.1 (Shadow-Knight Voice + HUD SFX Personality): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
     threading.Thread(target=stats_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     threading.Thread(target=lambda: (time.sleep(0.8), webbrowser.open(f"http://127.0.0.1:{PORT}/hud")), daemon=True).start()
