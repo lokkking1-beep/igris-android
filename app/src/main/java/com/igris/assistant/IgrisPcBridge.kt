@@ -1,6 +1,8 @@
 package com.igris.assistant
 
 import android.content.Context
+import android.media.AudioManager
+import android.media.ToneGenerator
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -13,6 +15,16 @@ object IgrisPcBridge {
     private const val KEY_IP = "pc_ip"
     private const val DEFAULT_IP = "192.168.1.9"
     private const val PORT = 8765
+
+    private fun playAckChirp(ok: Boolean) {
+        try {
+            val tg = ToneGenerator(AudioManager.STREAM_MUSIC, 65)
+            tg.startTone(if (ok) ToneGenerator.TONE_PROP_ACK else ToneGenerator.TONE_PROP_NACK, 120)
+            Thread {
+                try { Thread.sleep(220); tg.release() } catch (_: Exception) {}
+            }.start()
+        } catch (_: Exception) {}
+    }
 
     fun getIp(ctx: Context): String {
         val sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
@@ -28,7 +40,6 @@ object IgrisPcBridge {
         var q = raw.lowercase()
         q = q.replace(Regex("\\b(igris|pc|laptop|computer|desktop|windows|par|per|pe|mein|me|ka|ki|ke|ko|ek|koi|naya|new|latest|video|videos|gaana|gana|song|songs|music|youtube|yt|laga|lagao|laga do|lagado|chala|chalao|chala do|chalado|baja|bajao|baja do|play|kholo|khol|karo|kardo|kar do|du|do|de|ya|bhai|yaar)\\b"), " ")
         q = q.replace(Regex("\\s+"), " ").trim()
-        // Phonetic STT auto-fixes for Indian YouTube creators
         q = q.replace(Regex("\\bgamer\\s*(seat|feat|feet|sweet|flit|fleet|fit|beat|cheat|street)\\b"), "gamerfleet")
         q = q.replace(Regex("\\b(techno|tekno)\\s*gamers?z?\\b"), "techno gamerz")
         q = q.replace(Regex("\\bcarry\\s*minati\\b"), "carryminati")
@@ -55,7 +66,8 @@ object IgrisPcBridge {
             lc.contains("download") -> "downloads"
             lc.contains("youtube") -> {
                 val q = extractPlayQuery(raw)
-                if (q.isNotBlank()) "play $q" else "open youtube"
+                val isLat = Regex("\\b(latest|new|naya|recent|aaj)\\b").containsMatchIn(lc)
+                if (q.isNotBlank()) (if (isLat) "play latest $q" else "play $q") else "open youtube"
             }
             lc.contains("chrome") || lc.contains("browser") -> "open chrome"
             lc.contains("screenshot") || lc.contains("shot") -> "screenshot"
@@ -80,7 +92,7 @@ object IgrisPcBridge {
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 3500
-                readTimeout = 7000
+                readTimeout = 8500
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
@@ -90,7 +102,7 @@ object IgrisPcBridge {
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).readText()
             if (code in 200..299) {
-                val rep = try { JSONObject(body).optString("reply", "Done") } catch (_: Exception) { "Done" }
+                val rep = try { JSONObject(body).optString("reply", "Done, boss.") } catch (_: Exception) { "Done, boss." }
                 Pair(true, rep)
             } else Pair(false, "PC error $code")
         } catch (e: Exception) {
@@ -111,7 +123,8 @@ object IgrisPcBridge {
         if (ipM != null) {
             val newIp = ipM.groupValues[1]
             setIp(ctx, newIp)
-            onReply("PC IP set ho gaya: $newIp")
+            playAckChirp(true)
+            onReply("Done boss, PC IP saved.")
             return true
         }
         val isPc = Regex("\\b(pc|laptop|computer|desktop|windows)\\b").containsMatchIn(lc)
@@ -124,10 +137,11 @@ object IgrisPcBridge {
             if (!res.first && ip != "127.0.0.1") {
                 res = postCmd("127.0.0.1", pcCmd)
             }
+            playAckChirp(res.first)
             val reply = if (res.first) {
-                "PC: ${res.second}"
+                res.second
             } else {
-                "PC ($ip) connect nahi hua. Same Wi-Fi aur igris_pc.exe check karo."
+                "Boss, PC connect nahi hua. Same Wi-Fi check karo."
             }
             onReply(reply)
         }.start()
