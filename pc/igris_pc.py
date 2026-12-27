@@ -23,7 +23,7 @@ except ImportError:
     psutil = None
 
 PORT = 8765
-VERSION = 'v6.1'
+VERSION = 'v6.2'
 RAW_PY_URL = 'https://raw.githubusercontent.com/lokkking1-beep/igris-android/main/pc/igris_pc.py'
 CACHE_DIR = os.path.join(os.getenv('LOCALAPPDATA') or os.path.expanduser('~'), 'IGRIS')
 HUD_CACHE = os.path.join(CACHE_DIR, 'hud_cache.html')
@@ -1065,12 +1065,149 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, json.dumps({"error": "not found"}))
 
 
+def start_floating_orb():
+    """Frameless always-on-top floating Golden IGRIS · ARISE Orb on the right side of Windows PC."""
+    if not IS_WIN:
+        return
+    try:
+        import math
+        import tkinter as tk
+    except Exception:
+        return
+    try:
+        root = tk.Tk()
+        root.overrideredirect(True)
+        root.attributes("-topmost", True)
+        bg = "#010101"
+        root.configure(bg=bg)
+        try:
+            root.attributes("-transparentcolor", bg)
+        except Exception:
+            pass
+        W, H = 190, 215
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        root.geometry(f"{W}x{H}+{sw - W - 26}+{sh - H - 72}")
+
+        cv = tk.Canvas(root, width=W, height=H, bg=bg, highlightthickness=0, bd=0, cursor="hand2")
+        cv.pack()
+
+        drag = {"x": 0, "y": 0, "moved": False}
+        def on_down(e):
+            drag["x"], drag["y"], drag["moved"] = e.x_root - root.winfo_x(), e.y_root - root.winfo_y(), False
+        def on_move(e):
+            drag["moved"] = True
+            root.geometry(f"+{e.x_root - drag['x']}+{e.y_root - drag['y']}")
+        def on_up(_e):
+            if not drag["moved"]:
+                webbrowser.open(f"http://127.0.0.1:{PORT}/hud")
+        cv.bind("<ButtonPress-1>", on_down)
+        cv.bind("<B1-Motion>", on_move)
+        cv.bind("<ButtonRelease-1>", on_up)
+
+        menu = tk.Menu(root, tearoff=0)
+        menu.add_command(label="Open IGRIS HUD", command=lambda: webbrowser.open(f"http://127.0.0.1:{PORT}/hud"))
+        menu.add_command(label="Hide Floating Orb", command=root.destroy)
+        cv.bind("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root))
+
+        # 3D Fibonacci geodesic mesh sphere matching phone WakeOrb
+        N = 32
+        phi = math.pi * (3 - math.sqrt(5))
+        pts3 = []
+        for i in range(N):
+            y = 1.0 - (i / (N - 1)) * 2.0
+            r = math.sqrt(max(0.0, 1.0 - y * y))
+            th = phi * i
+            pts3.append((math.cos(th) * r, y, math.sin(th) * r))
+        links = []
+        for i in range(N):
+            for j in range(i + 1, N):
+                dx = pts3[i][0] - pts3[j][0]
+                dy = pts3[i][1] - pts3[j][1]
+                dz = pts3[i][2] - pts3[j][2]
+                if math.sqrt(dx * dx + dy * dy + dz * dz) < 0.88:
+                    links.append((i, j))
+
+        st = {"t": 0.0, "pulse": 0.0, "seq": STATE.get("last_seq", 0), "msg_t": 0}
+
+        def tick():
+            cur_seq = STATE.get("last_seq", 0)
+            if cur_seq != st["seq"]:
+                st["seq"] = cur_seq
+                st["pulse"] = 1.4
+                st["msg_t"] = 95
+            st["pulse"] *= 0.91
+            if st["msg_t"] > 0:
+                st["msg_t"] -= 1
+            st["t"] += 0.032 + st["pulse"] * 0.055
+            t = st["t"]
+            p = st["pulse"]
+            cx, cy = W / 2, 92
+            R = 56 * (1.0 + p * 0.14 + math.sin(t * 2.0) * 0.03)
+
+            cv.delete("all")
+            for k, col in ((1.22, "#4a3208"), (1.08, "#8c5c10")):
+                rk = R * k
+                cv.create_oval(cx - rk, cy - rk, cx + rk, cy + rk, outline=col, width=1)
+
+            for i in range(48):
+                a = (i / 48.0) * math.pi * 2 + t * 0.12
+                ln = 8 if i % 4 == 0 else 4
+                r1, r2 = R * 1.15, R * 1.15 + ln
+                cv.create_line(
+                    cx + math.cos(a) * r1, cy + math.sin(a) * r1,
+                    cx + math.cos(a) * r2, cy + math.sin(a) * r2,
+                    fill="#ffdf85" if (i % 4 == 0 or p > 0.25) else "#b87a1c", width=1
+                )
+
+            ay, ax = t * 0.65, math.sin(t * 0.4) * 0.45
+            cay, say = math.cos(ay), math.sin(ay)
+            cax, sax = math.cos(ax), math.sin(ax)
+            proj = []
+            for x, y, z in pts3:
+                x1 = x * cay + z * say
+                z1 = -x * say + z * cay
+                y2 = y * cax - z1 * sax
+                z2 = y * sax + z1 * cax
+                sc = 180.0 / (180.0 - z2 * R)
+                proj.append((cx + x1 * R * sc, cy + y2 * R * sc, z2))
+
+            for i, j in links:
+                a, b = proj[i], proj[j]
+                zm = (a[2] + b[2]) * 0.5
+                col = "#ffe699" if (zm > 0.35 or p > 0.35) else ("#d99a2b" if zm > -0.2 else "#6b470e")
+                cv.create_line(a[0], a[1], b[0], b[1], fill=col, width=1)
+
+            for px, py, pz in proj:
+                rad = 1.4 + ((pz + 1.0) * 0.9) + p * 0.7
+                col = "#fff7d6" if pz > 0.2 else "#f5b942"
+                cv.create_oval(px - rad, py - rad, px + rad, py + rad, fill=col, outline="")
+
+            for fr, sp, col, lw in ((0.44, -0.9, "#f5b942", 1.5), (0.31, 1.3, "#ffe699", 1.8), (0.19, -1.9, "#ffffff", 2.0)):
+                pts = []
+                ang0 = t * sp
+                for s in range(6):
+                    a = ang0 + (s / 6.0) * math.pi * 2
+                    pts.extend([cx + math.cos(a) * R * fr, cy + math.sin(a) * R * fr])
+                cv.create_polygon(pts, outline=col, fill="", width=lw)
+
+            lbl = STATE.get("last_reply", "IGRIS · ARISE")[:24] if st["msg_t"] > 0 else "IGRIS · ARISE"
+            cv.create_text(cx, 178, text=lbl, fill="#ffe699" if st["msg_t"] > 0 else "#f5b942", font=("Segoe UI", 8, "bold"))
+            cv.create_text(cx, 194, text="CLICK TO OPEN", fill="#a87b2d", font=("Segoe UI", 6, "bold"))
+            root.after(36, tick)
+
+        tick()
+        root.mainloop()
+    except Exception:
+        pass
+
+
 def main():
     ip = local_ip()
-    print(f"IGRIS PC v6.1 (Shadow-Knight Voice + HUD SFX Personality): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
+    print(f"IGRIS PC v6.2 (Floating Golden Orb + Shadow-Knight Voice): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
     threading.Thread(target=stats_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     threading.Thread(target=lambda: (time.sleep(0.8), webbrowser.open(f"http://127.0.0.1:{PORT}/hud")), daemon=True).start()
+    threading.Thread(target=start_floating_orb, daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
