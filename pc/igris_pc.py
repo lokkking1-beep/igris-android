@@ -23,7 +23,7 @@ except ImportError:
     psutil = None
 
 PORT = 8765
-VERSION = 'v5.4'
+VERSION = 'v5.6'
 RAW_PY_URL = 'https://raw.githubusercontent.com/lokkking1-beep/igris-android/main/pc/igris_pc.py'
 CACHE_DIR = os.path.join(os.getenv('LOCALAPPDATA') or os.path.expanduser('~'), 'IGRIS')
 HUD_CACHE = os.path.join(CACHE_DIR, 'hud_cache.html')
@@ -580,6 +580,35 @@ HUD_HTML = r"""<!DOCTYPE html>
   const cv=$("cv"),ctx=cv.getContext("2d"); let w=0,h=0,r1=0,r2=0,r3=0,sw=[],sp=[],pts=[],nodes=[],echoes=[];
   for(let i=0;i<320;i++){const a=Math.random()*Math.PI*2,r=.32+Math.random()*1.65;pts.push({a,r,pa:a,s:(.002+Math.random()*.011)*(Math.random()>.2?1:-1),z:Math.random(),sz:.6+Math.random()*2.2});}
   for(let i=0;i<8;i++)nodes.push({a:i/8*Math.PI*2,r:1.22+Math.random()*.28,s:(.003+Math.random()*.004)*(i%2?1:-1),id:"0x"+(0xA0+i*13).toString(16).toUpperCase()});
+  // IGRIS · ARISE Crystalline Geodesic Constellation Ball (matches phone WakeOrb exactly!)
+  const hexCenters=[],hexLinks=[],hexTris=[],HEX_N=68,PHI=Math.PI*(3-Math.sqrt(5));
+  for(let i=0;i<HEX_N;i++){
+    const y=1-(i/(HEX_N-1))*2,rad=Math.sqrt(Math.max(0,1-y*y)),th=PHI*i;
+    const nx=Math.cos(th)*rad,ny=y,nz=Math.sin(th)*rad;
+    hexCenters.push({nx,ny,nz,ph:i*0.31});
+  }
+  const adj=Array.from({length:HEX_N},()=>new Set());
+  for(let i=0;i<HEX_N;i++){
+    for(let j=i+1;j<HEX_N;j++){
+      const d=Math.hypot(hexCenters[i].nx-hexCenters[j].nx,hexCenters[i].ny-hexCenters[j].ny,hexCenters[i].nz-hexCenters[j].nz);
+      if(d<0.64){hexLinks.push([i,j]);adj[i].add(j);adj[j].add(i);}
+    }
+  }
+  // Build translucent triangular crystal facets from connected triples
+  for(let i=0;i<HEX_N;i++){
+    for(const j of adj[i]){
+      if(j<=i)continue;
+      for(const k of adj[j]){
+        if(k<=j||!adj[i].has(k))continue;
+        hexTris.push([i,j,k]);
+      }
+    }
+  }
+  function rot3(x,y,z,ax,ay){
+    const cy=Math.cos(ay),sy=Math.sin(ay),x1=x*cy+z*sy,z1=-x*sy+z*cy;
+    const cx=Math.cos(ax),sx=Math.sin(ax),y2=y*cx-z1*sx,z2=y*sx+z1*cx;
+    return [x1,y2,z2];
+  }
   function rsz(){const d=Math.min(devicePixelRatio||1,2);w=innerWidth;h=innerHeight;cv.width=w*d;cv.height=h*d;ctx.setTransform(d,0,0,d,0,0);}
   addEventListener("resize",rsz);rsz();
   addEventListener("mousemove",e=>{tx=(e.clientX/Math.max(1,w)-.5)*2;ty=(e.clientY/Math.max(1,h)-.5)*2;});
@@ -682,6 +711,58 @@ HUD_HTML = r"""<!DOCTYPE html>
 
     // 15. Dual Horizontal Anamorphic Flares
     [-R*.28,0].forEach((dy,i)=>{const fw=R*(i?3.1:2.2)+pulse*110;const fg=ctx.createLinearGradient(cx-fw,cy+dy,cx+fw,cy+dy);fg.addColorStop(0,"rgba("+rgb+",0)");fg.addColorStop(.5,"rgba(255,255,255,"+(i?.46:.28)+")");fg.addColorStop(1,"rgba("+rgb+",0)");ctx.fillStyle=fg;ctx.fillRect(cx-fw,cy+dy-2,fw*2,4);});
+
+    // 15.5. IGRIS · ARISE Crystalline Geodesic Mesh Ball + Nested Spinning Hexagon Core
+    const sphR=R*(0.96+Math.sin(tm*2.1)*.035+pulse*.12+(od?.08:0));
+    const ax=Math.sin(tm*.28)*.42+my*.65,ay=tm*(od?.82:.36)+mx*.85;
+    const fov=sphR*3.6,projC=[];
+    for(let i=0;i<HEX_N;i++){
+      const hc=hexCenters[i],[cx3,cy3,cz3]=rot3(hc.nx,hc.ny,hc.nz,ax,ay);
+      const sc=fov/(fov-cz3*sphR);
+      projC.push([cx+cx3*sphR*sc,cy+cy3*sphR*sc,cz3,hc.ph]);
+    }
+    ctx.save();
+    // Translucent crystal facets connecting neighboring vertices
+    for(let k=0;k<hexTris.length;k++){
+      const a=projC[hexTris[k][0]],b=projC[hexTris[k][1]],c3=projC[hexTris[k][2]];
+      const zm=(a[2]+b[2]+c3[2])/3;
+      if(zm<-0.35)continue;
+      const d=(zm+1)*.5,wave=.5+.5*Math.sin(tm*2.8-a[3]);
+      ctx.fillStyle="rgba("+rgb+","+((0.025+wave*.06)*d*(od?1.5:1)).toFixed(3)+")";
+      ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.lineTo(c3[0],c3[1]);ctx.closePath();ctx.fill();
+    }
+    // Crisp razor-thin connecting wireframe lines across the entire geodesic ball
+    for(let k=0;k<hexLinks.length;k++){
+      const a=projC[hexLinks[k][0]],b=projC[hexLinks[k][1]];
+      const zm=(a[2]+b[2])*.5,d=(zm+1)*.5;
+      const al=(0.08+d*(od?.52:.36)).toFixed(3);
+      ctx.strokeStyle="rgba("+rgb+","+al+")";
+      ctx.lineWidth=zm>0?1.15:0.65;
+      ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();
+    }
+    // Bright star-like junction nodes at every vertex
+    for(let i=0;i<HEX_N;i++){
+      const p=projC[i],d=(p[2]+1)*.5;
+      const tw=.65+.35*Math.sin(tm*4.5+p[3]*2);
+      const rad=(0.9+d*2.3)*tw;
+      if(p[2]>0.25){ctx.shadowColor=t.h;ctx.shadowBlur=10;}else{ctx.shadowBlur=0;}
+      ctx.fillStyle=p[2]>0.15?"#fff":"rgba("+rgb+","+(.35+d*.55)+")";
+      ctx.beginPath();ctx.arc(p[0],p[1],rad,0,Math.PI*2);ctx.fill();
+    }
+    ctx.shadowBlur=0;
+    // Nested concentric glowing spinning hexagons right in the heart (exact IGRIS · ARISE signature!)
+    ctx.translate(cx,cy);
+    [.34,.24,.155].forEach((fr,idx)=>{
+      ctx.save();ctx.rotate((idx%2?-r2:r1)*(0.9+idx*.45));
+      ctx.strokeStyle=idx===2?"#fff":(idx===1?t.h:"rgba("+rgb+",.85)");
+      ctx.shadowColor=t.h;ctx.shadowBlur=idx===2?20:12;
+      ctx.lineWidth=idx===2?2.8:(idx===1?2:1.5);
+      ctx.beginPath();
+      for(let s=0;s<6;s++){const a=s/6*Math.PI*2;const px=Math.cos(a)*R*fr*(1+pulse*.1),py=Math.sin(a)*R*fr*(1+pulse*.1);s?ctx.lineTo(px,py):ctx.moveTo(px,py);}
+      ctx.closePath();ctx.stroke();
+      ctx.restore();
+    });
+    ctx.restore();
 
     // 16. Orbiting Holographic Constellation Nodes + Connecting Beams
     const np=[];
@@ -855,7 +936,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     ip = local_ip()
-    print(f"IGRIS PC v5.4 (Cinema 20-Layer HUD + Smart Update): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
+    print(f"IGRIS PC v5.6 (IGRIS ARISE Crystalline Hex Mesh Ball + Smart Update): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
     threading.Thread(target=stats_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     threading.Thread(target=lambda: (time.sleep(0.8), webbrowser.open(f"http://127.0.0.1:{PORT}/hud")), daemon=True).start()
