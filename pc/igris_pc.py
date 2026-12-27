@@ -23,7 +23,7 @@ except ImportError:
     psutil = None
 
 PORT = 8765
-VERSION = 'v6.3'
+VERSION = 'v6.4'
 RAW_PY_URL = 'https://raw.githubusercontent.com/lokkking1-beep/igris-android/main/pc/igris_pc.py'
 CACHE_DIR = os.path.join(os.getenv('LOCALAPPDATA') or os.path.expanduser('~'), 'IGRIS')
 HUD_CACHE = os.path.join(CACHE_DIR, 'hud_cache.html')
@@ -1066,13 +1066,15 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def start_floating_orb():
-    """Frameless always-on-top floating Golden IGRIS · ARISE Orb on the right side of Windows PC."""
+    """Cinema-grade frameless always-on-top Floating Golden IGRIS · ARISE Orb on Windows PC."""
     if not IS_WIN:
         return
     try:
         import math
+        import random
         import tkinter as tk
-    except Exception:
+    except Exception as e:
+        print("Orb import error:", e)
         return
     try:
         root = tk.Tk()
@@ -1084,10 +1086,10 @@ def start_floating_orb():
             root.attributes("-transparentcolor", bg)
         except Exception:
             pass
-        W, H = 190, 215
+        W, H = 240, 268
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        root.geometry(f"{W}x{H}+{sw - W - 26}+{sh - H - 72}")
-        print("Floating Golden IGRIS Orb active!")
+        root.geometry(f"{W}x{H}+{sw - W - 24}+{sh - H - 64}")
+        print("Floating Golden IGRIS Orb v6.4 active!")
 
         cv = tk.Canvas(root, width=W, height=H, bg=bg, highlightthickness=0, bd=0, cursor="hand2")
         cv.pack()
@@ -1107,104 +1109,165 @@ def start_floating_orb():
 
         menu = tk.Menu(root, tearoff=0)
         menu.add_command(label="Open IGRIS HUD", command=lambda: webbrowser.open(f"http://127.0.0.1:{PORT}/hud"))
+        menu.add_command(label="Trigger Pulse", command=lambda: st.__setitem__("pulse", 1.8))
         menu.add_command(label="Hide Floating Orb", command=root.destroy)
         cv.bind("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root))
 
-        # 3D Fibonacci geodesic mesh sphere matching phone WakeOrb
-        N = 32
+        # 42-node 3D Fibonacci geodesic mesh sphere
+        N = 42
         phi = math.pi * (3 - math.sqrt(5))
         pts3 = []
         for i in range(N):
             y = 1.0 - (i / (N - 1)) * 2.0
             r = math.sqrt(max(0.0, 1.0 - y * y))
             th = phi * i
-            pts3.append((math.cos(th) * r, y, math.sin(th) * r))
+            pts3.append((math.cos(th) * r, y, math.sin(th) * r, i * 0.41))
         links = []
         for i in range(N):
             for j in range(i + 1, N):
                 dx = pts3[i][0] - pts3[j][0]
                 dy = pts3[i][1] - pts3[j][1]
                 dz = pts3[i][2] - pts3[j][2]
-                if math.sqrt(dx * dx + dy * dy + dz * dz) < 0.88:
+                if math.sqrt(dx * dx + dy * dy + dz * dz) < 0.78:
                     links.append((i, j))
 
-        st = {"t": 0.0, "pulse": 0.0, "seq": STATE.get("last_seq", 0), "msg_t": 0}
+        # 18 orbiting golden plasma embers
+        embers = [
+            [random.uniform(0, math.pi * 2), random.uniform(1.06, 1.48), random.uniform(0.02, 0.06) * (1 if k % 2 else -1), random.uniform(0.55, 0.95)]
+            for k in range(18)
+        ]
+
+        st = {"t": 0.0, "pulse": 0.0, "seq": STATE.get("last_seq", 0), "msg_t": 0, "waves": []}
 
         def tick():
             cur_seq = STATE.get("last_seq", 0)
             if cur_seq != st["seq"]:
                 st["seq"] = cur_seq
-                st["pulse"] = 1.4
-                st["msg_t"] = 95
-            st["pulse"] *= 0.91
+                st["pulse"] = 1.8
+                st["msg_t"] = 110
+                st["waves"].append([22.0, 1.0])
+            st["pulse"] *= 0.92
             if st["msg_t"] > 0:
                 st["msg_t"] -= 1
-            st["t"] += 0.032 + st["pulse"] * 0.055
+            st["t"] += 0.030 + st["pulse"] * 0.052
             t = st["t"]
             p = st["pulse"]
-            cx, cy = W / 2, 92
-            R = 56 * (1.0 + p * 0.14 + math.sin(t * 2.0) * 0.03)
+            cx, cy = W / 2, 112
+            R = 68 * (1.0 + p * 0.13 + math.sin(t * 2.2) * 0.028)
 
             cv.delete("all")
-            for k, col in ((1.22, "#4a3208"), (1.08, "#8c5c10")):
+
+            # 1. Soft concentric outer golden halo rings
+            for k, col in ((1.42, "#2b1c05"), (1.30, "#4d3209"), (1.16, "#8c5c10")):
                 rk = R * k
                 cv.create_oval(cx - rk, cy - rk, cx + rk, cy + rk, outline=col, width=1)
 
-            for i in range(48):
-                a = (i / 48.0) * math.pi * 2 + t * 0.12
-                ln = 8 if i % 4 == 0 else 4
-                r1, r2 = R * 1.15, R * 1.15 + ln
+            # 2. Counter-rotating cardinal bracket arcs (Stark targeting look)
+            for k in range(4):
+                a0 = math.degrees(t * 0.35) + k * 90
+                rk = R * 1.32
+                cv.create_arc(cx - rk, cy - rk, cx + rk, cy + rk, start=a0, extent=38, style="arc", outline="#ffe699" if p > 0.2 else "#f5b942", width=2)
+                rk2 = R * 1.12
+                cv.create_arc(cx - rk2, cy - rk2, cx + rk2, cy + rk2, start=-a0 * 1.2 + 20, extent=28, style="arc", outline="#ffd257", width=1.4)
+
+            # 3. 60-tick precision vernier compass dial
+            for i in range(60):
+                a = (i / 60.0) * math.pi * 2 + t * 0.11
+                maj = (i % 5 == 0)
+                ln = 10 if maj else 4.5
+                r1, r2 = R * 1.18, R * 1.18 + ln
                 cv.create_line(
                     cx + math.cos(a) * r1, cy + math.sin(a) * r1,
                     cx + math.cos(a) * r2, cy + math.sin(a) * r2,
-                    fill="#ffdf85" if (i % 4 == 0 or p > 0.25) else "#b87a1c", width=1
+                    fill="#fff0bd" if (maj and p > 0.2) else ("#ffd257" if maj else "#9c6b19"), width=1.5 if maj else 1
                 )
 
-            ay, ax = t * 0.65, math.sin(t * 0.4) * 0.45
+            # 4. Expanding shockwave rings on command/pulse
+            new_w = []
+            for wr, wa in st["waves"]:
+                wr += 4.2
+                wa *= 0.92
+                if wa > 0.08 and wr < 114:
+                    col = "#fff2bf" if wa > 0.5 else ("#f5b942" if wa > 0.25 else "#7a5211")
+                    cv.create_oval(cx - wr, cy - wr, cx + wr, cy + wr, outline=col, width=2 if wa > 0.4 else 1)
+                    new_w.append([wr, wa])
+            st["waves"] = new_w
+
+            # 5. Orbiting golden embers
+            for em in embers:
+                em[0] += em[2] * (1.0 + p * 2.2)
+                ex = cx + math.cos(em[0]) * R * em[1]
+                ey = cy + math.sin(em[0]) * R * em[1] * em[3]
+                sz = 1.6 + (0.8 if p > 0.3 else 0)
+                cv.create_oval(ex - sz, ey - sz, ex + sz, ey + sz, fill="#ffe9a6", outline="")
+
+            # 6. Project 3D 42-node geodesic mesh sphere
+            ay, ax = t * 0.62, math.sin(t * 0.36) * 0.45
             cay, say = math.cos(ay), math.sin(ay)
             cax, sax = math.cos(ax), math.sin(ax)
             proj = []
-            for x, y, z in pts3:
+            for x, y, z, ph in pts3:
                 x1 = x * cay + z * say
                 z1 = -x * say + z * cay
                 y2 = y * cax - z1 * sax
                 z2 = y * sax + z1 * cax
-                sc = 180.0 / (180.0 - z2 * R)
-                proj.append((cx + x1 * R * sc, cy + y2 * R * sc, z2))
+                sc = 210.0 / (210.0 - z2 * R)
+                proj.append((cx + x1 * R * sc, cy + y2 * R * sc, z2, ph))
 
+            # Razor-thin depth-shaded golden lattice
             for i, j in links:
                 a, b = proj[i], proj[j]
                 zm = (a[2] + b[2]) * 0.5
-                col = "#ffe699" if (zm > 0.35 or p > 0.35) else ("#d99a2b" if zm > -0.2 else "#6b470e")
-                cv.create_line(a[0], a[1], b[0], b[1], fill=col, width=1)
+                wv = 0.5 + 0.5 * math.sin(t * 3.0 - a[3])
+                if zm > 0.35 or p > 0.4:
+                    col = "#fff2bf" if wv > 0.8 else "#ffd257"
+                    lw = 1.25
+                elif zm > -0.2:
+                    col = "#d99a2b"
+                    lw = 1
+                else:
+                    col = "#5e3e0c"
+                    lw = 1
+                cv.create_line(a[0], a[1], b[0], b[1], fill=col, width=lw)
 
-            for px, py, pz in proj:
-                rad = 1.4 + ((pz + 1.0) * 0.9) + p * 0.7
-                col = "#fff7d6" if pz > 0.2 else "#f5b942"
+            # Star-like glowing vertex nodes
+            for px, py, pz, ph in proj:
+                tw = 0.78 + 0.22 * math.sin(t * 4.5 + ph * 2.0)
+                rad = (1.5 + (pz + 1.0) * 1.05 + p * 0.8) * tw
+                col = "#ffffff" if pz > 0.38 else ("#ffe699" if pz > -0.05 else "#b87a1c")
                 cv.create_oval(px - rad, py - rad, px + rad, py + rad, fill=col, outline="")
 
-            for fr, sp, col, lw in ((0.44, -0.9, "#f5b942", 1.5), (0.31, 1.3, "#ffe699", 1.8), (0.19, -1.9, "#ffffff", 2.0)):
-                pts = []
+            # 7. Triple nested counter-rotating golden hexagons + white diamond heart
+            for fr, sp, col, lw in ((0.46, -0.95, "#f5b942", 1.6), (0.33, 1.35, "#ffe699", 2.0), (0.20, -2.0, "#ffffff", 2.2)):
+                hpts = []
                 ang0 = t * sp
                 for s in range(6):
                     a = ang0 + (s / 6.0) * math.pi * 2
-                    pts.extend([cx + math.cos(a) * R * fr, cy + math.sin(a) * R * fr])
-                cv.create_polygon(pts, outline=col, fill="", width=lw)
+                    hpts.extend([cx + math.cos(a) * R * fr, cy + math.sin(a) * R * fr])
+                cv.create_polygon(hpts, outline=col, fill="", width=lw)
+            dr = R * (0.095 + p * 0.04)
+            cv.create_polygon(cx, cy - dr, cx + dr, cy, cx, cy + dr, cx - dr, cy, fill="#ffffff", outline="#ffe699", width=1)
 
-            lbl = STATE.get("last_reply", "IGRIS · ARISE")[:24] if st["msg_t"] > 0 else "IGRIS · ARISE"
-            cv.create_text(cx, 178, text=lbl, fill="#ffe699" if st["msg_t"] > 0 else "#f5b942", font=("Segoe UI", 8, "bold"))
-            cv.create_text(cx, 194, text="CLICK TO OPEN", fill="#a87b2d", font=("Segoe UI", 6, "bold"))
-            root.after(36, tick)
+            # 8. Sleek bottom pill: live reply on command OR live CPU/RAM mini telemetry
+            cv.create_text(cx, 214, text="IGRIS · ARISE", fill="#ffe699", font=("Segoe UI", 9, "bold"))
+            if st["msg_t"] > 0:
+                sub = str(STATE.get("last_reply", "Done, boss."))[:28]
+                scol = "#fff2bf"
+            else:
+                sub = f"CPU {STATE.get('cpu', 0)}%  ·  RAM {STATE.get('ram', 0)}%"
+                scol = "#d9a23b"
+            cv.create_text(cx, 232, text=sub, fill=scol, font=("Segoe UI", 7, "bold"))
+            cv.create_text(cx, 248, text="CLICK TO OPEN HUD", fill="#8c6724", font=("Segoe UI", 6, "bold"))
+            root.after(28, tick)
 
         tick()
         root.mainloop()
     except Exception as e:
         print("Orb error:", e)
 
-
 def main():
     ip = local_ip()
-    print(f"IGRIS PC v6.3 (Main-Thread Floating Golden Orb): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
+    print(f"IGRIS PC v6.4 (Cinema Floating Golden IGRIS Orb): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
     threading.Thread(target=stats_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     threading.Thread(target=lambda: (time.sleep(0.8), webbrowser.open(f"http://127.0.0.1:{PORT}/hud")), daemon=True).start()
