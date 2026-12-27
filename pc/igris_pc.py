@@ -23,7 +23,7 @@ except ImportError:
     psutil = None
 
 PORT = 8765
-VERSION = 'v5.8'
+VERSION = 'v5.9'
 RAW_PY_URL = 'https://raw.githubusercontent.com/lokkking1-beep/igris-android/main/pc/igris_pc.py'
 CACHE_DIR = os.path.join(os.getenv('LOCALAPPDATA') or os.path.expanduser('~'), 'IGRIS')
 HUD_CACHE = os.path.join(CACHE_DIR, 'hud_cache.html')
@@ -187,6 +187,39 @@ def speak_win(text):
     threading.Thread(target=_run, daemon=True).start()
 
 
+def open_youtube_query(q, latest=False):
+    q = re.sub(r"\s+", " ", q).strip()
+    if not q:
+        webbrowser.open("https://www.youtube.com")
+        return "YouTube opened"
+    enc = urllib.parse.quote_plus(q)
+    # sp=CAI%253D sorts YouTube results by Upload Date (newest/latest first)
+    target = f"https://www.youtube.com/results?search_query={enc}" + ("&sp=CAI%253D" if latest else "")
+    vid = None
+    try:
+        req = urllib.request.Request(target, headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
+            "Accept-Language": "en-US,en;q=0.9",
+        })
+        html = urllib.request.urlopen(req, timeout=6).read().decode("utf-8", "ignore")
+        # Prefer full videoRenderer entries over ads/shorts
+        for vm in re.finditer(r'"videoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})"', html):
+            vid = vm.group(1)
+            break
+        if not vid:
+            m = re.search(r'"videoId":"([a-zA-Z0-9_-]{11})"', html)
+            if m:
+                vid = m.group(1)
+    except Exception:
+        pass
+    if vid:
+        url = f"https://www.youtube.com/watch?v={vid}&autoplay=1"
+        webbrowser.open(url)
+        return f"Playing {'latest ' if latest else ''}{q} on YouTube"
+    webbrowser.open(target)
+    return f"Searching {'latest ' if latest else ''}{q} on YouTube"
+
+
 def execute_cmd(raw):
     cmd = (raw or "").strip()
     lc = cmd.lower()
@@ -215,41 +248,18 @@ def execute_cmd(raw):
         STATE["theme"] = "red"; rep = "Gaming Boost Mode active"
     elif "chrome" in lc:
         webbrowser.open("https://www.google.com"); rep = "Browser opened"
+    elif lc.startswith("play latest ") or lc.startswith("latest "):
+        q = re.sub(r"^(play\s+)?latest\s+", "", cmd, flags=re.I).strip()
+        rep = open_youtube_query(q, latest=True)
     elif lc.startswith("play ") or lc.startswith("yt "):
         q = re.sub(r"^(play|yt)\s+", "", cmd, flags=re.I).strip()
-        if q:
-            enc = urllib.parse.quote_plus(q)
-            target = f"https://www.youtube.com/results?search_query={enc}"
-            try:
-                req = urllib.request.Request(target, headers={"User-Agent": "Mozilla/5.0"})
-                html = urllib.request.urlopen(req, timeout=5).read().decode("utf-8", "ignore")
-                m = re.search(r'"videoId":"([a-zA-Z0-9_-]{11})"', html)
-                if m:
-                    target = f"https://www.youtube.com/watch?v={m.group(1)}&autoplay=1"
-            except Exception:
-                pass
-            webbrowser.open(target)
-            rep = f"Playing {q} on YouTube"
-        else:
-            webbrowser.open("https://www.youtube.com"); rep = "YouTube opened"
+        is_latest = bool(re.search(r"\b(latest|new|naya|recent|aaj)\b", q, re.I))
+        q = re.sub(r"(?i)\b(latest|new|naya|recent|aaj)\b", " ", q).strip()
+        rep = open_youtube_query(q, latest=is_latest)
     elif "youtube" in lc:
-        q = re.sub(r"(?i)\b(open|youtube|par|pe|play|laga|lagao|laga do|chala|chalao|video|gaana|song|ka|ki|ke|karo|kardo)\b", " ", cmd).strip()
-        q = re.sub(r"\s+", " ", q)
-        if q:
-            enc = urllib.parse.quote_plus(q)
-            target = f"https://www.youtube.com/results?search_query={enc}"
-            try:
-                req = urllib.request.Request(target, headers={"User-Agent": "Mozilla/5.0"})
-                html = urllib.request.urlopen(req, timeout=5).read().decode("utf-8", "ignore")
-                m = re.search(r'"videoId":"([a-zA-Z0-9_-]{11})"', html)
-                if m:
-                    target = f"https://www.youtube.com/watch?v={m.group(1)}&autoplay=1"
-            except Exception:
-                pass
-            webbrowser.open(target)
-            rep = f"Playing {q} on YouTube"
-        else:
-            webbrowser.open("https://www.youtube.com"); rep = "YouTube opened"
+        is_latest = bool(re.search(r"\b(latest|new|naya|recent|aaj)\b", cmd, re.I))
+        q = re.sub(r"(?i)\b(open|youtube|par|per|pe|play|laga|lagao|laga do|chala|chalao|video|gaana|song|ka|ki|ke|karo|kardo|latest|new|naya|recent|aaj)\b", " ", cmd).strip()
+        rep = open_youtube_query(q, latest=is_latest)
     elif "github" in lc:
         webbrowser.open("https://github.com/lokkking1-beep/igris-android/actions"); rep = "GitHub Actions opened"
     elif "whatsapp" in lc:
@@ -1011,7 +1021,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     ip = local_ip()
-    print(f"IGRIS PC v5.8 (YouTube Auto-Play Search + Native Voice Reply): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
+    print(f"IGRIS PC v5.9 (YouTube LATEST Video Auto-Play + Native Voice Reply): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
     threading.Thread(target=stats_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     threading.Thread(target=lambda: (time.sleep(0.8), webbrowser.open(f"http://127.0.0.1:{PORT}/hud")), daemon=True).start()
