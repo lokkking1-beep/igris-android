@@ -23,11 +23,12 @@ except ImportError:
     psutil = None
 
 PORT = 8765
-VERSION = 'v5.1'
+VERSION = 'v5.2'
 RAW_PY_URL = 'https://raw.githubusercontent.com/lokkking1-beep/igris-android/main/pc/igris_pc.py'
 CACHE_DIR = os.path.join(os.getenv('LOCALAPPDATA') or os.path.expanduser('~'), 'IGRIS')
 HUD_CACHE = os.path.join(CACHE_DIR, 'hud_cache.html')
 VER_CACHE = os.path.join(CACHE_DIR, 'hud_version.txt')
+SFX_CACHE = os.path.join(CACHE_DIR, 'hud_sfx.mp3')
 DOWNLOADS = os.path.join(os.path.expanduser("~"), "Downloads")
 IS_WIN = platform.system() == "Windows"
 START_TS = time.time()
@@ -357,10 +358,12 @@ HUD_HTML = r"""<!DOCTYPE html>
       </div>
       <div class="pills">
         <button class="btn" id="sfxB">🔇 SFX</button>
+        <button class="btn" id="mp3B" title="Load your HUD MP3 once">🎵 MP3</button>
         <button class="btn" id="voiB">🔊 Voice</button>
         <button class="btn" id="odB">⚡ Overdrive</button>
         <button class="btn" id="updB">↻ Update</button>
       </div>
+      <input type="file" id="mp3In" accept="audio/*" style="display:none">
     </div>
 
     <div class="orbs">
@@ -414,15 +417,125 @@ HUD_HTML = r"""<!DOCTYPE html>
   const toast=m=>{const t=$("toast");t.textContent=m;t.classList.add("show");clearTimeout(toast._t);toast._t=setTimeout(()=>t.classList.remove("show"),2200);};
   function setTh(k){if(!TH[k])return;cur=k;const t=TH[k];document.documentElement.style.setProperty("--c",t.c);document.documentElement.style.setProperty("--h",t.h);document.documentElement.style.setProperty("--d",t.d);document.documentElement.style.setProperty("--rgb",t.r);document.querySelectorAll("[data-th]").forEach(b=>b.classList.toggle("act",b.dataset.th===k));fire(1.2);}
   document.querySelectorAll("[data-th]").forEach(b=>b.onclick=()=>{blade(false);setTh(b.dataset.th);cmd("theme "+b.dataset.th);});
+  let pingTm=null,custAud=null,hasMp3=false;
+  function checkMp3(){fetch("/sfx/custom",{method:"HEAD"}).then(r=>{hasMp3=r.ok;if(hasMp3){$("mp3B").textContent="🎵 MP3 ✓";$("mp3B").classList.add("act");}}).catch(()=>{});}
+  checkMp3();
   function initA(){
-    if(!ac){ac=new(window.AudioContext||window.webkitAudioContext)();const l=ac.sampleRate*.8;nbuf=ac.createBuffer(1,l,ac.sampleRate);const d=nbuf.getChannelData(0);for(let i=0;i<l;i++)d[i]=Math.random()*2-1;}
+    if(!ac){ac=new(window.AudioContext||window.webkitAudioContext)();const l=ac.sampleRate*1.2;nbuf=ac.createBuffer(1,l,ac.sampleRate);const d=nbuf.getChannelData(0);for(let i=0;i<l;i++)d[i]=Math.random()*2-1;}
     if(ac.state==="suspended")ac.resume().catch(()=>{});
-    if(!humS){humS=ac.createOscillator();const o2=ac.createOscillator(),f=ac.createBiquadFilter();humG=ac.createGain();humS.type="sine";humS.frequency.value=41.2;o2.type="sawtooth";o2.frequency.value=82.4;f.type="lowpass";f.frequency.value=210;f.Q.value=4;humG.gain.value=0;humS.connect(humG);o2.connect(f);f.connect(humG);humG.connect(ac.destination);humS.start();o2.start();}
-    humG.gain.setTargetAtTime(sfx?(od?.095:.045):0,ac.currentTime,.14);
+    if(!humS){
+      humS=ac.createOscillator();const o2=ac.createOscillator(),o3=ac.createOscillator(),f=ac.createBiquadFilter();
+      humG=ac.createGain();
+      humS.type="sine";humS.frequency.value=41.2;
+      o2.type="sawtooth";o2.frequency.value=82.4;
+      o3.type="triangle";o3.frequency.value=123.5;
+      f.type="lowpass";f.frequency.value=190;f.Q.value=4.5;
+      humG.gain.value=0;
+      humS.connect(humG);o2.connect(f);o3.connect(f);f.connect(humG);humG.connect(ac.destination);
+      humS.start();o2.start();o3.start();
+    }
+    humG.gain.setTargetAtTime(sfx&&!hasMp3?(od?.085:.038):0,ac.currentTime,.18);
+    if(sfx&&!hasMp3&&!pingTm){
+      pingTm=setInterval(()=>{
+        if(!sfx||hasMp3)return;
+        if(Math.random()<.65)sonarPing();
+        else dataTicks(3+Math.floor(Math.random()*4));
+      },3400);
+    }
   }
-  function blade(hv){if(!sfx)return;initA();const n=ac.currentTime;if(nbuf){const s=ac.createBufferSource();s.buffer=nbuf;const bp=ac.createBiquadFilter();bp.type="bandpass";bp.Q.value=5;bp.frequency.setValueAtTime(1200,n);bp.frequency.exponentialRampToValueAtTime(4200,n+.18);const g=ac.createGain();g.gain.setValueAtTime(.001,n);g.gain.linearRampToValueAtTime(hv?.12:.05,n+.03);g.gain.exponentialRampToValueAtTime(.001,n+(hv?.36:.15));s.connect(bp);bp.connect(g);g.connect(ac.destination);s.start(n);s.stop(n+.4);}const sub=ac.createOscillator(),sg=ac.createGain();sub.type="sine";sub.frequency.setValueAtTime(hv?120:200,n);sub.frequency.exponentialRampToValueAtTime(hv?28:80,n+(hv?.5:.1));sg.gain.setValueAtTime(hv?.22:.07,n);sg.gain.exponentialRampToValueAtTime(.001,n+(hv?.52:.12));sub.connect(sg);sg.connect(ac.destination);sub.start(n);sub.stop(n+(hv?.54:.14));}
-  $("sfxB").onclick=()=>{sfx=!sfx;$("sfxB").textContent=sfx?"🔊 SFX":"🔇 SFX";$("sfxB").classList.toggle("act",sfx);if(sfx){initA();blade(true);toast("⚔️ Igris SFX Online");}else if(humG){humG.gain.setTargetAtTime(0,ac.currentTime,.1);}};
-  $("voiB").onclick=()=>{if(!sfx){sfx=true;$("sfxB").textContent="🔊 SFX";$("sfxB").classList.add("act");initA();}blade(true);fire(1.5);try{const u=new SpeechSynthesisUtterance("Arise. Igris Stark Expo hyper engine online, my lord.");u.lang="en-IN";u.rate=.9;u.pitch=.62;speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}};
+  function stopAmb(){
+    if(pingTm){clearInterval(pingTm);pingTm=null;}
+    if(humG&&ac)humG.gain.setTargetAtTime(0,ac.currentTime,.12);
+    if(custAud){try{custAud.pause();}catch(e){}}
+  }
+  function uiChirp(freq=1480){
+    if(!sfx)return;initA();const n=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();
+    o.type="sine";o.frequency.setValueAtTime(freq,n);o.frequency.exponentialRampToValueAtTime(freq*1.45,n+.045);
+    g.gain.setValueAtTime(.045,n);g.gain.exponentialRampToValueAtTime(.001,n+.09);
+    o.connect(g);g.connect(ac.destination);o.start(n);o.stop(n+.1);
+  }
+  function sonarPing(){
+    if(!sfx||!ac)return;const n=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();
+    o.type="sine";o.frequency.setValueAtTime(1046,n);o.frequency.exponentialRampToValueAtTime(880,n+.45);
+    g.gain.setValueAtTime(.001,n);g.gain.linearRampToValueAtTime(.032,n+.015);g.gain.exponentialRampToValueAtTime(.0008,n+.7);
+    o.connect(g);g.connect(ac.destination);o.start(n);o.stop(n+.72);
+  }
+  function dataTicks(cnt=5){
+    if(!sfx||!ac)return;const n=ac.currentTime;
+    for(let i=0;i<cnt;i++){
+      const t=n+i*.055,o=ac.createOscillator(),g=ac.createGain();
+      o.type="triangle";o.frequency.setValueAtTime(1600+Math.random()*1400,t);
+      g.gain.setValueAtTime(.026,t);g.gain.exponentialRampToValueAtTime(.001,t+.032);
+      o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+.035);
+    }
+  }
+  function playRiserDrop(){
+    if(!sfx)return;initA();const n=ac.currentTime;
+    if(nbuf){
+      const s=ac.createBufferSource();s.buffer=nbuf;
+      const bp=ac.createBiquadFilter();bp.type="bandpass";bp.Q.value=6;
+      bp.frequency.setValueAtTime(320,n);bp.frequency.exponentialRampToValueAtTime(4800,n+.58);
+      const g=ac.createGain();g.gain.setValueAtTime(.001,n);g.gain.linearRampToValueAtTime(.14,n+.48);g.gain.exponentialRampToValueAtTime(.001,n+.68);
+      s.connect(bp);bp.connect(g);g.connect(ac.destination);s.start(n);s.stop(n+.7);
+    }
+    const r=ac.createOscillator(),rg=ac.createGain();
+    r.type="sawtooth";r.frequency.setValueAtTime(95,n);r.frequency.exponentialRampToValueAtTime(520,n+.55);
+    rg.gain.setValueAtTime(.001,n);rg.gain.linearRampToValueAtTime(.06,n+.5);rg.gain.exponentialRampToValueAtTime(.001,n+.62);
+    r.connect(rg);rg.connect(ac.destination);r.start(n);r.stop(n+.65);
+    const sub=ac.createOscillator(),sg=ac.createGain();
+    sub.type="sine";sub.frequency.setValueAtTime(135,n+.52);sub.frequency.exponentialRampToValueAtTime(30,n+1.25);
+    sg.gain.setValueAtTime(.001,n+.5);sg.gain.linearRampToValueAtTime(.28,n+.54);sg.gain.exponentialRampToValueAtTime(.001,n+1.3);
+    sub.connect(sg);sg.connect(ac.destination);sub.start(n+.5);sub.stop(n+1.32);
+  }
+  function playConnChime(){
+    if(!sfx||!ac)return;const n=ac.currentTime;
+    [523.25,659.25,783.99,1046.5].forEach((fr,i)=>{
+      const t=n+i*.06,o=ac.createOscillator(),g=ac.createGain();
+      o.type="sine";o.frequency.value=fr;
+      g.gain.setValueAtTime(.001,t);g.gain.linearRampToValueAtTime(.05,t+.02);g.gain.exponentialRampToValueAtTime(.001,t+.55);
+      o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+.58);
+    });
+  }
+  function playBootSeq(){
+    if(hasMp3){
+      if(!custAud){custAud=new Audio("/sfx/custom");custAud.loop=true;custAud.volume=.7;}
+      custAud.currentTime=0;custAud.play().catch(()=>{});
+      return;
+    }
+    initA();dataTicks(6);sonarPing();
+    setTimeout(()=>playRiserDrop(),240);
+    setTimeout(()=>{
+      playConnChime();
+      try{const u=new SpeechSynthesisUtterance("Connection established.");u.lang="en-US";u.rate=.86;u.pitch=.66;speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}
+    },920);
+  }
+  function blade(hv){
+    if(!sfx)return;initA();
+    if(hv)playRiserDrop();
+    else uiChirp(1320+Math.random()*280);
+  }
+  $("sfxB").onclick=()=>{
+    sfx=!sfx;$("sfxB").textContent=sfx?"🔊 SFX":"🔇 SFX";$("sfxB").classList.toggle("act",sfx);
+    if(sfx){playBootSeq();fire(1.5);toast(hasMp3?"🎵 Custom HUD MP3 Online":"🔊 Connection Established SFX");}
+    else{stopAmb();toast("🔇 SFX Muted");}
+  };
+  $("mp3B").onclick=()=>$("mp3In").click();
+  $("mp3In").onchange=async e=>{
+    const f=e.target.files[0];if(!f)return;
+    $("mp3B").textContent="⏳ Saving...";
+    try{
+      const r=await fetch("/sfx/custom",{method:"POST",headers:{"Content-Type":f.type||"audio/mpeg"},body:f});
+      const j=await r.json();
+      if(j.ok){
+        hasMp3=true;$("mp3B").textContent="🎵 MP3 ✓";$("mp3B").classList.add("act");
+        if(custAud){try{custAud.pause();}catch(_){}custAud=null;}
+        sfx=true;$("sfxB").textContent="🔊 SFX";$("sfxB").classList.add("act");
+        stopAmb();custAud=new Audio("/sfx/custom?t="+Date.now());custAud.loop=true;custAud.volume=.7;custAud.play().catch(()=>{});
+        toast("🎵 Custom HUD MP3 Saved Forever!");
+      }else{toast("MP3 save failed");$("mp3B").textContent="🎵 MP3";}
+    }catch(err){toast("MP3 upload error");$("mp3B").textContent="🎵 MP3";}
+  };
+  $("voiB").onclick=()=>{if(!sfx){sfx=true;$("sfxB").textContent="🔊 SFX";$("sfxB").classList.add("act");initA();}playConnChime();fire(1.5);try{const u=new SpeechSynthesisUtterance("Connection established. Igris Stark Expo hyper engine online, my lord.");u.lang="en-IN";u.rate=.9;u.pitch=.62;speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}};
   $("updB").onclick=async()=>{
     $("updB").textContent="⏳ Checking...";
     try{
@@ -631,8 +744,25 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(list_downloads()))
         elif p == "/check_update":
             self._send(200, json.dumps(check_update_status()))
+        elif p == "/sfx/custom":
+            if os.path.isfile(SFX_CACHE):
+                with open(SFX_CACHE, "rb") as f:
+                    self._send(200, f.read(), "audio/mpeg")
+            else:
+                self._send(404, json.dumps({"error": "no custom mp3"}))
         else:
             self._send(404, json.dumps({"error": "not found"}))
+
+    def do_HEAD(self):
+        p = urllib.parse.urlparse(self.path).path
+        if p == "/sfx/custom" and os.path.isfile(SFX_CACHE):
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Content-Length", str(os.path.getsize(SFX_CACHE)))
+            self.end_headers()
+        else:
+            self.send_response(404)
+            self.end_headers()
 
     def do_POST(self):
         p = urllib.parse.urlparse(self.path)
@@ -651,13 +781,21 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, json.dumps(res))
             except Exception as e:
                 self._send(500, json.dumps({"ok": False, "reply": str(e)}))
+        elif p.path == "/sfx/custom":
+            try:
+                os.makedirs(CACHE_DIR, exist_ok=True)
+                with open(SFX_CACHE, "wb") as f:
+                    f.write(body)
+                self._send(200, json.dumps({"ok": True, "size": len(body)}))
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": str(e)}))
         else:
             self._send(404, json.dumps({"error": "not found"}))
 
 
 def main():
     ip = local_ip()
-    print(f"IGRIS PC v5.1 (Smart Update): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
+    print(f"IGRIS PC v5.2 (HUD SFX + Smart Update): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
     threading.Thread(target=stats_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     threading.Thread(target=lambda: (time.sleep(0.8), webbrowser.open(f"http://127.0.0.1:{PORT}/hud")), daemon=True).start()
