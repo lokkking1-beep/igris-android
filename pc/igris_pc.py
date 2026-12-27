@@ -23,7 +23,7 @@ except ImportError:
     psutil = None
 
 PORT = 8765
-VERSION = 'v5.2'
+VERSION = 'v5.4'
 RAW_PY_URL = 'https://raw.githubusercontent.com/lokkking1-beep/igris-android/main/pc/igris_pc.py'
 CACHE_DIR = os.path.join(os.getenv('LOCALAPPDATA') or os.path.expanduser('~'), 'IGRIS')
 HUD_CACHE = os.path.join(CACHE_DIR, 'hud_cache.html')
@@ -417,30 +417,37 @@ HUD_HTML = r"""<!DOCTYPE html>
   const toast=m=>{const t=$("toast");t.textContent=m;t.classList.add("show");clearTimeout(toast._t);toast._t=setTimeout(()=>t.classList.remove("show"),2200);};
   function setTh(k){if(!TH[k])return;cur=k;const t=TH[k];document.documentElement.style.setProperty("--c",t.c);document.documentElement.style.setProperty("--h",t.h);document.documentElement.style.setProperty("--d",t.d);document.documentElement.style.setProperty("--rgb",t.r);document.querySelectorAll("[data-th]").forEach(b=>b.classList.toggle("act",b.dataset.th===k));fire(1.2);}
   document.querySelectorAll("[data-th]").forEach(b=>b.onclick=()=>{blade(false);setTh(b.dataset.th);cmd("theme "+b.dataset.th);});
-  let pingTm=null,custAud=null,hasMp3=false;
+  let pingTm=null,custAud=null,hasMp3=false,mBus=null;
   function checkMp3(){fetch("/sfx/custom",{method:"HEAD"}).then(r=>{hasMp3=r.ok;if(hasMp3){$("mp3B").textContent="🎵 MP3 ✓";$("mp3B").classList.add("act");}}).catch(()=>{});}
   checkMp3();
   function initA(){
-    if(!ac){ac=new(window.AudioContext||window.webkitAudioContext)();const l=ac.sampleRate*1.2;nbuf=ac.createBuffer(1,l,ac.sampleRate);const d=nbuf.getChannelData(0);for(let i=0;i<l;i++)d[i]=Math.random()*2-1;}
-    if(ac.state==="suspended")ac.resume().catch(()=>{});
+    if(!ac){
+      ac=new(window.AudioContext||window.webkitAudioContext)();
+      mBus=ac.createGain();mBus.gain.value=.85;
+      const comp=ac.createDynamicsCompressor();comp.threshold.value=-12;comp.ratio.value=6;
+      mBus.connect(comp);comp.connect(ac.destination);
+      const l=ac.sampleRate*1.2;nbuf=ac.createBuffer(1,l,ac.sampleRate);
+      const d=nbuf.getChannelData(0);for(let i=0;i<l;i++)d[i]=Math.random()*2-1;
+    }
+    if(ac.state==="suspended"){try{ac.resume();}catch(e){}}
     if(!humS){
       humS=ac.createOscillator();const o2=ac.createOscillator(),o3=ac.createOscillator(),f=ac.createBiquadFilter();
       humG=ac.createGain();
-      humS.type="sine";humS.frequency.value=41.2;
-      o2.type="sawtooth";o2.frequency.value=82.4;
-      o3.type="triangle";o3.frequency.value=123.5;
-      f.type="lowpass";f.frequency.value=190;f.Q.value=4.5;
+      humS.type="sine";humS.frequency.value=55;
+      o2.type="sawtooth";o2.frequency.value=110;
+      o3.type="triangle";o3.frequency.value=164.8;
+      f.type="lowpass";f.frequency.value=260;f.Q.value=4;
       humG.gain.value=0;
-      humS.connect(humG);o2.connect(f);o3.connect(f);f.connect(humG);humG.connect(ac.destination);
+      humS.connect(humG);o2.connect(f);o3.connect(f);f.connect(humG);humG.connect(mBus);
       humS.start();o2.start();o3.start();
     }
-    humG.gain.setTargetAtTime(sfx&&!hasMp3?(od?.085:.038):0,ac.currentTime,.18);
+    humG.gain.setTargetAtTime(sfx&&!hasMp3?(od?.22:.12):0,ac.currentTime,.14);
     if(sfx&&!hasMp3&&!pingTm){
       pingTm=setInterval(()=>{
         if(!sfx||hasMp3)return;
         if(Math.random()<.65)sonarPing();
-        else dataTicks(3+Math.floor(Math.random()*4));
-      },3400);
+        else dataTicks(4+Math.floor(Math.random()*4));
+      },3000);
     }
   }
   function stopAmb(){
@@ -450,50 +457,50 @@ HUD_HTML = r"""<!DOCTYPE html>
   }
   function uiChirp(freq=1480){
     if(!sfx)return;initA();const n=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();
-    o.type="sine";o.frequency.setValueAtTime(freq,n);o.frequency.exponentialRampToValueAtTime(freq*1.45,n+.045);
-    g.gain.setValueAtTime(.045,n);g.gain.exponentialRampToValueAtTime(.001,n+.09);
-    o.connect(g);g.connect(ac.destination);o.start(n);o.stop(n+.1);
+    o.type="sine";o.frequency.setValueAtTime(freq,n);o.frequency.exponentialRampToValueAtTime(freq*1.45,n+.055);
+    g.gain.setValueAtTime(.22,n);g.gain.exponentialRampToValueAtTime(.001,n+.12);
+    o.connect(g);g.connect(mBus);o.start(n);o.stop(n+.13);
   }
   function sonarPing(){
     if(!sfx||!ac)return;const n=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();
     o.type="sine";o.frequency.setValueAtTime(1046,n);o.frequency.exponentialRampToValueAtTime(880,n+.45);
-    g.gain.setValueAtTime(.001,n);g.gain.linearRampToValueAtTime(.032,n+.015);g.gain.exponentialRampToValueAtTime(.0008,n+.7);
-    o.connect(g);g.connect(ac.destination);o.start(n);o.stop(n+.72);
+    g.gain.setValueAtTime(.001,n);g.gain.linearRampToValueAtTime(.18,n+.018);g.gain.exponentialRampToValueAtTime(.001,n+.72);
+    o.connect(g);g.connect(mBus);o.start(n);o.stop(n+.75);
   }
   function dataTicks(cnt=5){
     if(!sfx||!ac)return;const n=ac.currentTime;
     for(let i=0;i<cnt;i++){
       const t=n+i*.055,o=ac.createOscillator(),g=ac.createGain();
-      o.type="triangle";o.frequency.setValueAtTime(1600+Math.random()*1400,t);
-      g.gain.setValueAtTime(.026,t);g.gain.exponentialRampToValueAtTime(.001,t+.032);
-      o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+.035);
+      o.type="triangle";o.frequency.setValueAtTime(1400+Math.random()*1400,t);
+      g.gain.setValueAtTime(.16,t);g.gain.exponentialRampToValueAtTime(.001,t+.04);
+      o.connect(g);g.connect(mBus);o.start(t);o.stop(t+.045);
     }
   }
   function playRiserDrop(){
     if(!sfx)return;initA();const n=ac.currentTime;
     if(nbuf){
       const s=ac.createBufferSource();s.buffer=nbuf;
-      const bp=ac.createBiquadFilter();bp.type="bandpass";bp.Q.value=6;
+      const bp=ac.createBiquadFilter();bp.type="bandpass";bp.Q.value=4.5;
       bp.frequency.setValueAtTime(320,n);bp.frequency.exponentialRampToValueAtTime(4800,n+.58);
-      const g=ac.createGain();g.gain.setValueAtTime(.001,n);g.gain.linearRampToValueAtTime(.14,n+.48);g.gain.exponentialRampToValueAtTime(.001,n+.68);
-      s.connect(bp);bp.connect(g);g.connect(ac.destination);s.start(n);s.stop(n+.7);
+      const g=ac.createGain();g.gain.setValueAtTime(.001,n);g.gain.linearRampToValueAtTime(.42,n+.48);g.gain.exponentialRampToValueAtTime(.001,n+.7);
+      s.connect(bp);bp.connect(g);g.connect(mBus);s.start(n);s.stop(n+.72);
     }
     const r=ac.createOscillator(),rg=ac.createGain();
-    r.type="sawtooth";r.frequency.setValueAtTime(95,n);r.frequency.exponentialRampToValueAtTime(520,n+.55);
-    rg.gain.setValueAtTime(.001,n);rg.gain.linearRampToValueAtTime(.06,n+.5);rg.gain.exponentialRampToValueAtTime(.001,n+.62);
-    r.connect(rg);rg.connect(ac.destination);r.start(n);r.stop(n+.65);
+    r.type="sawtooth";r.frequency.setValueAtTime(110,n);r.frequency.exponentialRampToValueAtTime(620,n+.55);
+    rg.gain.setValueAtTime(.001,n);rg.gain.linearRampToValueAtTime(.22,n+.5);rg.gain.exponentialRampToValueAtTime(.001,n+.64);
+    r.connect(rg);rg.connect(mBus);r.start(n);r.stop(n+.66);
     const sub=ac.createOscillator(),sg=ac.createGain();
-    sub.type="sine";sub.frequency.setValueAtTime(135,n+.52);sub.frequency.exponentialRampToValueAtTime(30,n+1.25);
-    sg.gain.setValueAtTime(.001,n+.5);sg.gain.linearRampToValueAtTime(.28,n+.54);sg.gain.exponentialRampToValueAtTime(.001,n+1.3);
-    sub.connect(sg);sg.connect(ac.destination);sub.start(n+.5);sub.stop(n+1.32);
+    sub.type="sine";sub.frequency.setValueAtTime(150,n+.52);sub.frequency.exponentialRampToValueAtTime(38,n+1.25);
+    sg.gain.setValueAtTime(.001,n+.5);sg.gain.linearRampToValueAtTime(.65,n+.54);sg.gain.exponentialRampToValueAtTime(.001,n+1.3);
+    sub.connect(sg);sg.connect(mBus);sub.start(n+.5);sub.stop(n+1.32);
   }
   function playConnChime(){
     if(!sfx||!ac)return;const n=ac.currentTime;
     [523.25,659.25,783.99,1046.5].forEach((fr,i)=>{
       const t=n+i*.06,o=ac.createOscillator(),g=ac.createGain();
       o.type="sine";o.frequency.value=fr;
-      g.gain.setValueAtTime(.001,t);g.gain.linearRampToValueAtTime(.05,t+.02);g.gain.exponentialRampToValueAtTime(.001,t+.55);
-      o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+.58);
+      g.gain.setValueAtTime(.001,t);g.gain.linearRampToValueAtTime(.22,t+.02);g.gain.exponentialRampToValueAtTime(.001,t+.58);
+      o.connect(g);g.connect(mBus);o.start(t);o.stop(t+.6);
     });
   }
   function playBootSeq(){
@@ -570,82 +577,135 @@ HUD_HTML = r"""<!DOCTYPE html>
   fetch("https://api.open-meteo.com/v1/forecast?latitude=18.5204&longitude=73.8567&current=temperature_2m,relative_humidity_2m,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&timezone=Asia%2FKolkata").then(r=>r.json()).then(j=>{if(j.current){$("wTmp").textContent=Math.round(j.current.temperature_2m)+"°C";$("wMeta").innerHTML="Humidity: "+j.current.relative_humidity_2m+"%<br>Wind: "+j.current.wind_speed_10m+" km/h";$("wCnd").textContent="Live";}}).catch(()=>{});
 
   // 100x Hyper-Engine Animation Canvas
-  const cv=$("cv"),ctx=cv.getContext("2d"); let w=0,h=0,r1=0,r2=0,r3=0,sw=[],sp=[],pts=[];
-  for(let i=0;i<220;i++)pts.push({a:Math.random()*Math.PI*2,r:.4+Math.random()*1.45,s:(.002+Math.random()*.01)*(Math.random()>.2?1:-1),z:Math.random(),sz:.7+Math.random()*2.1});
+  const cv=$("cv"),ctx=cv.getContext("2d"); let w=0,h=0,r1=0,r2=0,r3=0,sw=[],sp=[],pts=[],nodes=[],echoes=[];
+  for(let i=0;i<320;i++){const a=Math.random()*Math.PI*2,r=.32+Math.random()*1.65;pts.push({a,r,pa:a,s:(.002+Math.random()*.011)*(Math.random()>.2?1:-1),z:Math.random(),sz:.6+Math.random()*2.2});}
+  for(let i=0;i<8;i++)nodes.push({a:i/8*Math.PI*2,r:1.22+Math.random()*.28,s:(.003+Math.random()*.004)*(i%2?1:-1),id:"0x"+(0xA0+i*13).toString(16).toUpperCase()});
   function rsz(){const d=Math.min(devicePixelRatio||1,2);w=innerWidth;h=innerHeight;cv.width=w*d;cv.height=h*d;ctx.setTransform(d,0,0,d,0,0);}
   addEventListener("resize",rsz);rsz();
   addEventListener("mousemove",e=>{tx=(e.clientX/Math.max(1,w)-.5)*2;ty=(e.clientY/Math.max(1,h)-.5)*2;});
-  function fire(p){pulse=Math.max(pulse,p);shake=Math.max(shake,p*6.5);sw.push({r:40,a:.95});for(let i=0;i<32;i++){const a=Math.random()*Math.PI*2,v=3+Math.random()*10;sp.push({x:w*.455,y:h*.49,vx:Math.cos(a)*v,vy:Math.sin(a)*v,l:1});}}
-  cv.onclick=()=>{if(!sfx){sfx=true;$("sfxB").textContent="🔊 SFX";$("sfxB").classList.add("act");initA();}blade(true);fire(1.7);toast("⚡ HYPER PULSE FIRED");};
+  function fire(p){
+    pulse=Math.max(pulse,p);shake=Math.max(shake,p*7.5);
+    const ox=w>1024?w*.455:w*.5,oy=w>1024?h*.49:185;
+    sw.push({r:36,a:.98,lw:4},{r:14,a:.78,lw:2.2});
+    for(let i=0;i<56;i++){const a=Math.random()*Math.PI*2,v=3.5+Math.random()*13;sp.push({x:ox,y:oy,vx:Math.cos(a)*v,vy:Math.sin(a)*v,l:1,sz:1.4+Math.random()*1.8});}
+  }
+  cv.onclick=()=>{if(!sfx){sfx=true;$("sfxB").textContent="🔊 SFX";$("sfxB").classList.add("act");initA();}blade(true);fire(1.85);toast("⚡ HYPER PULSE FIRED");};
 
-  let tm=0;
+  let tm=0,ecTm=0;
   function draw(){
     ctx.clearRect(0,0,w,h);
-    mx+=(tx-mx)*.08;my+=(ty-my)*.08;pulse*=.92;shake*=.85;
-    const baseSp=.011+(od?.045:0)+pulse*.04; tm+=baseSp; r1+=baseSp*.7; r2-=baseSp*1.35; r3+=baseSp*2.1;
-    const cx=(w>1024?w*.455:w*.5)+mx*18+(Math.random()-.5)*shake;
-    const cy=(w>1024?h*.49:185)+my*14+(Math.random()-.5)*shake;
-    const R=Math.min(w,h)*(w>1024?.265:.25)*(1+pulse*.055), t=TH[cur], rgb=t.r;
+    mx+=(tx-mx)*.08;my+=(ty-my)*.08;pulse*=.915;shake*=.84;
+    const baseSp=.012+(od?.048:0)+pulse*.042; tm+=baseSp; r1+=baseSp*.68; r2-=baseSp*1.32; r3+=baseSp*2.15;
+    ecTm+=baseSp; if(ecTm>(od?.65:1.45)){ecTm=0;echoes.push({r:24,a:.45});}
+    const cx=(w>1024?w*.455:w*.5)+mx*22+(Math.random()-.5)*shake;
+    const cy=(w>1024?h*.49:185)+my*16+(Math.random()-.5)*shake;
+    const R=Math.min(w,h)*(w>1024?.265:.25)*(1+pulse*.062), t=TH[cur], rgb=t.r;
 
-    // 1. Perspective PCB circuit traces + racing data packets
-    ctx.save();ctx.strokeStyle="rgba("+rgb+",.2)";ctx.lineWidth=1.4;
-    const lines=[[[w*.06,h*.28],[w*.2,h*.28],[cx-R*.92,cy-R*.4]],[[w*.08,h*.55],[w*.22,h*.55],[cx-R*.96,cy+R*.25]],[[cx+R*.85,cy-R*.35],[w*.69,h*.27],[w*.8,h*.27]],[[cx+R*.9,cy+R*.22],[w*.67,h*.6],[w*.81,h*.6]]];
-    lines.forEach((L,idx)=>{ctx.beginPath();ctx.moveTo(L[0][0],L[0][1]);ctx.lineTo(L[1][0],L[1][1]);ctx.lineTo(L[2][0],L[2][1]);ctx.stroke();const u=(tm*1.4+idx*.27)%1;const px=u<.5?L[0][0]+(L[1][0]-L[0][0])*u*2:L[1][0]+(L[2][0]-L[1][0])*(u-.5)*2;const py=u<.5?L[0][1]+(L[1][1]-L[0][1])*u*2:L[1][1]+(L[2][1]-L[1][1])*(u-.5)*2;ctx.fillStyle=t.h;ctx.beginPath();ctx.arc(px,py,2.8,0,Math.PI*2);ctx.fill();});
+    // 1. Perspective radial warp grid & corner crosshair reticles
+    ctx.save();ctx.strokeStyle="rgba("+rgb+",.09)";ctx.lineWidth=1;
+    for(let i=0;i<12;i++){const a=i/12*Math.PI*2+r1*.08;ctx.beginPath();ctx.moveTo(cx+Math.cos(a)*R*1.12,cy+Math.sin(a)*R*1.12);ctx.lineTo(cx+Math.cos(a)*R*2.4,cy+Math.sin(a)*R*2.4);ctx.stroke();}
+    ctx.strokeStyle="rgba("+rgb+",.28)";ctx.lineWidth=1.5;
+    const bx=R*1.48,by=R*1.28,bl=22;
+    [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([sx,sy])=>{const px=cx+sx*bx,py=cy+sy*by;ctx.beginPath();ctx.moveTo(px,py-sy*bl);ctx.lineTo(px,py);ctx.lineTo(px-sx*bl,py);ctx.stroke();});
     ctx.restore();
 
-    // 2. Volumetric Core Halo
-    const hg=ctx.createRadialGradient(cx,cy,R*.04,cx,cy,R*2.05);
-    hg.addColorStop(0,"rgba(255,255,255,.58)");hg.addColorStop(.2,"rgba("+rgb+",.42)");hg.addColorStop(.52,"rgba("+rgb+",.1)");hg.addColorStop(1,"rgba("+rgb+",0)");
-    ctx.fillStyle=hg;ctx.beginPath();ctx.arc(cx,cy,R*2.05,0,Math.PI*2);ctx.fill();
+    // 2. Perspective PCB circuit traces + glowing racing data packets
+    ctx.save();ctx.strokeStyle="rgba("+rgb+",.22)";ctx.lineWidth=1.5;
+    const lines=[[[w*.05,h*.27],[w*.2,h*.27],[cx-R*.95,cy-R*.42]],[[w*.07,h*.56],[w*.22,h*.56],[cx-R*.98,cy+R*.26]],[[cx+R*.88,cy-R*.36],[w*.69,h*.26],[w*.82,h*.26]],[[cx+R*.92,cy+R*.24],[w*.67,h*.61],[w*.82,h*.61]]];
+    lines.forEach((L,idx)=>{
+      ctx.beginPath();ctx.moveTo(L[0][0],L[0][1]);ctx.lineTo(L[1][0],L[1][1]);ctx.lineTo(L[2][0],L[2][1]);ctx.stroke();
+      for(let p=0;p<2;p++){const u=(tm*1.45+idx*.24+p*.5)%1;const px=u<.5?L[0][0]+(L[1][0]-L[0][0])*u*2:L[1][0]+(L[2][0]-L[1][0])*(u-.5)*2;const py=u<.5?L[0][1]+(L[1][1]-L[0][1])*u*2:L[1][1]+(L[2][1]-L[1][1])*(u-.5)*2;ctx.shadowColor=t.h;ctx.shadowBlur=10;ctx.fillStyle=t.h;ctx.beginPath();ctx.arc(px,py,3,0,Math.PI*2);ctx.fill();}
+    });
+    ctx.shadowBlur=0;ctx.restore();
 
-    // 3. Outer Audio-Reactive Radial Spectrum Bars
+    // 3. Ambient Expanding Sonar Echo Rings
+    for(let i=echoes.length-1;i>=0;i--){const e=echoes[i];e.r+=od?5.5:2.4;e.a*=.972;ctx.strokeStyle="rgba("+rgb+","+e.a+")";ctx.lineWidth=1.6;ctx.beginPath();ctx.arc(cx,cy,e.r,0,Math.PI*2);ctx.stroke();if(e.a<.02||e.r>R*2.2)echoes.splice(i,1);}
+
+    // 4. Deep Volumetric Core Halo
+    const hg=ctx.createRadialGradient(cx,cy,R*.03,cx,cy,R*2.18);
+    hg.addColorStop(0,"rgba(255,255,255,.68)");hg.addColorStop(.16,"rgba("+rgb+",.48)");hg.addColorStop(.45,"rgba("+rgb+",.14)");hg.addColorStop(1,"rgba("+rgb+",0)");
+    ctx.fillStyle=hg;ctx.beginPath();ctx.arc(cx,cy,R*2.18,0,Math.PI*2);ctx.fill();
+
+    // 5. Precision 120-Tick Vernier Compass Ring + Degree Labels
+    ctx.save();ctx.translate(cx,cy);ctx.rotate(-r1*.18);
+    for(let i=0;i<120;i++){const a=i/120*Math.PI*2;const maj=i%10===0,mid=i%5===0;const len=maj?12:mid?7:3.5;ctx.strokeStyle=maj?t.h:"rgba("+rgb+","+(mid?.55:.24)+")";ctx.lineWidth=maj?1.8:1;ctx.beginPath();ctx.moveTo(Math.cos(a)*R*1.02,Math.sin(a)*R*1.02);ctx.lineTo(Math.cos(a)*(R*1.02+len),Math.sin(a)*(R*1.02+len));ctx.stroke();}
+    ctx.font="600 9px monospace";ctx.fillStyle="rgba("+rgb+",.75)";ctx.textAlign="center";ctx.textBaseline="middle";
+    [0,90,180,270].forEach(dg=>{const a=dg*Math.PI/180;ctx.fillText(String(dg).padStart(3,"0")+"°",Math.cos(a)*R*1.38,Math.sin(a)*R*1.38);});
+    ctx.restore();
+
+    // 6. Outer Audio-Reactive Radial Spectrum Bars (96 bars with glowing tips)
     ctx.save();ctx.translate(cx,cy);
-    for(let i=0;i<84;i++){const a=i/84*Math.PI*2+r1*.2;const wv=Math.abs(Math.sin(tm*5+i*.5))*Math.abs(Math.cos(tm*2.3-i*.28));const len=4+wv*(od?48:24)+pulse*22;ctx.strokeStyle=i%7===0?t.h:"rgba("+rgb+","+(0.25+wv*.6)+")";ctx.lineWidth=i%7===0?2.4:1.2;ctx.beginPath();ctx.moveTo(Math.cos(a)*R*1.08,Math.sin(a)*R*1.08);ctx.lineTo(Math.cos(a)*(R*1.08+len),Math.sin(a)*(R*1.08+len));ctx.stroke();}
+    for(let i=0;i<96;i++){const a=i/96*Math.PI*2+r1*.24;const wv=Math.abs(Math.sin(tm*5.2+i*.46))*Math.abs(Math.cos(tm*2.4-i*.25));const len=5+wv*(od?54:28)+pulse*28;const x1=Math.cos(a)*R*1.09,y1=Math.sin(a)*R*1.09,x2=Math.cos(a)*(R*1.09+len),y2=Math.sin(a)*(R*1.09+len);ctx.strokeStyle=i%8===0?t.h:"rgba("+rgb+","+(0.28+wv*.65)+")";ctx.lineWidth=i%8===0?2.6:1.3;ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();if(wv>.65){ctx.fillStyle=t.h;ctx.beginPath();ctx.arc(x2,y2,1.6,0,Math.PI*2);ctx.fill();}}
     ctx.restore();
 
-    // 4. Radar Sweep Cone
-    ctx.save();ctx.translate(cx,cy);ctx.rotate(r1*1.1);const swg=ctx.createLinearGradient(0,0,R,0);swg.addColorStop(0,"rgba("+rgb+",.28)");swg.addColorStop(1,"rgba("+rgb+",0)");ctx.fillStyle=swg;ctx.beginPath();ctx.moveTo(0,0);ctx.arc(0,0,R*.96,-.32,0);ctx.closePath();ctx.fill();ctx.restore();
+    // 7. Dual Glowing Energy Spiral Ribbons
+    ctx.save();ctx.translate(cx,cy);ctx.rotate(r1*.85);
+    for(let rib=0;rib<2;rib++){ctx.beginPath();for(let s=0;s<=48;s++){const u=s/48,ang=u*Math.PI*1.35+rib*Math.PI,rad=R*(.36+.62*u)+Math.sin(tm*4+u*8)*R*.03;const px=Math.cos(ang)*rad,py=Math.sin(ang)*rad;s?ctx.lineTo(px,py):ctx.moveTo(px,py);}ctx.strokeStyle="rgba("+rgb+","+(od?.62:.34)+")";ctx.lineWidth=2.6;ctx.shadowColor=t.c;ctx.shadowBlur=14;ctx.stroke();}
+    ctx.shadowBlur=0;ctx.restore();
 
-    // 5. Dual Signature Red Accent Arcs (Stark Expo 2010 vibe!)
-    ctx.save();ctx.translate(cx,cy);ctx.rotate(r2*.8);ctx.strokeStyle="#ff3838";ctx.shadowColor="#ff3838";ctx.shadowBlur=12;ctx.lineWidth=3.2;ctx.beginPath();ctx.arc(0,0,R*.94,Math.PI*1.02,Math.PI*1.58);ctx.stroke();ctx.beginPath();ctx.arc(0,0,R*.94,Math.PI*.12,Math.PI*.36);ctx.stroke();ctx.shadowBlur=0;ctx.restore();
+    // 8. Radar Sweep Cone (Dual Layered)
+    ctx.save();ctx.translate(cx,cy);ctx.rotate(r1*1.15);const swg=ctx.createLinearGradient(0,0,R,0);swg.addColorStop(0,"rgba("+rgb+",.34)");swg.addColorStop(1,"rgba("+rgb+",0)");ctx.fillStyle=swg;ctx.beginPath();ctx.moveTo(0,0);ctx.arc(0,0,R*.98,-.38,0);ctx.closePath();ctx.fill();ctx.strokeStyle=t.h;ctx.lineWidth=1.4;ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(R*.98,0);ctx.stroke();ctx.restore();
 
-    // 6. 12 Spinning Curved Turbine Blades
-    ctx.save();ctx.translate(cx,cy);ctx.rotate(r2*.75);
-    for(let i=0;i<12;i++){ctx.save();ctx.rotate(i/12*Math.PI*2);const bg=ctx.createLinearGradient(R*.4,0,R*.86,0);bg.addColorStop(0,"rgba("+rgb+",.9)");bg.addColorStop(.55,t.c);bg.addColorStop(1,"rgba("+rgb+",.08)");ctx.fillStyle=bg;ctx.beginPath();ctx.moveTo(R*.4,-R*.035);ctx.quadraticCurveTo(R*.64,-R*.15,R*.86,-R*.04);ctx.lineTo(R*.83,R*.055);ctx.quadraticCurveTo(R*.62,-R*.02,R*.4,R*.045);ctx.closePath();ctx.fill();ctx.restore();}
+    // 9. Triple Signature Red Accent Arcs (Stark Expo 2010 vibe!)
+    ctx.save();ctx.translate(cx,cy);ctx.rotate(r2*.82);ctx.strokeStyle="#ff3838";ctx.shadowColor="#ff3838";ctx.shadowBlur=16;ctx.lineWidth=3.6;ctx.beginPath();ctx.arc(0,0,R*.95,Math.PI*1.02,Math.PI*1.56);ctx.stroke();ctx.beginPath();ctx.arc(0,0,R*.95,Math.PI*.1,Math.PI*.36);ctx.stroke();ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,R*.89,Math.PI*.56,Math.PI*.74);ctx.stroke();ctx.shadowBlur=0;ctx.restore();
+
+    // 10. 12 Spinning Curved Turbine Blades with specular rims
+    ctx.save();ctx.translate(cx,cy);ctx.rotate(r2*.78);
+    for(let i=0;i<12;i++){ctx.save();ctx.rotate(i/12*Math.PI*2);const bg=ctx.createLinearGradient(R*.38,0,R*.86,0);bg.addColorStop(0,"rgba("+rgb+",.95)");bg.addColorStop(.52,t.c);bg.addColorStop(1,"rgba("+rgb+",.06)");ctx.fillStyle=bg;ctx.beginPath();ctx.moveTo(R*.38,-R*.036);ctx.quadraticCurveTo(R*.64,-R*.16,R*.86,-R*.04);ctx.lineTo(R*.83,R*.056);ctx.quadraticCurveTo(R*.62,-R*.02,R*.38,R*.048);ctx.closePath();ctx.fill();ctx.strokeStyle="rgba(255,255,255,.32)";ctx.lineWidth=.8;ctx.stroke();ctx.restore();}
     ctx.restore();
 
-    // 7. True 3D Tilted Gimbal Gyroscope Ellipses
+    // 11. True 3D Tilted Gimbal Gyroscope Ellipses (3 axes)
     ctx.save();ctx.translate(cx,cy);
-    [{rx:R*.98,ry:R*(.24+Math.sin(r1)*.12),rot:r1*.7+mx*.3},{rx:R*.82,ry:R*(.3+Math.cos(r2)*.14),rot:r2*.6-my*.35}].forEach(g=>{ctx.save();ctx.rotate(g.rot);ctx.strokeStyle="rgba("+rgb+",.48)";ctx.lineWidth=1.8;ctx.setLineDash([24,10,5,10]);ctx.beginPath();ctx.ellipse(0,0,g.rx,Math.max(8,g.ry),0,0,Math.PI*2);ctx.stroke();ctx.restore();});
+    [{rx:R*1.02,ry:R*(.22+Math.sin(r1)*.14),rot:r1*.72+mx*.32},{rx:R*.86,ry:R*(.28+Math.cos(r2)*.15),rot:r2*.62-my*.36},{rx:R*.68,ry:R*(.24+Math.sin(r3*.4)*.14),rot:-r1*.5+mx*.22}].forEach((g,idx)=>{ctx.save();ctx.rotate(g.rot);ctx.strokeStyle="rgba("+rgb+","+(idx===2?.62:.48)+")";ctx.lineWidth=idx===2?1.5:1.9;ctx.setLineDash([26,10,5,10]);ctx.beginPath();ctx.ellipse(0,0,g.rx,Math.max(8,g.ry),0,0,Math.PI*2);ctx.stroke();ctx.restore();});
+    ctx.setLineDash([]);ctx.restore();
+
+    // 12. Thick Counter-Rotating Segmented Plasma Coils
+    ctx.save();ctx.translate(cx,cy);ctx.rotate(r1*1.2);
+    for(let i=0;i<8;i++){ctx.strokeStyle=t.h;ctx.shadowColor=t.c;ctx.shadowBlur=10;ctx.lineWidth=6.2;ctx.beginPath();ctx.arc(0,0,R*.72,i/8*Math.PI*2+.1,(i+1)/8*Math.PI*2-.1);ctx.stroke();}
+    ctx.shadowBlur=0;ctx.restore();
+
+    // 13. Interlocking Hexagonal Armor Aperture Iris
+    ctx.save();ctx.translate(cx,cy);ctx.rotate(-r2*.42);
+    const iris=1+.08*Math.sin(tm*3)+pulse*.14;
+    ctx.strokeStyle="rgba("+rgb+",.75)";ctx.lineWidth=2.2;
+    ctx.beginPath();for(let i=0;i<6;i++){const a=i/6*Math.PI*2;const px=Math.cos(a)*R*.42*iris,py=Math.sin(a)*R*.42*iris;i?ctx.lineTo(px,py):ctx.moveTo(px,py);}ctx.closePath();ctx.stroke();
     ctx.restore();
 
-    // 8. Thick Counter-Rotating Segmented Plasma Coils
-    ctx.save();ctx.translate(cx,cy);ctx.rotate(r1*1.15);
-    for(let i=0;i<8;i++){ctx.strokeStyle=t.h;ctx.lineWidth=6;ctx.beginPath();ctx.arc(0,0,R*.72,i/8*Math.PI*2+.1,(i+1)/8*Math.PI*2-.1);ctx.stroke();}
-    ctx.restore();
-
-    // 9. High-RPM Aperture + Triangle Core
+    // 14. High-RPM Aperture + Triangle Core
     ctx.save();ctx.translate(cx,cy);ctx.rotate(r3);
-    ctx.strokeStyle=t.c;ctx.lineWidth=3.2;ctx.beginPath();
+    ctx.strokeStyle="#fff";ctx.shadowColor=t.h;ctx.shadowBlur=18;ctx.lineWidth=3.4;ctx.beginPath();
     for(let i=0;i<3;i++){const a=i/3*Math.PI*2-Math.PI/2;const px=Math.cos(a)*R*.27,py=Math.sin(a)*R*.27;i?ctx.lineTo(px,py):ctx.moveTo(px,py);}
     ctx.closePath();ctx.stroke();
-    const cg=ctx.createRadialGradient(0,0,1,0,0,R*.24);cg.addColorStop(0,"#fff");cg.addColorStop(.45,t.h);cg.addColorStop(1,"rgba("+rgb+",0)");
-    ctx.fillStyle=cg;ctx.beginPath();ctx.arc(0,0,R*.24,0,Math.PI*2);ctx.fill();
+    const cg=ctx.createRadialGradient(0,0,1,0,0,R*.28);cg.addColorStop(0,"#fff");cg.addColorStop(.4,t.h);cg.addColorStop(1,"rgba("+rgb+",0)");
+    ctx.fillStyle=cg;ctx.beginPath();ctx.arc(0,0,R*.28,0,Math.PI*2);ctx.fill();
+    ctx.shadowBlur=0;ctx.restore();
+
+    // 15. Dual Horizontal Anamorphic Flares
+    [-R*.28,0].forEach((dy,i)=>{const fw=R*(i?3.1:2.2)+pulse*110;const fg=ctx.createLinearGradient(cx-fw,cy+dy,cx+fw,cy+dy);fg.addColorStop(0,"rgba("+rgb+",0)");fg.addColorStop(.5,"rgba(255,255,255,"+(i?.46:.28)+")");fg.addColorStop(1,"rgba("+rgb+",0)");ctx.fillStyle=fg;ctx.fillRect(cx-fw,cy+dy-2,fw*2,4);});
+
+    // 16. Orbiting Holographic Constellation Nodes + Connecting Beams
+    const np=[];
+    ctx.save();ctx.font="600 8px monospace";ctx.textAlign="center";
+    nodes.forEach(nd=>{nd.a+=nd.s*(od?2.5:1);const px=cx+Math.cos(nd.a)*R*nd.r,py=cy+Math.sin(nd.a)*R*nd.r*.88;np.push([px,py]);ctx.fillStyle=t.h;ctx.shadowColor=t.c;ctx.shadowBlur=8;ctx.beginPath();ctx.arc(px,py,3,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;ctx.fillStyle="rgba("+rgb+",.7)";ctx.fillText(nd.id,px,py-9);});
+    ctx.strokeStyle="rgba("+rgb+",.18)";ctx.lineWidth=1;
+    for(let i=0;i<np.length;i++){const j=(i+1)%np.length;ctx.beginPath();ctx.moveTo(np[i][0],np[i][1]);ctx.lineTo(np[j][0],np[j][1]);ctx.stroke();}
     ctx.restore();
 
-    // 10. Dual Horizontal Anamorphic Flares
-    [-R*.28,0].forEach((dy,i)=>{const fw=R*(i?2.8:2.1)+pulse*80;const fg=ctx.createLinearGradient(cx-fw,cy+dy,cx+fw,cy+dy);fg.addColorStop(0,"rgba("+rgb+",0)");fg.addColorStop(.5,"rgba(255,255,255,"+(i?.38:.24)+")");fg.addColorStop(1,"rgba("+rgb+",0)");ctx.fillStyle=fg;ctx.fillRect(cx-fw,cy+dy-1.8,fw*2,3.6);});
+    // 17. Jagged Plasma Lightning Arcs
+    const acnt=od?6:(pulse>.3?4:2);
+    if(Math.random()<(od?.92:.52+pulse*.45)){for(let k=0;k<acnt;k++){const a=Math.random()*Math.PI*2;ctx.strokeStyle=t.h;ctx.shadowColor=t.c;ctx.shadowBlur=12;ctx.lineWidth=1.8;ctx.beginPath();ctx.moveTo(cx+Math.cos(a)*R*.18,cy+Math.sin(a)*R*.18);for(let s=1;s<8;s++){const fr=s/8;ctx.lineTo(cx+Math.cos(a)*R*(.18+.78*fr)+(Math.random()-.5)*28,cy+Math.sin(a)*R*(.18+.78*fr)+(Math.random()-.5)*28);}ctx.stroke();}ctx.shadowBlur=0;}
 
-    // 11. Plasma Lightning Arcs
-    const acnt=od?5:(pulse>.3?3:1);
-    if(Math.random()<(od?.9:.45+pulse*.5)){for(let k=0;k<acnt;k++){const a=Math.random()*Math.PI*2;ctx.strokeStyle=t.h;ctx.lineWidth=1.8;ctx.beginPath();ctx.moveTo(cx+Math.cos(a)*R*.2,cy+Math.sin(a)*R*.2);for(let s=1;s<7;s++){const fr=s/7;ctx.lineTo(cx+Math.cos(a)*R*(.2+.75*fr)+(Math.random()-.5)*24,cy+Math.sin(a)*R*(.2+.75*fr)+(Math.random()-.5)*24);}ctx.stroke();}}
+    // 18. 320 Orbiting Plasma Warp Particles with Motion Trails
+    pts.forEach(p=>{
+      p.pa=p.a;p.a+=p.s*(od?3.6:1.35)+pulse*.02;const pr=R*p.r*(1+pulse*.07);
+      const x1=cx+Math.cos(p.pa)*pr,y1=cy+Math.sin(p.pa)*pr*.88,x2=cx+Math.cos(p.a)*pr,y2=cy+Math.sin(p.a)*pr*.88;
+      if(od||pulse>.25){ctx.strokeStyle=p.z>.7?t.h:"rgba("+rgb+",.42)";ctx.lineWidth=p.sz*.75;ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();}
+      else{ctx.fillStyle=p.z>.7?t.h:"rgba("+rgb+",.55)";ctx.beginPath();ctx.arc(x2,y2,p.sz,0,Math.PI*2);ctx.fill();}
+    });
 
-    // 12. 220 Orbiting Plasma Particles
-    pts.forEach(p=>{p.a+=p.s*(od?3.2:1.2);const pr=R*p.r*(1+pulse*.06);ctx.fillStyle=p.z>.7?t.h:"rgba("+rgb+",.5)";ctx.beginPath();ctx.arc(cx+Math.cos(p.a)*pr,cy+Math.sin(p.a)*pr*.88,p.sz*(od?1.25:1),0,Math.PI*2);ctx.fill();});
-
-    // 13. Shockwaves & Hot Sparks
-    for(let i=sw.length-1;i>=0;i--){sw[i].r+=18;sw[i].a*=.9;ctx.strokeStyle="rgba("+rgb+","+sw[i].a+")";ctx.lineWidth=3;ctx.beginPath();ctx.arc(cx,cy,sw[i].r,0,Math.PI*2);ctx.stroke();if(sw[i].a<.04)sw.splice(i,1);}
-    for(let i=sp.length-1;i>=0;i--){const q=sp[i];ctx.strokeStyle="rgba("+rgb+","+q.l+")";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(q.x,q.y);q.x+=q.vx;q.y+=q.vy;q.vx*=.95;q.vy*=.95;q.l-=.025;ctx.lineTo(q.x,q.y);ctx.stroke();if(q.l<=0)sp.splice(i,1);}
+    // 19. Dual Shockwaves & 56 Directional Hot Sparks
+    for(let i=sw.length-1;i>=0;i--){sw[i].r+=20;sw[i].a*=.89;ctx.strokeStyle="rgba("+rgb+","+sw[i].a+")";ctx.lineWidth=sw[i].lw||3;ctx.beginPath();ctx.arc(cx,cy,sw[i].r,0,Math.PI*2);ctx.stroke();if(sw[i].a<.03)sw.splice(i,1);}
+    for(let i=sp.length-1;i>=0;i--){const q=sp[i];ctx.strokeStyle=q.l>.5?t.h:"rgba("+rgb+","+q.l+")";ctx.lineWidth=q.sz||2;ctx.beginPath();ctx.moveTo(q.x,q.y);q.x+=q.vx;q.y+=q.vy;q.vx*=.955;q.vy*=.955;q.l-=.022;ctx.lineTo(q.x,q.y);ctx.stroke();if(q.l<=0)sp.splice(i,1);}
     requestAnimationFrame(draw);
   }
   draw();
@@ -795,7 +855,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     ip = local_ip()
-    print(f"IGRIS PC v5.2 (HUD SFX + Smart Update): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
+    print(f"IGRIS PC v5.4 (Cinema 20-Layer HUD + Smart Update): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
     threading.Thread(target=stats_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     threading.Thread(target=lambda: (time.sleep(0.8), webbrowser.open(f"http://127.0.0.1:{PORT}/hud")), daemon=True).start()
