@@ -709,6 +709,41 @@ class WakeOrbActivity : Activity() {
             statusTv.text = "PC se connect ho raha..."
             return
         }
+        // 00e2. v167 Save / List / Delete Custom Nicknames by Voice ("bhau matlab Sanket", "save nickname bhau as Sanket")
+        run {
+            val nPrefs = getSharedPreferences("igris_nicknames", android.content.Context.MODE_PRIVATE)
+            val lc = normCmd.lowercase().trim()
+            val saveM = Regex("^(?:yaad rakhna |save nickname |remember |nickname )?([\\p{L}0-9_]+)\\s+(?:ka\\s+matlab|matlab|means|as|is|=)\\s+(.+)$").find(lc)
+            val delM = Regex("^(?:forget|delete|remove|hatao)\\s+(?:nickname\\s+)?([\\p{L}0-9_]+)$").find(lc)
+            if (lc.contains("list nickname") || lc.contains("nicknames dikhao") || lc.contains("saved nickname")) {
+                val all = nPrefs.all
+                val msg = if (all.isEmpty()) "Abhi koi nickname saved nahi hai boss."
+                else "Saved nicknames: " + all.entries.joinToString(", ") { "${it.key} matlab ${it.value}" }
+                statusTv.text = msg
+                try { speakOrb(msg) } catch (_: Exception) {}
+                handler.postDelayed({ finish() }, 3600L)
+                return
+            } else if (delM != null && nPrefs.contains(delM.groupValues[1].trim())) {
+                val nick = delM.groupValues[1].trim()
+                nPrefs.edit().remove(nick).apply()
+                val msg = "Done boss, $nick nickname hata diya."
+                statusTv.text = msg
+                try { speakOrb(msg) } catch (_: Exception) {}
+                handler.postDelayed({ finish() }, 2800L)
+                return
+            } else if (saveM != null && !lc.contains("kya") && !lc.contains("what") && !lc.contains("call") && !lc.contains("whatsapp")) {
+                val nick = saveM.groupValues[1].trim()
+                val real = saveM.groupValues[2].trim()
+                if (nick.length >= 2 && real.length >= 2) {
+                    nPrefs.edit().putString(nick, real).apply()
+                    val msg = "Yaad rakh liya boss! $nick matlab $real."
+                    statusTv.text = msg
+                    try { speakOrb(msg) } catch (_: Exception) {}
+                    handler.postDelayed({ finish() }, 3000L)
+                    return
+                }
+            }
+        }
         // 00f. v161 Follow-Up Memory ("dobara batao", "aur badhao")
         val ctxPrefs = getSharedPreferences("igris_last_ctx", android.content.Context.MODE_PRIVATE)
         if (normCmd.contains("dobara") || normCmd.contains("repeat") || normCmd.contains("phir se bolo") || normCmd.contains("fir se bolo") || normCmd.contains("पुन्हा सांग")) {
