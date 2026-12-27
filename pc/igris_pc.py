@@ -23,7 +23,7 @@ except ImportError:
     psutil = None
 
 PORT = 8765
-VERSION = 'v5.7'
+VERSION = 'v5.8'
 RAW_PY_URL = 'https://raw.githubusercontent.com/lokkking1-beep/igris-android/main/pc/igris_pc.py'
 CACHE_DIR = os.path.join(os.getenv('LOCALAPPDATA') or os.path.expanduser('~'), 'IGRIS')
 HUD_CACHE = os.path.join(CACHE_DIR, 'hud_cache.html')
@@ -215,8 +215,41 @@ def execute_cmd(raw):
         STATE["theme"] = "red"; rep = "Gaming Boost Mode active"
     elif "chrome" in lc:
         webbrowser.open("https://www.google.com"); rep = "Browser opened"
+    elif lc.startswith("play ") or lc.startswith("yt "):
+        q = re.sub(r"^(play|yt)\s+", "", cmd, flags=re.I).strip()
+        if q:
+            enc = urllib.parse.quote_plus(q)
+            target = f"https://www.youtube.com/results?search_query={enc}"
+            try:
+                req = urllib.request.Request(target, headers={"User-Agent": "Mozilla/5.0"})
+                html = urllib.request.urlopen(req, timeout=5).read().decode("utf-8", "ignore")
+                m = re.search(r'"videoId":"([a-zA-Z0-9_-]{11})"', html)
+                if m:
+                    target = f"https://www.youtube.com/watch?v={m.group(1)}&autoplay=1"
+            except Exception:
+                pass
+            webbrowser.open(target)
+            rep = f"Playing {q} on YouTube"
+        else:
+            webbrowser.open("https://www.youtube.com"); rep = "YouTube opened"
     elif "youtube" in lc:
-        webbrowser.open("https://www.youtube.com"); rep = "YouTube opened"
+        q = re.sub(r"(?i)\b(open|youtube|par|pe|play|laga|lagao|laga do|chala|chalao|video|gaana|song|ka|ki|ke|karo|kardo)\b", " ", cmd).strip()
+        q = re.sub(r"\s+", " ", q)
+        if q:
+            enc = urllib.parse.quote_plus(q)
+            target = f"https://www.youtube.com/results?search_query={enc}"
+            try:
+                req = urllib.request.Request(target, headers={"User-Agent": "Mozilla/5.0"})
+                html = urllib.request.urlopen(req, timeout=5).read().decode("utf-8", "ignore")
+                m = re.search(r'"videoId":"([a-zA-Z0-9_-]{11})"', html)
+                if m:
+                    target = f"https://www.youtube.com/watch?v={m.group(1)}&autoplay=1"
+            except Exception:
+                pass
+            webbrowser.open(target)
+            rep = f"Playing {q} on YouTube"
+        else:
+            webbrowser.open("https://www.youtube.com"); rep = "YouTube opened"
     elif "github" in lc:
         webbrowser.open("https://github.com/lokkking1-beep/igris-android/actions"); rep = "GitHub Actions opened"
     elif "whatsapp" in lc:
@@ -978,7 +1011,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     ip = local_ip()
-    print(f"IGRIS PC v5.7 (Phone-to-PC Native Voice Reply + Mic + Smart Update): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
+    print(f"IGRIS PC v5.8 (YouTube Auto-Play Search + Native Voice Reply): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
     threading.Thread(target=stats_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     threading.Thread(target=lambda: (time.sleep(0.8), webbrowser.open(f"http://127.0.0.1:{PORT}/hud")), daemon=True).start()
