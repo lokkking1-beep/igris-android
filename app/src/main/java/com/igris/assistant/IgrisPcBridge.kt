@@ -24,17 +24,32 @@ object IgrisPcBridge {
             .edit().putString(KEY_IP, ip.trim()).apply()
     }
 
+    private fun extractPlayQuery(raw: String): String {
+        var q = raw.lowercase()
+        q = q.replace(Regex("\\b(igris|pc|laptop|computer|desktop|windows|par|per|pe|mein|me|ka|ki|ke|ko|ek|koi|naya|new|latest|video|videos|gaana|gana|song|songs|music|youtube|yt|laga|lagao|laga do|lagado|chala|chalao|chala do|chalado|baja|bajao|baja do|play|kholo|khol|karo|kardo|kar do|du|do|de|ya|bhai|yaar)\\b"), " ")
+        q = q.replace(Regex("\\s+"), " ").trim()
+        return q
+    }
+
     private fun mapToPcCmd(raw: String, norm: String): String {
         val lc = (raw + " " + norm).lowercase()
         val typeM = Regex("(?:pc\\s+)?(?:type|likho)\\s+(.+)").find(raw.trim(), 0)
         if (typeM != null && (lc.contains("pc") || lc.contains("laptop") || lc.contains("computer"))) {
             return "type " + typeM.groupValues[1].trim()
         }
+        val wantsMedia = Regex("\\b(play|laga|lagao|lagado|chala|chalao|chalado|baja|bajao|video|gaana|gana|song|music)\\b").containsMatchIn(lc)
+        if (wantsMedia) {
+            val q = extractPlayQuery(raw)
+            if (q.isNotBlank()) return "play $q"
+        }
         return when {
             lc.contains("lock") || lc.contains("band karo") -> "lock"
             lc.contains("clean") || lc.contains("sort") || lc.contains("saaf") -> "clean downloads"
             lc.contains("download") -> "downloads"
-            lc.contains("youtube") -> "open youtube"
+            lc.contains("youtube") -> {
+                val q = extractPlayQuery(raw)
+                if (q.isNotBlank()) "play $q" else "open youtube"
+            }
             lc.contains("chrome") || lc.contains("browser") -> "open chrome"
             lc.contains("screenshot") || lc.contains("shot") -> "screenshot"
             lc.contains("vol up") || lc.contains("volume badhao") || lc.contains("awaz badhao") || lc.contains("sound up") -> "vol up"
@@ -47,7 +62,7 @@ object IgrisPcBridge {
             lc.contains("cyan") || lc.contains("blue") -> "theme cyan"
             lc.contains("red") || lc.contains("lal") -> "theme red"
             lc.contains("green") || lc.contains("hara") -> "theme green"
-            else -> raw.replace(Regex("(?i)\\b(pc|laptop|computer|desktop|par|pe|mein|me|karo|kardo|kar do)\\b"), "").trim().ifBlank { "status" }
+            else -> raw.replace(Regex("(?i)\\b(pc|laptop|computer|desktop|par|per|pe|mein|me|karo|kardo|kar do)\\b"), "").trim().ifBlank { "status" }
         }
     }
 
@@ -58,7 +73,7 @@ object IgrisPcBridge {
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 3500
-                readTimeout = 4500
+                readTimeout = 7000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
