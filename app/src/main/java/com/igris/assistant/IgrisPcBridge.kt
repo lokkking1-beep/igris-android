@@ -1,0 +1,115 @@
+package com.igris.assistant
+
+import android.content.Context
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+
+object IgrisPcBridge {
+    private const val PREF = "igris_pc_bridge"
+    private const val KEY_IP = "pc_ip"
+    private const val DEFAULT_IP = "192.168.1.9"
+    private const val PORT = 8765
+
+    fun getIp(ctx: Context): String {
+        val sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        return sp.getString(KEY_IP, DEFAULT_IP)?.ifBlank { DEFAULT_IP } ?: DEFAULT_IP
+    }
+
+    fun setIp(ctx: Context, ip: String) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .edit().putString(KEY_IP, ip.trim()).apply()
+    }
+
+    private fun mapToPcCmd(raw: String, norm: String): String {
+        val lc = (raw + " " + norm).lowercase()
+        val typeM = Regex("(?:pc\s+)?(?:type|likho)\s+(.+)").find(raw.trim(), 0)
+        if (typeM != null && (lc.contains("pc") || lc.contains("laptop") || lc.contains("computer"))) {
+            return "type " + typeM.groupValues[1].trim()
+        }
+        return when {
+            lc.contains("lock") || lc.contains("band karo") -> "lock"
+            lc.contains("clean") || lc.contains("sort") || lc.contains("saaf") -> "clean downloads"
+            lc.contains("download") -> "downloads"
+            lc.contains("youtube") -> "open youtube"
+            lc.contains("chrome") || lc.contains("browser") -> "open chrome"
+            lc.contains("screenshot") || lc.contains("shot") -> "screenshot"
+            lc.contains("vol up") || lc.contains("volume badhao") || lc.contains("awaz badhao") || lc.contains("sound up") -> "vol up"
+            lc.contains("vol down") || lc.contains("volume kam") || lc.contains("awaz kam") || lc.contains("sound down") -> "vol down"
+            lc.contains("mute") -> "mute"
+            lc.contains("pause") || lc.contains("play") || lc.contains("roko") -> "playpause"
+            lc.contains("scroll up") || lc.contains("upar") -> "scroll up"
+            lc.contains("scroll") || lc.contains("niche") || lc.contains("neeche") -> "scroll down"
+            lc.contains("gold") -> "theme gold"
+            lc.contains("cyan") || lc.contains("blue") -> "theme cyan"
+            lc.contains("red") || lc.contains("lal") -> "theme red"
+            lc.contains("green") || lc.contains("hara") -> "theme green"
+            else -> raw.replace(Regex("(?i)\b(pc|laptop|computer|desktop|par|pe|mein|me|karo|kardo|kar do)\b"), "").trim().ifBlank { "status" }
+        }
+    }
+
+    private fun postCmd(host: String, pcCmd: String): Pair<Boolean, String> {
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = URL("http://$host:$PORT/cmd")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 3500
+                readTimeout = 4500
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            }
+            val payload = JSONObject().put("cmd", pcCmd).toString()
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).readText()
+            if (code in 200..299) {
+                val rep = try { JSONObject(body).optString("reply", "Done") } catch (_: Exception) { "Done" }
+                Pair(true, rep)
+            } else Pair(false, "PC error $code")
+        } catch (e: Exception) {
+            Pair(false, e.message ?: "unreachable")
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    fun handleIfPcCommand(
+        ctx: Context,
+        rawCmd: String,
+        normCmd: String,
+        onReply: (String) -> Unit
+    ): Boolean {
+        val lc = (rawCmd + " " + normCmd).lowercase()
+        // Set PC IP by voice: "pc ip 192.168.1.9"
+        val ipM = Regex("(?:pc|laptop|computer)\s*ip\s*([0-9]{1,3}(?:\.[0-9]{1,3}){3})").find(lc)
+        if (ipM != null) {
+            val newIp = ipM.groupValues[1]
+            setIp(ctx, newIp)
+            onReply("PC IP set ho gaya: $newIp")
+            return true
+        }
+        val isPc = Regex("\b(pc|laptop|computer|desktop|windows)\b").containsMatchIn(lc)
+        if (!isPc) return false
+
+        val pcCmd = mapToPcCmd(rawCmd, normCmd)
+        val ip = getIp(ctx)
+        Thread {
+            var res = postCmd(ip, pcCmd)
+            if (!res.first && ip != "127.0.0.1") {
+                res = postCmd("127.0.0.1", pcCmd)
+            }
+            val reply = if (res.first) {
+                "PC: ${res.second}"
+            } else {
+                "PC ($ip) connect nahi hua. Same Wi-Fi aur igris_pc.exe check karo."
+            }
+            onReply(reply)
+        }.start()
+        return true
+    }
+}

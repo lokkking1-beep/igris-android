@@ -698,6 +698,17 @@ class WakeOrbActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
         statusTv.text = cmd
         val normCmd = normalizeVoiceCmd(cmd)
+        // 00e. v165 Wi-Fi / USB PC Voice Bridge ("pc lock karo", "pc par youtube kholo", "pc ip 192.168.1.9")
+        if (IgrisPcBridge.handleIfPcCommand(this, cmd, normCmd) { pcReply ->
+                runOnUiThread {
+                    statusTv.text = pcReply
+                    try { speakOrb(pcReply) } catch (_: Exception) {}
+                    handler.postDelayed({ finish() }, 3200L)
+                }
+            }) {
+            statusTv.text = "PC se connect ho raha..."
+            return
+        }
         // 00f. v161 Follow-Up Memory ("dobara batao", "aur badhao")
         val ctxPrefs = getSharedPreferences("igris_last_ctx", android.content.Context.MODE_PRIVATE)
         if (normCmd.contains("dobara") || normCmd.contains("repeat") || normCmd.contains("phir se bolo") || normCmd.contains("fir se bolo") || normCmd.contains("पुन्हा सांग")) {
