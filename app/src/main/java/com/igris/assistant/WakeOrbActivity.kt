@@ -581,7 +581,7 @@ class WakeOrbActivity : Activity() {
             try {
                 val sysPrompt = "You are an intent router for an Android voice assistant in India (Hindi, Marathi, Hinglish, English). Output ONLY a single JSON object with one action: {\"action\":\"call\",\"target\":\"<contact name or number>\"} OR {\"action\":\"youtube_play\",\"query\":\"<topic/channel>\",\"latest\":true/false} OR {\"action\":\"torch\",\"on\":true/false} OR {\"action\":\"camera\"} OR {\"action\":\"battery\"} OR {\"action\":\"open_app\",\"app\":\"whatsapp|instagram|youtube|telegram|chrome|maps|settings|dialer\"} OR {\"action\":\"forward\"} for general chat, questions, web search, or unclear commands."
                 val payload = org.json.JSONObject().apply {
-                    put("model", "openai/gpt-oss-120b")
+                    put("model", "llama-3.1-8b-instant")
                     put("temperature", 0.0)
                     put("max_tokens", 120)
                     put("response_format", org.json.JSONObject().put("type", "json_object"))
@@ -603,7 +603,9 @@ class WakeOrbActivity : Activity() {
                 val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
                     ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
                 conn.disconnect()
-                if (code in 200..299) {
+                if (code !in 200..299) {
+                    try { logVoiceToBug("ORB_AI_ERR", "HTTP $code: ${body.take(120)}") } catch (_: Exception) {}
+                } else {
                     val content = org.json.JSONObject(body)
                         .getJSONArray("choices")
                         .getJSONObject(0)
@@ -659,7 +661,9 @@ class WakeOrbActivity : Activity() {
                         }
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                try { logVoiceToBug("ORB_AI_ERR", e.message ?: "err") } catch (_: Exception) {}
+            }
             if (!dispatched) {
                 runOnUiThread { forwardToMain(cmd) }
             }
@@ -832,7 +836,9 @@ class WakeOrbActivity : Activity() {
                         val wind = cw.optDouble("windspeed", 0.0)
                         reply = "$nm me abhi $temp degree Celsius hai, hawa $wind km/h."
                     }
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    try { logVoiceToBug("ORB_WEATHER_ERR", e.message ?: "err") } catch (_: Exception) {}
+                }
                 ctxPrefs.edit().putString("last_reply", reply).apply()
                 try { logVoiceToBug("ORB_WEATHER", reply) } catch (_: Exception) {}
                 runOnUiThread {
@@ -860,7 +866,9 @@ class WakeOrbActivity : Activity() {
                         }
                         if (list.isNotEmpty()) reply = list.joinToString(". ")
                     }
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    try { logVoiceToBug("ORB_NEWS_ERR", e.message ?: "err") } catch (_: Exception) {}
+                }
                 ctxPrefs.edit().putString("last_reply", reply).apply()
                 try { logVoiceToBug("ORB_NEWS", reply.take(80)) } catch (_: Exception) {}
                 runOnUiThread {

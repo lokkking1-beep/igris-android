@@ -1037,6 +1037,63 @@ def open_youtube_query(q, latest=False):
     return f"Searching {'latest ' if latest else ''}{q} on YouTube"
 
 
+def answer_web_query(raw):
+    q = str(raw or "").strip()
+    if not q:
+        return "Sawal clear nahi tha, phir bolo."
+    clean = re.sub(
+        r"(?i)\b(?:mujhe|muje|igris|arise|batao|btao|sunao|samjhao|search|google|dhund|dhundo|find|tell me|what is|who is|where is|when is|why is|how is|ke bare me|ke baare me|kya hai|kaun hai|kahan hai|kaha hai|kab hai|kaise|ka matlab|define|meaning|please)\b",
+        " ",
+        q,
+    )
+    clean = re.sub(r"(?:मुझे|बताओ|सुनाओ|समझाओ|सर्च|ढूंढो|के बारे में|क्या है|कौन है|कहाँ है|कहां है)", " ", clean)
+    clean = re.sub(r"[?!.,|]+", " ", clean)
+    clean = re.sub(r"\s+", " ", clean).strip() or q
+    ua = {"User-Agent": "IGRIS-PC/6.7 (https://github.com/lokkking1-beep/igris-android)"}
+    try:
+        ddg_url = "https://api.duckduckgo.com/?q=" + urllib.parse.quote_plus(clean) + "&format=json&no_html=1&skip_disambig=1"
+        req = urllib.request.Request(ddg_url, headers=ua)
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            d = json.loads(resp.read().decode("utf-8", "ignore"))
+        ans = str(d.get("AbstractText") or d.get("Answer") or "").strip()
+        if len(ans) > 20:
+            return ans[:320]
+    except Exception:
+        pass
+    has_dev = bool(re.search(r"[\u0900-\u097F]", clean))
+    langs = ("hi", "en") if has_dev else ("en", "hi")
+    for lang in langs:
+        try:
+            title_slug = urllib.parse.quote(clean.replace(" ", "_"))
+            w_url = f"https://{lang}.wikipedia.org/api/rest_v1/page/summary/{title_slug}"
+            req = urllib.request.Request(w_url, headers=ua)
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                d = json.loads(resp.read().decode("utf-8", "ignore"))
+            ext = str(d.get("extract") or "").strip()
+            if len(ext) > 20:
+                return ext[:320]
+        except Exception:
+            pass
+    for lang in langs:
+        try:
+            s_url = f"https://{lang}.wikipedia.org/w/api.php?action=opensearch&format=json&limit=1&search=" + urllib.parse.quote_plus(clean)
+            req = urllib.request.Request(s_url, headers=ua)
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                arr = json.loads(resp.read().decode("utf-8", "ignore"))
+            title = arr[1][0] if isinstance(arr, list) and len(arr) > 1 and arr[1] else ""
+            if title:
+                w_url = f"https://{lang}.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(str(title).replace(" ", "_"))
+                req2 = urllib.request.Request(w_url, headers=ua)
+                with urllib.request.urlopen(req2, timeout=6) as resp2:
+                    d2 = json.loads(resp2.read().decode("utf-8", "ignore"))
+                ext2 = str(d2.get("extract") or "").strip()
+                if len(ext2) > 20:
+                    return ext2[:320]
+        except Exception:
+            pass
+    return "PC par is sawal ka live jawab nahi mila — internet check karo."
+
+
 def execute_cmd(raw):
     cmd = (raw or "").strip()
     lc = cmd.lower()
@@ -1166,6 +1223,8 @@ def execute_cmd(raw):
         rep = f"Typed: {cmd[5:]}"
     elif "status" in lc or "battery" in lc or "ram" in lc or "cpu" in lc:
         rep = f"Boss, PC CPU {STATE['cpu']} percent, RAM {STATE['ram']} percent, Disk {STATE['disk_gb']} GB free, Battery {STATE['bat']} percent."
+    elif re.search(r"(\?|\b(?:kya|kaun|kahan|kaha|kab|kaise|who|what|where|when|why|how|tell me|batao|btao|define|meaning)\b)", lc):
+        rep = answer_web_query(cmd)
     else:
         rep = f"Executed: {cmd}"
     STATE["last_reply"] = rep
