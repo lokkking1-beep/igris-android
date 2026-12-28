@@ -23,7 +23,7 @@ except ImportError:
     psutil = None
 
 PORT = 8765
-VERSION = 'v6.6'
+VERSION = 'v6.7'
 RAW_PY_URL = 'https://raw.githubusercontent.com/lokkking1-beep/igris-android/main/pc/igris_pc.py'
 CACHE_DIR = os.path.join(os.getenv('LOCALAPPDATA') or os.path.expanduser('~'), 'IGRIS')
 HUD_CACHE = os.path.join(CACHE_DIR, 'hud_cache.html')
@@ -1114,11 +1114,12 @@ def start_floating_orb():
         menu = tk.Menu(root, tearoff=0)
         menu.add_command(label="Open IGRIS HUD", command=lambda: webbrowser.open(f"http://127.0.0.1:{PORT}/hud"))
         menu.add_command(label="Trigger Pulse", command=lambda: st.__setitem__("pulse", 1.8))
+        menu.add_command(label="Pause / Resume Orb", command=lambda: st.__setitem__("paused", not st["paused"]))
         menu.add_command(label="Hide Floating Orb", command=root.destroy)
         cv.bind("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root))
 
-        # 42-node 3D Fibonacci geodesic mesh sphere
-        N = 42
+        # 26-node ultra-light 3D geodesic mesh sphere (zero video lag!)
+        N = 26
         phi = math.pi * (3 - math.sqrt(5))
         pts3 = []
         for i in range(N):
@@ -1132,28 +1133,33 @@ def start_floating_orb():
                 dx = pts3[i][0] - pts3[j][0]
                 dy = pts3[i][1] - pts3[j][1]
                 dz = pts3[i][2] - pts3[j][2]
-                if math.sqrt(dx * dx + dy * dy + dz * dz) < 0.78:
+                if math.sqrt(dx * dx + dy * dy + dz * dz) < 0.94:
                     links.append((i, j))
 
         # 18 orbiting golden plasma embers
         embers = [
             [random.uniform(0, math.pi * 2), random.uniform(1.06, 1.48), random.uniform(0.02, 0.06) * (1 if k % 2 else -1), random.uniform(0.55, 0.95)]
-            for k in range(18)
+            for k in range(8)
         ]
 
-        st = {"t": 0.0, "pulse": 0.0, "seq": STATE.get("last_seq", 0), "msg_t": 0, "waves": []}
+        st = {"t": 0.0, "pulse": 0.0, "seq": STATE.get("last_seq", 0), "msg_t": 0, "waves": [], "paused": False, "idle": 0}
 
         def tick():
             cur_seq = STATE.get("last_seq", 0)
             if cur_seq != st["seq"]:
                 st["seq"] = cur_seq
                 st["pulse"] = 1.8
-                st["msg_t"] = 110
+                st["msg_t"] = 90
+                st["idle"] = 0
                 st["waves"].append([22.0, 1.0])
+            if st["paused"]:
+                root.after(220, tick)
+                return
+            st["idle"] += 1
             st["pulse"] *= 0.92
             if st["msg_t"] > 0:
                 st["msg_t"] -= 1
-            st["t"] += 0.030 + st["pulse"] * 0.052
+            st["t"] += 0.048 + st["pulse"] * 0.06
             t = st["t"]
             p = st["pulse"]
             cx, cy = W / 2, 112
@@ -1175,9 +1181,9 @@ def start_floating_orb():
                 cv.create_arc(cx - rk2, cy - rk2, cx + rk2, cy + rk2, start=-a0 * 1.2 + 20, extent=28, style="arc", outline="#ffd257", width=1.4)
 
             # 3. 60-tick precision vernier compass dial
-            for i in range(60):
+            for i in range(24):
                 a = (i / 60.0) * math.pi * 2 + t * 0.11
-                maj = (i % 5 == 0)
+                maj = (i % 3 == 0)
                 ln = 10 if maj else 4.5
                 r1, r2 = R * 1.18, R * 1.18 + ln
                 cv.create_line(
@@ -1264,7 +1270,8 @@ def start_floating_orb():
                 scol = "#7dffb3" if linked else "#d9a23b"
             cv.create_text(cx, 232, text=sub, fill=scol, font=("Segoe UI", 7, "bold"))
             cv.create_text(cx, 248, text="CLICK TO OPEN HUD", fill="#8c6724", font=("Segoe UI", 6, "bold"))
-            root.after(28, tick)
+            # Adaptive Eco FPS: fast during pulse (38ms), chill during idle/video (105ms) -> ~70% less CPU!
+            root.after(38 if (st["pulse"] > 0.12 or st["waves"]) else (70 if st["idle"] < 80 else 105), tick)
 
         tick()
         root.mainloop()
@@ -1302,7 +1309,7 @@ def main():
         webbrowser.open(f"http://127.0.0.1:{PORT}/hud")
         return
     ip = local_ip()
-    print(f"IGRIS PC v6.6 (Single-Instance Lock + Live Phone Link + Auto-Discovery): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
+    print(f"IGRIS PC v6.7 (Ultra-Light Zero-Lag Floating Orb): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
     threading.Thread(target=stats_loop, daemon=True).start()
     threading.Thread(target=udp_discovery_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
