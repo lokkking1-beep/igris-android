@@ -12,7 +12,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install pyinstaller psutil
+      - run: pip install pyinstaller psutil pillow mss
       - run: pyinstaller --onefile --noconfirm --name igris_pc pc/igris_pc.py
       - uses: actions/upload-artifact@v4
         with:

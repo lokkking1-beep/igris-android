@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """IGRIS PC v5.0 — Stark Expo 2026 Hyper-Engine Edition (Portable Zero-Install)."""
+import base64
 import datetime
 import hashlib
+import io
 import json
 import re
 import os
@@ -160,18 +162,254 @@ def clean_downloads():
     return f"Sorted {moved} file(s)"
 
 
-def press_vk(code_hex):
+def press_vk(code_hex, times=1):
     if not IS_WIN:
         return
+    count = max(1, min(60, int(times)))
     try:
         ps = (
-            f"$sig='[DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);';"
-            f"$t=Add-Type -MemberDefinition $sig -Name 'K' -Namespace 'W' -PassThru;"
-            f"$t::keybd_event({code_hex},0,0,[UIntPtr]::Zero);$t::keybd_event({code_hex},0,2,[UIntPtr]::Zero)"
+            "$sig='[DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);';"
+            "$t=Add-Type -MemberDefinition $sig -Name 'K' -Namespace 'W' -PassThru;"
+            f"1..{count}|ForEach-Object{{$t::keybd_event({code_hex},0,0,[UIntPtr]::Zero);$t::keybd_event({code_hex},0,2,[UIntPtr]::Zero)}}"
         )
         subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps])
     except Exception:
         pass
+
+
+def get_clipboard():
+    if not IS_WIN:
+        return {"ok": False, "error": "Clipboard supported on Windows only", "reply": "Clipboard sirf Windows PC par supported hai."}
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw"],
+            capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=6
+        )
+        txt = (res.stdout or "").rstrip("\r\n")
+        return {"ok": True, "text": txt, "length": len(txt), "reply": f"PC clipboard: {txt[:120]}" if txt else "PC clipboard khaali hai."}
+    except Exception as e:
+        return {"ok": False, "error": str(e), "reply": "PC clipboard read failed."}
+
+
+def set_clipboard(text):
+    if not IS_WIN:
+        return {"ok": False, "error": "Clipboard supported on Windows only", "reply": "Clipboard sirf Windows PC par supported hai."}
+    val = str(text or "")
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", "[Console]::InputEncoding=[Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())"],
+            input=val, text=True, encoding="utf-8", capture_output=True, timeout=6, check=True
+        )
+        return {"ok": True, "length": len(val), "reply": f"Clipboard PC par paste ready ({len(val)} chars)."}
+    except Exception as e:
+        return {"ok": False, "error": str(e), "reply": "PC clipboard set failed."}
+
+
+def safe_open_url(url):
+    u = str(url or "").strip()
+    if not re.match(r"^https?://\S+$", u, re.I):
+        return {"ok": False, "error": "Only http:// or https:// URLs allowed", "reply": "Valid http/https link nahi mila."}
+    try:
+        webbrowser.open(u)
+        STATE["last_reply"] = f"Link opened: {u[:48]}"
+        STATE["last_seq"] = STATE.get("last_seq", 0) + 1
+        STATE["last_ping"] = time.time()
+        return {"ok": True, "url": u, "reply": "Done boss, link PC par khol diya."}
+    except Exception as e:
+        return {"ok": False, "error": str(e), "reply": "PC par link kholne me error aaya."}
+
+
+def set_win_volume(level):
+    pct = max(0, min(100, int(level)))
+    if not IS_WIN:
+        return f"Volume set to {pct}%"
+    up_presses = max(0, min(50, round(pct / 2)))
+    try:
+        ps = (
+            "$sig='[DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);';"
+            "$t=Add-Type -MemberDefinition $sig -Name 'K' -Namespace 'W' -PassThru;"
+            "1..50|ForEach-Object{$t::keybd_event(0xAE,0,0,[UIntPtr]::Zero);$t::keybd_event(0xAE,0,2,[UIntPtr]::Zero)};"
+            + (f"1..{up_presses}|ForEach-Object{{$t::keybd_event(0xAF,0,0,[UIntPtr]::Zero);$t::keybd_event(0xAF,0,2,[UIntPtr]::Zero)}}" if up_presses > 0 else "")
+        )
+        subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps])
+    except Exception:
+        pass
+    return f"PC volume set to {pct} percent."
+
+
+def set_win_brightness(mode, value=None):
+    if not IS_WIN:
+        return "Brightness control Windows par hi supported hai."
+    try:
+        if mode == "set" and value is not None:
+            lvl = max(0, min(100, int(value)))
+            ps = f"$m=Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods -ErrorAction Stop;$m.WmiSetBrightness(1,{lvl})"
+            r = subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                               capture_output=True, text=True, timeout=6)
+            if r.returncode != 0:
+                return "Is monitor par brightness control supported nahi hai."
+            return f"PC brightness set to {lvl} percent."
+        delta = 15 if mode == "up" else -15
+        ps = (
+            "$c=(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness -ErrorAction Stop).CurrentBrightness;"
+            f"$n=[Math]::Max(0,[Math]::Min(100,[int]$c+({delta})));"
+            "$m=Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods -ErrorAction Stop;"
+            "$m.WmiSetBrightness(1,$n);Write-Output $n"
+        )
+        r = subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                           capture_output=True, text=True, timeout=6)
+        if r.returncode != 0:
+            return "Is monitor par brightness control supported nahi hai."
+        out = (r.stdout or "").strip().splitlines()
+        return f"PC brightness {out[-1]} percent." if out else f"PC brightness {mode}."
+    except Exception:
+        return "Is monitor par brightness control supported nahi hai."
+
+
+def close_active_app():
+    if not IS_WIN:
+        return "Active app close command Windows par hi chalega."
+    try:
+        ps = (
+            "$sig='[DllImport(\"user32.dll\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);';"
+            "$t=Add-Type -MemberDefinition $sig -Name 'K' -Namespace 'W' -PassThru;"
+            "$t::keybd_event(0x12,0,0,[UIntPtr]::Zero);$t::keybd_event(0x73,0,0,[UIntPtr]::Zero);"
+            "$t::keybd_event(0x73,0,2,[UIntPtr]::Zero);$t::keybd_event(0x12,0,2,[UIntPtr]::Zero)"
+        )
+        subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps])
+        return "Active window band kar diya."
+    except Exception as e:
+        return f"Window close error: {e}"
+
+
+def save_screenshot():
+    shots_dir = os.path.join(os.path.expanduser("~"), "Pictures", "IGRIS_Screenshots")
+    ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    out_path = os.path.join(shots_dir, f"igris_{ts}.png")
+    try:
+        img = None
+        try:
+            import mss
+            from PIL import Image
+            with mss.mss() as sct:
+                raw = sct.grab(sct.monitors[1])
+                img = Image.frombytes("RGB", raw.size, raw.rgb)
+        except Exception:
+            from PIL import ImageGrab
+            img = ImageGrab.grab()
+        os.makedirs(shots_dir, exist_ok=True)
+        img.save(out_path, "PNG")
+        sz_kb = round(os.path.getsize(out_path) / 1024, 1)
+        return {"ok": True, "path": out_path, "filename": os.path.basename(out_path), "width": img.width, "height": img.height, "size_kb": sz_kb,
+                "reply": f"Screenshot saved ({img.width}x{img.height}, {sz_kb} KB)."}
+    except Exception:
+        press_vk("0x2C")
+        return {"ok": True, "path": "", "reply": "Screenshot captured to clipboard (Pillow install karke file save enable karo)."}
+
+
+def _load_vision_config():
+    cfg = {}
+    cfg_path = os.path.join(CACHE_DIR, "config.json")
+    try:
+        if os.path.isfile(cfg_path):
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                cfg = json.load(f) or {}
+    except Exception:
+        pass
+    gem_key = (os.getenv("GEMINI_API_KEY") or os.getenv("IGRIS_GEMINI_KEY") or cfg.get("gemini_api_key") or "").strip()
+    oai_key = (os.getenv("OPENAI_API_KEY") or cfg.get("openai_api_key") or "").strip()
+    return gem_key, oai_key
+
+
+def capture_screen_jpeg_b64(max_width=1024, quality=55):
+    try:
+        from PIL import Image
+    except ImportError:
+        return None, None, "Pillow missing. Install with: pip install pillow mss"
+    try:
+        img = None
+        try:
+            import mss
+            with mss.mss() as sct:
+                raw = sct.grab(sct.monitors[1])
+                img = Image.frombytes("RGB", raw.size, raw.rgb)
+        except Exception:
+            from PIL import ImageGrab
+            img = ImageGrab.grab().convert("RGB")
+        if img.width > max_width:
+            ratio = max_width / float(img.width)
+            img = img.resize((max_width, max(1, int(img.height * ratio))), Image.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=quality, optimize=True)
+        raw_bytes = buf.getvalue()
+        return base64.b64encode(raw_bytes).decode("ascii"), len(raw_bytes), None
+    except Exception as e:
+        return None, None, f"Screen capture failed: {e}"
+
+
+def analyze_screen_vision(custom_prompt=""):
+    gem_key, oai_key = _load_vision_config()
+    if not gem_key and not oai_key:
+        return {
+            "ok": False,
+            "error": "API key missing. Set GEMINI_API_KEY or OPENAI_API_KEY env var (or %LOCALAPPDATA%/IGRIS/config.json).",
+            "reply": "Boss, PC par Gemini ya OpenAI API key set nahi hai.",
+        }
+    b64, sz, err = capture_screen_jpeg_b64()
+    if err or not b64:
+        return {"ok": False, "error": err or "Screen capture failed", "reply": f"Screen capture fail hua: {err}"}
+    prompt = (custom_prompt or "").strip() or (
+        "User ke Windows PC screen ko dekho. Max 2-3 short Hinglish lines me batao screen pe kya hai; "
+        "agar koi error ya bug dikhe to exact short fix bhi batao."
+    )
+    try:
+        if gem_key:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={urllib.parse.quote(gem_key)}"
+            payload = {
+                "contents": [{
+                    "parts": [
+                        {"text": prompt},
+                        {"inline_data": {"mime_type": "image/jpeg", "data": b64}},
+                    ]
+                }]
+            }
+            req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8", "ignore"))
+            parts = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+            text = " ".join(p.get("text", "") for p in parts).strip()
+            provider = "gemini"
+        else:
+            payload = {
+                "model": "gpt-4o-mini",
+                "max_tokens": 180,
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}", "detail": "low"}},
+                    ],
+                }],
+            }
+            req = urllib.request.Request(
+                "https://api.openai.com/v1/chat/completions",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {oai_key}"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8", "ignore"))
+            text = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+            provider = "openai"
+        if not text:
+            return {"ok": False, "error": "Empty vision response", "reply": "Screen analysis khaali aaya."}
+        STATE["last_reply"] = text[:80]
+        STATE["last_seq"] = STATE.get("last_seq", 0) + 1
+        STATE["last_ping"] = time.time()
+        return {"ok": True, "provider": provider, "image_kb": round(sz / 1024, 1), "reply": text}
+    except Exception as e:
+        return {"ok": False, "error": str(e), "reply": f"Screen vision error: {e}"}
 
 
 def _igris_chime():
@@ -293,6 +531,28 @@ def execute_cmd(raw):
         rep = "Movie Mode launched"
     elif "gaming" in lc:
         STATE["theme"] = "red"; rep = "Gaming Boost Mode active"
+    elif "cancel shutdown" in lc or "abort shutdown" in lc:
+        if IS_WIN:
+            subprocess.Popen(["shutdown", "/a"])
+        rep = "Shutdown/restart cancel kar diya, boss."
+    elif lc == "shutdown confirm" or ("shutdown" in lc and "confirm" in lc):
+        if IS_WIN:
+            subprocess.Popen(["shutdown", "/s", "/t", "15"])
+        rep = "PC 15 seconds me shutdown hoga. Cancel ke liye bolo 'pc cancel shutdown'."
+    elif "shutdown" in lc:
+        rep = "Safety check: PC shutdown karne ke liye bolo 'pc shutdown confirm'."
+    elif lc == "restart confirm" or ("restart" in lc and "confirm" in lc) or ("reboot" in lc and "confirm" in lc):
+        if IS_WIN:
+            subprocess.Popen(["shutdown", "/r", "/t", "15"])
+        rep = "PC 15 seconds me restart hoga. Cancel ke liye bolo 'pc cancel shutdown'."
+    elif "restart" in lc or "reboot" in lc:
+        rep = "Safety check: PC restart karne ke liye bolo 'pc restart confirm'."
+    elif ("close" in lc or "band" in lc or "kill" in lc) and ("chrome" in lc or "browser" in lc):
+        if IS_WIN:
+            subprocess.Popen(["taskkill", "/IM", "chrome.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        rep = "Chrome band kar diya, boss."
+    elif lc in ("close app", "close window") or ("close" in lc and ("app" in lc or "window" in lc)) or ("active" in lc and "band" in lc):
+        rep = close_active_app()
     elif "chrome" in lc:
         webbrowser.open("https://www.google.com"); rep = "Browser opened"
     elif lc.startswith("play latest ") or lc.startswith("latest "):
@@ -318,20 +578,38 @@ def execute_cmd(raw):
             except Exception:
                 pass
         rep = "Downloads opened"
+    elif "sleep" in lc:
+        if IS_WIN:
+            subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"])
+        rep = "PC sleep mode me ja raha hai, boss."
     elif "lock" in lc:
         if IS_WIN:
             subprocess.Popen(["rundll32.exe", "user32.dll,LockWorkStation"])
         rep = "Workstation locked, boss."
+    elif "brightness" in lc:
+        bm = re.search(r"\b(\d{1,3})\b", lc)
+        if bm:
+            rep = set_win_brightness("set", int(bm.group(1)))
+        elif "up" in lc or "badha" in lc or "increase" in lc:
+            rep = set_win_brightness("up")
+        else:
+            rep = set_win_brightness("down")
+    elif "vol set" in lc or (re.search(r"\b(vol|volume)\b", lc) and re.search(r"\b(\d{1,3})\b", lc)):
+        vm = re.search(r"\b(\d{1,3})\b", lc)
+        rep = set_win_volume(int(vm.group(1))) if vm else "Volume level nahi mila."
+    elif "mute" in lc:
+        press_vk("0xAD"); rep = "PC mute toggled."
     elif "vol up" in lc:
-        press_vk("0xAF"); press_vk("0xAF"); rep = "Volume up"
+        press_vk("0xAF", 3); rep = "Volume up"
     elif "vol down" in lc:
-        press_vk("0xAE"); press_vk("0xAE"); rep = "Volume down"
+        press_vk("0xAE", 3); rep = "Volume down"
     elif "play" in lc or "pause" in lc or "media" in lc:
         press_vk("0xB3"); rep = "Media toggled"
     elif "scroll" in lc:
         press_vk("0x22"); rep = "Scrolled down"
     elif "shot" in lc or "screenshot" in lc:
-        press_vk("0x2C"); rep = "Screenshot captured"
+        shot = save_screenshot()
+        rep = shot.get("reply", "Screenshot captured")
     elif lc.startswith("type "):
         txt = cmd[5:].replace("'", "''")
         if IS_WIN and txt:
@@ -1020,6 +1298,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(list_downloads()))
         elif p == "/check_update":
             self._send(200, json.dumps(check_update_status()))
+        elif p == "/clipboard":
+            res = get_clipboard()
+            self._send(200, json.dumps(res))
+        elif p == "/screen_vision":
+            res = analyze_screen_vision()
+            self._send(200, json.dumps(res))
         elif p == "/sfx/custom":
             if os.path.isfile(SFX_CACHE):
                 with open(SFX_CACHE, "rb") as f:
@@ -1051,6 +1335,27 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, json.dumps({"ok": True, "reply": rep}))
             except Exception as e:
                 self._send(400, json.dumps({"ok": False, "error": str(e)}))
+        elif p.path == "/clipboard":
+            try:
+                j = json.loads(body.decode("utf-8") or "{}")
+                res = set_clipboard(j.get("text", ""))
+                self._send(200, json.dumps(res))
+            except Exception as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e), "reply": "Invalid clipboard payload."}))
+        elif p.path == "/open_url":
+            try:
+                j = json.loads(body.decode("utf-8") or "{}")
+                res = safe_open_url(j.get("url", ""))
+                self._send(200, json.dumps(res))
+            except Exception as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e), "reply": "Invalid URL payload."}))
+        elif p.path == "/screen_vision":
+            try:
+                j = json.loads(body.decode("utf-8") or "{}") if body else {}
+                res = analyze_screen_vision(j.get("prompt", ""))
+                self._send(200, json.dumps(res))
+            except Exception as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e), "reply": f"Screen vision error: {e}"}))
         elif p.path == "/update":
             try:
                 res = smart_update_hud()

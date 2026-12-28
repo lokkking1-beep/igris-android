@@ -1929,5 +1929,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         }
 
+        @JavascriptInterface
+        fun syncPendingTasks(count: Int) {
+            try {
+                ctx.getSharedPreferences("igris_state", Context.MODE_PRIVATE)
+                    .edit().putInt("pending_tasks", count.coerceAtLeast(0)).apply()
+            } catch (_: Exception) {}
+        }
+
     }
 }

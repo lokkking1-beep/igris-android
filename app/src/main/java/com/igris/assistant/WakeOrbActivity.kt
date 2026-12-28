@@ -698,12 +698,49 @@ class WakeOrbActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
         statusTv.text = cmd
         val normCmd = normalizeVoiceCmd(cmd)
+        // 00d. Morning Briefing Routine ("good morning igris", "morning briefing")
+        run {
+            val lcMb = normCmd.lowercase().trim()
+            if (lcMb.contains("good morning") || lcMb.contains("morning briefing") || lcMb.contains("subah ki briefing")) {
+                statusTv.text = "Morning briefing tayar ho rahi hai..."
+                Thread {
+                    val nowFmt = java.text.SimpleDateFormat("hh:mm a, EEEE dd MMMM", java.util.Locale("en", "IN")).format(java.util.Date())
+                    val phoneBat = try {
+                        val bm = getSystemService(android.content.Context.BATTERY_SERVICE) as android.os.BatteryManager
+                        bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                    } catch (_: Exception) { -1 }
+                    val pending = try {
+                        getSharedPreferences("igris_state", android.content.Context.MODE_PRIVATE).getInt("pending_tasks", -1)
+                    } catch (_: Exception) { -1 }
+                    val pcObj = try { IgrisPcBridge.fetchStatusQuick(this) } catch (_: Exception) { null }
+                    val batStr = if (phoneBat >= 0) "Phone battery $phoneBat%." else "Phone battery unavailable."
+                    val taskStr = when {
+                        pending < 0 -> "Tasks sync ke liye ek baar app kholo."
+                        pending == 0 -> "Koi pending task nahi hai."
+                        pending == 1 -> "1 pending task hai."
+                        else -> "$pending pending tasks hain."
+                    }
+                    val pcStr = if (pcObj != null) {
+                        "PC online: CPU ${pcObj.optInt("cpu", 0)}%, RAM ${pcObj.optInt("ram", 0)}%, Battery ${pcObj.optInt("bat", 100)}%."
+                    } else {
+                        "PC abhi offline hai."
+                    }
+                    val msg = "Good morning boss! Abhi $nowFmt. $batStr $taskStr $pcStr"
+                    runOnUiThread {
+                        statusTv.text = msg
+                        try { speakOrb(msg) } catch (_: Exception) {}
+                        handler.postDelayed({ finish() }, 7200L)
+                    }
+                }.start()
+                return
+            }
+        }
         // 00e. v165 Wi-Fi / USB PC Voice Bridge ("pc lock karo", "pc par youtube kholo", "pc ip 192.168.1.9")
         if (IgrisPcBridge.handleIfPcCommand(this, cmd, normCmd) { pcReply ->
                 runOnUiThread {
                     statusTv.text = pcReply
                     try { speakOrb(pcReply) } catch (_: Exception) {}
-                    handler.postDelayed({ finish() }, 3200L)
+                    handler.postDelayed({ finish() }, if (pcReply.length > 70) 6500L else 3200L)
                 }
             }) {
             statusTv.text = "PC se connect ho raha..."

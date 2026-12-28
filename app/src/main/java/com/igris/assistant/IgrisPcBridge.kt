@@ -1,20 +1,35 @@
 package com.igris.assistant
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.os.Handler
+import android.os.Looper
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.Socket
 import java.net.URL
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 object IgrisPcBridge {
     private const val PREF = "igris_pc_bridge"
     private const val KEY_IP = "pc_ip"
     private const val DEFAULT_IP = "192.168.1.9"
     private const val PORT = 8765
+    private const val DISCOVER_PORT = 8766
 
     private fun playAckChirp(ok: Boolean) {
         try {
@@ -36,6 +51,187 @@ object IgrisPcBridge {
             .edit().putString(KEY_IP, ip.trim()).apply()
     }
 
+    private fun readPhoneClipboard(ctx: Context): String {
+        return try {
+            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim() ?: ""
+        } catch (_: Exception) { "" }
+    }
+
+    private fun writePhoneClipboard(ctx: Context, text: String) {
+        Handler(Looper.getMainLooper()).post {
+            try {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("IGRIS PC Clipboard", text))
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun discoverUdp(timeoutMs: Int = 900): String? {
+        var sock: DatagramSocket? = null
+        return try {
+            sock = DatagramSocket().apply {
+                broadcast = true
+                soTimeout = timeoutMs
+            }
+            val msg = "IGRIS_DISCOVER".toByteArray(Charsets.UTF_8)
+            val pkt = DatagramPacket(msg, msg.size, InetAddress.getByName("255.255.255.255"), DISCOVER_PORT)
+            sock.send(pkt)
+            val buf = ByteArray(256)
+            val resp = DatagramPacket(buf, buf.size)
+            sock.receive(resp)
+            val reply = String(resp.data, 0, resp.length, Charsets.UTF_8)
+            if (reply.startsWith("IGRIS_PC:")) resp.address?.hostAddress else null
+        } catch (_: Exception) {
+            null
+        } finally {
+            try { sock?.close() } catch (_: Exception) {}
+        }
+    }
+
+    private fun detectLocalSubnetPrefix(): String? {
+        return try {
+            val ifaces = NetworkInterface.getNetworkInterfaces() ?: return null
+            for (ni in ifaces) {
+                if (!ni.isUp || ni.isLoopback) continue
+                for (addr in ni.inetAddresses) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                        val ip = addr.hostAddress ?: continue
+                        val parts = ip.split(".")
+                        if (parts.size == 4 && (parts[0] == "192" || parts[0] == "10" || parts[0] == "172")) {
+                            return "${parts[0]}.${parts[1]}.${parts[2]}"
+                        }
+                    }
+                }
+            }
+            null
+        } catch (_: Exception) { null }
+    }
+
+    private fun probeStatus(host: String, timeoutMs: Int = 1800): JSONObject? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL("http://$host:$PORT/status").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+            }
+            if (conn.responseCode in 200..299) {
+                val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).readText()
+                val obj = JSONObject(body)
+                if (obj.has("cpu") || obj.has("host")) obj else null
+            } else null
+        } catch (_: Exception) {
+            null
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    private fun scanSubnetForPc(prefix: String): String? {
+        val found = AtomicReference<String?>(null)
+        val pool = Executors.newFixedThreadPool(32)
+        try {
+            for (i in 1..254) {
+                val candidate = "$prefix.$i"
+                pool.submit {
+                    if (found.get() != null) return@submit
+                    try {
+                        Socket().use { s ->
+                            s.connect(InetSocketAddress(candidate, PORT), 220)
+                        }
+                        if (found.get() == null && probeStatus(candidate, 600) != null) {
+                            found.compareAndSet(null, candidate)
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+            pool.shutdown()
+            pool.awaitTermination(4, TimeUnit.SECONDS)
+        } catch (_: Exception) {
+            pool.shutdownNow()
+        }
+        return found.get()
+    }
+
+    fun fetchStatusQuick(ctx: Context): JSONObject? {
+        val saved = getIp(ctx)
+        probeStatus(saved, 1500)?.let { return it }
+        if (saved != "127.0.0.1") {
+            probeStatus("127.0.0.1", 800)?.let { return it }
+        }
+        return null
+    }
+
+    private fun httpJson(
+        host: String,
+        method: String,
+        path: String,
+        payload: JSONObject? = null,
+        readTimeoutMs: Int = 8500
+    ): Pair<Boolean, JSONObject?> {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL("http://$host:$PORT$path").openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                connectTimeout = 3000
+                readTimeout = readTimeoutMs
+                if (payload != null) {
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                }
+            }
+            if (payload != null) {
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() } ?: "{}"
+            if (code in 200..299) {
+                Pair(true, try { JSONObject(body) } catch (_: Exception) { JSONObject() })
+            } else {
+                Pair(false, JSONObject().put("reply", "PC error $code"))
+            }
+        } catch (e: Exception) {
+            Pair(false, JSONObject().put("error", e.message ?: "unreachable"))
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    private fun runWithAutoDiscovery(
+        ctx: Context,
+        call: (String) -> Pair<Boolean, JSONObject?>
+    ): Pair<Boolean, JSONObject?> {
+        val saved = getIp(ctx)
+        var res = call(saved)
+        if (res.first) return res
+        if (saved != "127.0.0.1") {
+            res = call("127.0.0.1")
+            if (res.first) return res
+        }
+        val udpHost = discoverUdp()
+        if (!udpHost.isNullOrBlank() && udpHost != saved) {
+            res = call(udpHost)
+            if (res.first) {
+                setIp(ctx, udpHost)
+                return res
+            }
+        }
+        val prefix = detectLocalSubnetPrefix()
+        if (!prefix.isNullOrBlank()) {
+            val scanned = scanSubnetForPc(prefix)
+            if (!scanned.isNullOrBlank() && scanned != saved && scanned != udpHost) {
+                res = call(scanned)
+                if (res.first) {
+                    setIp(ctx, scanned)
+                    return res
+                }
+            }
+        }
+        return res
+    }
+
     private fun extractPlayQuery(raw: String): String {
         var q = raw.lowercase()
         q = q.replace(Regex("\\b(igris|pc|laptop|computer|desktop|windows|par|per|pe|mein|me|ka|ki|ke|ko|ek|koi|naya|new|latest|video|videos|gaana|gana|song|songs|music|youtube|yt|laga|lagao|laga do|lagado|chala|chalao|chala do|chalado|baja|bajao|baja do|play|kholo|khol|karo|kardo|kar do|du|do|de|ya|bhai|yaar)\\b"), " ")
@@ -54,6 +250,7 @@ object IgrisPcBridge {
         if (typeM != null && (lc.contains("pc") || lc.contains("laptop") || lc.contains("computer"))) {
             return "type " + typeM.groupValues[1].trim()
         }
+        val numM = Regex("\\b(\\d{1,3})\\b").find(lc)
         val wantsMedia = Regex("\\b(play|laga|lagao|lagado|chala|chalao|chalado|baja|bajao|video|gaana|gana|song|music)\\b").containsMatchIn(lc)
         if (wantsMedia) {
             val q = extractPlayQuery(raw)
@@ -61,7 +258,22 @@ object IgrisPcBridge {
             if (q.isNotBlank()) return if (isLat) "play latest $q" else "play $q"
         }
         return when {
-            lc.contains("lock") || lc.contains("band karo") -> "lock"
+            lc.contains("cancel shutdown") || lc.contains("abort shutdown") -> "cancel shutdown"
+            lc.contains("shutdown") && lc.contains("confirm") -> "shutdown confirm"
+            lc.contains("shutdown") -> "shutdown"
+            (lc.contains("restart") || lc.contains("reboot")) && lc.contains("confirm") -> "restart confirm"
+            lc.contains("restart") || lc.contains("reboot") -> "restart"
+            (lc.contains("chrome") || lc.contains("browser")) && (lc.contains("band") || lc.contains("close") || lc.contains("kill")) -> "close chrome"
+            (lc.contains("app") || lc.contains("window")) && (lc.contains("band") || lc.contains("close")) -> "close app"
+            lc.contains("sleep") || lc.contains("so ja") -> "sleep"
+            lc.contains("lock") -> "lock"
+            lc.contains("brightness") && numM != null -> "brightness ${numM.groupValues[1]}"
+            lc.contains("brightness") && (lc.contains("up") || lc.contains("badha") || lc.contains("increase")) -> "brightness up"
+            lc.contains("brightness") -> "brightness down"
+            Regex("\\b(vol|volume|awaz|sound)\\b").containsMatchIn(lc) && numM != null -> "vol set ${numM.groupValues[1]}"
+            lc.contains("mute") || lc.contains("unmute") -> "mute"
+            lc.contains("vol up") || lc.contains("volume badhao") || lc.contains("awaz badhao") || lc.contains("sound up") -> "vol up"
+            lc.contains("vol down") || lc.contains("volume kam") || lc.contains("awaz kam") || lc.contains("sound down") -> "vol down"
             lc.contains("clean") || lc.contains("sort") || lc.contains("saaf") -> "clean downloads"
             lc.contains("download") -> "downloads"
             lc.contains("youtube") -> {
@@ -70,10 +282,7 @@ object IgrisPcBridge {
                 if (q.isNotBlank()) (if (isLat) "play latest $q" else "play $q") else "open youtube"
             }
             lc.contains("chrome") || lc.contains("browser") -> "open chrome"
-            lc.contains("screenshot") || lc.contains("shot") -> "screenshot"
-            lc.contains("vol up") || lc.contains("volume badhao") || lc.contains("awaz badhao") || lc.contains("sound up") -> "vol up"
-            lc.contains("vol down") || lc.contains("volume kam") || lc.contains("awaz kam") || lc.contains("sound down") -> "vol down"
-            lc.contains("mute") -> "mute"
+            lc.contains("screenshot") || lc.contains("screen shot") || lc.contains("shot") -> "screenshot"
             lc.contains("pause") || lc.contains("play") || lc.contains("roko") -> "playpause"
             lc.contains("scroll up") || lc.contains("upar") -> "scroll up"
             lc.contains("scroll") || lc.contains("niche") || lc.contains("neeche") -> "scroll down"
@@ -82,33 +291,6 @@ object IgrisPcBridge {
             lc.contains("red") || lc.contains("lal") -> "theme red"
             lc.contains("green") || lc.contains("hara") -> "theme green"
             else -> raw.replace(Regex("(?i)\\b(pc|laptop|computer|desktop|par|per|pe|mein|me|karo|kardo|kar do)\\b"), "").trim().ifBlank { "status" }
-        }
-    }
-
-    private fun postCmd(host: String, pcCmd: String): Pair<Boolean, String> {
-        var conn: HttpURLConnection? = null
-        return try {
-            val url = URL("http://$host:$PORT/cmd")
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 3500
-                readTimeout = 8500
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            }
-            val payload = JSONObject().put("cmd", pcCmd).toString()
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload) }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).readText()
-            if (code in 200..299) {
-                val rep = try { JSONObject(body).optString("reply", "Done, boss.") } catch (_: Exception) { "Done, boss." }
-                Pair(true, rep)
-            } else Pair(false, "PC error $code")
-        } catch (e: Exception) {
-            Pair(false, e.message ?: "unreachable")
-        } finally {
-            try { conn?.disconnect() } catch (_: Exception) {}
         }
     }
 
@@ -127,19 +309,97 @@ object IgrisPcBridge {
             onReply("Done boss, PC IP saved.")
             return true
         }
-        val isPc = Regex("\\b(pc|laptop|computer|desktop|windows)\\b").containsMatchIn(lc)
+
+        // Screen AI Vision ("pc screen pe kya hai", "ye error fix batao")
+        val wantsVision = Regex("(pc\\s+screen|screen\\s+pe\\s+kya|screen\\s+dekho|ye\\s+error\\s+fix|error\\s+fix\\s+batao|screen\\s+error)").containsMatchIn(lc)
+        if (wantsVision) {
+            Thread {
+                val payload = JSONObject().put("prompt", "")
+                val res = runWithAutoDiscovery(ctx) { host -> httpJson(host, "POST", "/screen_vision", payload, 22000) }
+                playAckChirp(res.first && (res.second?.optBoolean("ok", false) == true))
+                val reply = if (res.first) {
+                    res.second?.optString("reply")?.ifBlank { res.second?.optString("error", "Screen check fail hua.") } ?: "Screen check fail hua."
+                } else {
+                    "Boss, PC connect nahi hua. Same Wi-Fi check karo."
+                }
+                onReply(reply)
+            }.start()
+            return true
+        }
+
+        // Clipboard & Link Beam
+        val wantsOpenLink = Regex("(link\\s+pc|pc\\s+pe\\s+.*link|open\\s+link\\s+on\\s+pc|ye\\s+link\\s+pc)").containsMatchIn(lc)
+        if (wantsOpenLink) {
+            val phoneClip = readPhoneClipboard(ctx)
+            val urlMatch = Regex("https?://\\S+").find(rawCmd) ?: Regex("https?://\\S+").find(phoneClip)
+            if (urlMatch == null) {
+                playAckChirp(false)
+                onReply("Clipboard ya command me koi valid link nahi mila.")
+                return true
+            }
+            val url = urlMatch.value.trimEnd('.', ',', ')')
+            Thread {
+                val payload = JSONObject().put("url", url)
+                val res = runWithAutoDiscovery(ctx) { host -> httpJson(host, "POST", "/open_url", payload) }
+                playAckChirp(res.first && (res.second?.optBoolean("ok", false) == true))
+                val reply = if (res.first) res.second?.optString("reply", "Done boss, link PC par khol diya.") ?: "Done boss."
+                else "Boss, PC connect nahi hua. Same Wi-Fi check karo."
+                onReply(reply)
+            }.start()
+            return true
+        }
+
+        val wantsSendClip = Regex("(clipboard\\s+pc\\s+pe\\s+bhejo|clipboard\\s+.*pc.*bhejo|pc\\s+clipboard\\s+bhejo|send\\s+clipboard\\s+to\\s+pc)").containsMatchIn(lc)
+        if (wantsSendClip) {
+            val phoneClip = readPhoneClipboard(ctx)
+            if (phoneClip.isBlank()) {
+                playAckChirp(false)
+                onReply("Phone clipboard khaali hai, boss.")
+                return true
+            }
+            Thread {
+                val payload = JSONObject().put("text", phoneClip)
+                val res = runWithAutoDiscovery(ctx) { host -> httpJson(host, "POST", "/clipboard", payload) }
+                playAckChirp(res.first && (res.second?.optBoolean("ok", false) == true))
+                val reply = if (res.first) res.second?.optString("reply", "Clipboard PC par bhej diya.") ?: "Done boss."
+                else "Boss, PC connect nahi hua. Same Wi-Fi check karo."
+                onReply(reply)
+            }.start()
+            return true
+        }
+
+        val wantsGetClip = Regex("(pc\\s+clipboard|clipboard\\s+pc\\s+se|get\\s+pc\\s+clipboard)").containsMatchIn(lc)
+        if (wantsGetClip) {
+            Thread {
+                val res = runWithAutoDiscovery(ctx) { host -> httpJson(host, "GET", "/clipboard") }
+                if (!res.first) {
+                    playAckChirp(false)
+                    onReply("Boss, PC connect nahi hua. Same Wi-Fi check karo.")
+                    return@Thread
+                }
+                val obj = res.second
+                val ok = obj?.optBoolean("ok", false) == true
+                val txt = obj?.optString("text", "") ?: ""
+                if (ok && txt.isNotBlank()) writePhoneClipboard(ctx, txt)
+                playAckChirp(ok)
+                val reply = if (ok && txt.isNotBlank()) "PC clipboard copied: ${txt.take(90)}"
+                else obj?.optString("reply", "PC clipboard khaali hai.") ?: "PC clipboard khaali hai."
+                onReply(reply)
+            }.start()
+            return true
+        }
+
+        val isChromeClose = Regex("\\b(chrome|browser)\\b").containsMatchIn(lc) && Regex("\\b(band|close|kill)\\b").containsMatchIn(lc)
+        val isPc = isChromeClose || Regex("\\b(pc|laptop|computer|desktop|windows)\\b").containsMatchIn(lc)
         if (!isPc) return false
 
         val pcCmd = mapToPcCmd(rawCmd, normCmd)
-        val ip = getIp(ctx)
         Thread {
-            var res = postCmd(ip, pcCmd)
-            if (!res.first && ip != "127.0.0.1") {
-                res = postCmd("127.0.0.1", pcCmd)
-            }
+            val payload = JSONObject().put("cmd", pcCmd)
+            val res = runWithAutoDiscovery(ctx) { host -> httpJson(host, "POST", "/cmd", payload) }
             playAckChirp(res.first)
             val reply = if (res.first) {
-                res.second
+                res.second?.optString("reply", "Done, boss.") ?: "Done, boss."
             } else {
                 "Boss, PC connect nahi hua. Same Wi-Fi check karo."
             }

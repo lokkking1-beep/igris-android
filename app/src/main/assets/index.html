@@ -1666,7 +1666,9 @@
       $("brandName").textContent = state.assistantName;
       $("telAgent").textContent = "@" + state.activeAgent;
       $("telMem").textContent = state.memory.length;
-      $("telTasks").textContent = state.tasks.filter((t) => !t.done).length;
+      const pendingTasks = state.tasks.filter((t) => !t.done).length;
+      $("telTasks").textContent = pendingTasks;
+      try { if (window.IgrisNative && typeof window.IgrisNative.syncPendingTasks === "function") window.IgrisNative.syncPendingTasks(pendingTasks); } catch (_) {}
       $("telArt").textContent = state.artifacts.length;
 
       const providers = [];
