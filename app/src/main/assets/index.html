@@ -4873,6 +4873,29 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
             </div>
           </div>
           <label style="display:flex;gap:8px;align-items:center;font-size:13px;"><input type="checkbox" id="sSfx" ${state.sfxEnabled ? "checked" : ""}> Futuristic Touch Sounds (SFX)</label>
+          <div id="sCallAnnBox" style="margin-top:8px;padding:10px;border-radius:10px;border:1px solid rgba(56,189,248,0.28);background:rgba(15,23,42,0.45);display:flex;flex-direction:column;gap:7px;">
+            <div style="font-size:12px;font-weight:700;color:#7dd3fc;">Silent Mode Call Announcer (Hands-Free)</div>
+            <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;"><input type="checkbox" id="sCallAnnounce" checked> Announce Calls on Silent</label>
+            <label style="display:flex;gap:8px;align-items:center;font-size:12px;color:#cbd5e1;"><input type="checkbox" id="sCallAnnounceVib"> Also announce on Vibrate</label>
+            <label style="display:flex;gap:8px;align-items:center;font-size:12px;color:#cbd5e1;"><input type="checkbox" id="sCallVoiceAct" checked> Voice Answer / Ignore on Call</label>
+            <label style="display:flex;gap:8px;align-items:center;font-size:12px;color:#cbd5e1;"><input type="checkbox" id="sCallSpeaker" checked> Speaker ON on Voice Answer</label>
+            <label style="display:flex;gap:8px;align-items:center;font-size:12px;color:#cbd5e1;"><input type="checkbox" id="sCallBusySms"> Busy SMS Auto-Reply (non-spam only)</label>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;color:#cbd5e1;">
+              <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" id="sCallQuiet"> Quiet Hours</label>
+              <select id="sCallQuietStart" style="padding:3px 6px;font-size:11.5px;">
+                ${Array.from({length:24},(_,h)=>`<option value="${h}" ${h===23?"selected":""}>${String(h).padStart(2,"0")}:00</option>`).join("")}
+              </select>
+              <span>to</span>
+              <select id="sCallQuietEnd" style="padding:3px 6px;font-size:11.5px;">
+                ${Array.from({length:24},(_,h)=>`<option value="${h}" ${h===7?"selected":""}>${String(h).padStart(2,"0")}:00</option>`).join("")}
+              </select>
+            </div>
+            <div id="sCallPermHint" style="font-size:11px;color:#94a3b8;">VIP (Starred / nicknames / papa, mummy, bhai) & 2x repeat in 3m bypass Quiet Hours.</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="sNotifAccessBtn" type="button" style="flex:1;justify-content:center;">Notification Access (Truecaller)</button>
+              <button id="sTestCallAnnBtn" type="button" style="flex:1;justify-content:center;">Test Call Announcer</button>
+            </div>
+          </div>
           <button id="testVoiceBtn" type="button">Test Voice</button>
           <button class="primary" id="sSave">Save Configuration</button>
           <div style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.12);width:100%;">
@@ -4886,6 +4909,39 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
             <button id="clrChatBtn" class="danger" style="flex:1;justify-content:center;">Clear Chat</button>
           </div>
         `;
+        try {
+          if (window.IgrisNative && typeof window.IgrisNative.getCallAnnouncerPrefs === "function") {
+            const cap = JSON.parse(String(window.IgrisNative.getCallAnnouncerPrefs() || "{}"));
+            body.querySelector("#sCallAnnounce").checked = cap.enabled !== false;
+            body.querySelector("#sCallAnnounceVib").checked = !!cap.includeVibrate;
+            body.querySelector("#sCallVoiceAct").checked = cap.voiceActions !== false;
+            body.querySelector("#sCallSpeaker").checked = cap.autoSpeaker !== false;
+            body.querySelector("#sCallBusySms").checked = !!cap.busySms;
+            body.querySelector("#sCallQuiet").checked = !!cap.quietHours;
+            body.querySelector("#sCallQuietStart").value = String(cap.quietStart ?? 23);
+            body.querySelector("#sCallQuietEnd").value = String(cap.quietEnd ?? 7);
+            body.querySelector("#sNotifAccessBtn").textContent = "Notification Access: " + (cap.notifAccess ? "ON" : "OFF");
+            body.querySelector("#sCallPermHint").textContent =
+              "Answer perm: " + (cap.hasAnswerPerm ? "OK" : "OFF") +
+              " · SMS perm: " + (cap.hasSmsPerm ? "OK" : "OFF") +
+              " · VIP & 2x/3m repeat bypass Quiet Hours.";
+          }
+        } catch (_) {}
+        body.querySelector("#sNotifAccessBtn").addEventListener("click", () => {
+          if (window.IgrisNative && typeof window.IgrisNative.openNotificationAccessSettings === "function") {
+            window.IgrisNative.openNotificationAccessSettings();
+          } else {
+            showToast("Android APK me Notification Access settings khulegi.");
+          }
+        });
+        body.querySelector("#sTestCallAnnBtn").addEventListener("click", () => {
+          if (window.IgrisNative && typeof window.IgrisNative.testCallAnnouncer === "function") {
+            window.IgrisNative.testCallAnnouncer();
+            showToast("Testing Call Announcer on Alarm channel...");
+          } else {
+            speakFallbackAndroid("Sir, Rahul ka call aa raha hai.");
+          }
+        });
         body.querySelector("#expBtn").addEventListener("click", () => {
           const payload = JSON.stringify({ memory: state.memory, tasks: state.tasks, routines: state.routines, artifacts: state.artifacts }, null, 2);
           copyText(payload);
@@ -4936,6 +4992,23 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           state.micBoost = parseFloat(body.querySelector("#sBoost").value);
           state.voiceRate = parseFloat(body.querySelector("#sRate").value);
           state.voicePitch = parseFloat(body.querySelector("#sPitch").value);
+          try {
+            const cfgObj = {
+              enabled: body.querySelector("#sCallAnnounce").checked,
+              includeVibrate: body.querySelector("#sCallAnnounceVib").checked,
+              voiceActions: body.querySelector("#sCallVoiceAct").checked,
+              autoSpeaker: body.querySelector("#sCallSpeaker").checked,
+              busySms: body.querySelector("#sCallBusySms").checked,
+              quietHours: body.querySelector("#sCallQuiet").checked,
+              quietStart: parseInt(body.querySelector("#sCallQuietStart").value, 10) || 23,
+              quietEnd: parseInt(body.querySelector("#sCallQuietEnd").value, 10) || 7
+            };
+            if (window.IgrisNative && typeof window.IgrisNative.setCallAnnouncerConfig === "function") {
+              window.IgrisNative.setCallAnnouncerConfig(JSON.stringify(cfgObj));
+            } else if (window.IgrisNative && typeof window.IgrisNative.setCallAnnouncerPrefs === "function") {
+              window.IgrisNative.setCallAnnouncerPrefs(cfgObj.enabled, cfgObj.includeVibrate);
+            }
+          } catch (_) {}
           storage.set("igris_voice_engine", state.voiceEngine);
           storage.set("igris_groq_tts_voice", state.groqTtsVoice);
           storage.set("igris_voice_lang", state.voiceLang);
@@ -6828,6 +6901,42 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         try { if (typeof window.addMessage === "function") window.addMessage("assistant", reply, { agent: "phone" }); } catch (_) {}
         try { if (window.IgrisDebug && typeof window.IgrisDebug.logReply === "function") window.IgrisDebug.logReply(reply, "contact-lookup"); } catch (_) {}
         try { if (typeof window.speak === "function") window.speak(spoken.slice(0, 400)); else if (window.IgrisNative && window.IgrisNative.speak) window.IgrisNative.speak(spoken.slice(0, 400)); } catch (_) {}
+        return reply;
+      }
+      if (/missed\s+calls?\b/i.test(l) && /\b(?:clear|saaf|delete|hata|reset)\b/i.test(l)) {
+        let reply = "Missed calls bridge available nahi hai.";
+        try {
+          if (window.IgrisNative && typeof window.IgrisNative.clearMissedCalls === "function") {
+            reply = String(window.IgrisNative.clearMissedCalls() || "Missed calls clear kar di.");
+          }
+        } catch (_) {}
+        try { if (typeof window.addMessage === "function") window.addMessage("assistant", reply, { agent: "phone" }); } catch (_) {}
+        try { if (window.IgrisDebug && typeof window.IgrisDebug.logReply === "function") window.IgrisDebug.logReply(reply, "missed-calls"); } catch (_) {}
+        try { if (typeof window.speak === "function") window.speak(reply); } catch (_) {}
+        return reply;
+      }
+      if (/\b(?:wapas\s+call|call\s+back|callback|dubara\s+call)\b/i.test(l)) {
+        let reply = "Callback bridge available nahi hai.";
+        try {
+          if (window.IgrisNative && typeof window.IgrisNative.dialLastMissedCallback === "function") {
+            reply = String(window.IgrisNative.dialLastMissedCallback() || reply);
+          }
+        } catch (_) {}
+        try { if (typeof window.addMessage === "function") window.addMessage("assistant", reply, { agent: "phone" }); } catch (_) {}
+        try { if (window.IgrisDebug && typeof window.IgrisDebug.logReply === "function") window.IgrisDebug.logReply(reply, "missed-callback"); } catch (_) {}
+        try { if (typeof window.speak === "function") window.speak(reply); } catch (_) {}
+        return reply;
+      }
+      if (/missed\s+calls?\b|kiska\s+call\s+aaya|kiska\s+phone\s+aaya|किसका\s+कॉल\s+आया/i.test(l)) {
+        let reply = "Missed calls bridge available nahi hai.";
+        try {
+          if (window.IgrisNative && typeof window.IgrisNative.getMissedCallsSummary === "function") {
+            reply = String(window.IgrisNative.getMissedCallsSummary() || "Koi missed call nahi hai.");
+          }
+        } catch (_) {}
+        try { if (typeof window.addMessage === "function") window.addMessage("assistant", reply, { agent: "phone" }); } catch (_) {}
+        try { if (window.IgrisDebug && typeof window.IgrisDebug.logReply === "function") window.IgrisDebug.logReply(reply, "missed-calls"); } catch (_) {}
+        try { if (typeof window.speak === "function") window.speak(reply.replace(/\n/g, ". ").slice(0, 400)); } catch (_) {}
         return reply;
       }
       if (!raw || /(?:news|khabar|samachar|weather|mausam|temperature|forecast|मौसम|न्यूज़|न्यूज|खबर|समाचार)/.test(l) || /^(?:stop|ruk|ruko|bas|chup|band|स्टॉप|रुक|रुको|बस|चुप|बंद|chess|github|update check|build status|post issue|backup memory|restore memory|bug report|bugs?|debug|clear bugs|open |call |alarm |whatsapp |instagram |telegram |sms |send |youtube )/.test(l)) {

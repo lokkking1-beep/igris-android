@@ -223,6 +223,20 @@ object IgrisPcBridge {
         }.start()
     }
 
+    fun mirrorPhoneCallAsync(ctx: Context, name: String, isSpam: Boolean, callState: String) {
+        Thread {
+            try {
+                val host = resolveFastHost(ctx) ?: return@Thread
+                val payload = JSONObject().apply {
+                    put("name", name.take(60))
+                    put("is_spam", isSpam)
+                    put("state", callState)
+                }
+                httpJson(host, "POST", "/phone_call", payload, 1500)
+            } catch (_: Exception) {}
+        }.start()
+    }
+
     fun syncBrainWithPc(
         ctx: Context,
         tasksJson: String,

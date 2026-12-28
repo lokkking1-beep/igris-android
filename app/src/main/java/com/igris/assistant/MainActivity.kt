@@ -668,6 +668,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val needed = mutableListOf(
             Manifest.permission.RECORD_AUDIO,
             Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.READ_CALL_LOG,
             Manifest.permission.CALL_PHONE,
             Manifest.permission.READ_CONTACTS
         )
@@ -1287,6 +1288,90 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         @JavascriptInterface
         fun stopSpeaking() { act.stopNativeSpeech() }
+
+        @JavascriptInterface
+        fun getCallAnnouncerPrefs(): String {
+            return try {
+                IgrisCallAnnouncer.getPrefsJson(ctx)
+            } catch (_: Exception) {
+                """{"enabled":true,"includeVibrate":false,"voiceActions":true,"autoSpeaker":true,"busySms":false,"quietHours":false,"quietStart":23,"quietEnd":7,"notifAccess":false,"hasSmsPerm":false,"hasAnswerPerm":false}"""
+            }
+        }
+
+        @JavascriptInterface
+        fun setCallAnnouncerPrefs(enabled: Boolean, includeVibrate: Boolean) {
+            try { IgrisCallAnnouncer.setPrefs(ctx, enabled, includeVibrate) } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
+        fun setCallAnnouncerConfig(json: String) {
+            try {
+                val o = JSONObject(json)
+                val busySms = o.optBoolean("busySms", false)
+                IgrisCallAnnouncer.setPrefs(
+                    ctx,
+                    enabled = o.optBoolean("enabled", true),
+                    includeVibrate = o.optBoolean("includeVibrate", false),
+                    voiceActions = o.optBoolean("voiceActions", true),
+                    autoSpeaker = o.optBoolean("autoSpeaker", true),
+                    busySms = busySms,
+                    quietHours = o.optBoolean("quietHours", false),
+                    quietStart = o.optInt("quietStart", 23),
+                    quietEnd = o.optInt("quietEnd", 7)
+                )
+                if (busySms && ContextCompat.checkSelfPermission(ctx, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+                    act.runOnUiThread {
+                        try {
+                            ActivityCompat.requestPermissions(act, arrayOf(Manifest.permission.SEND_SMS), 112)
+                        } catch (_: Exception) {}
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
+        fun getMissedCallsSummary(): String {
+            return try {
+                IgrisCallAnnouncer.formatMissedCallsSummary(IgrisCallAnnouncer.getMissedCalls(ctx), 5)
+            } catch (_: Exception) {
+                "Missed calls padhne me error aaya."
+            }
+        }
+
+        @JavascriptInterface
+        fun clearMissedCalls(): String {
+            return try {
+                IgrisCallAnnouncer.clearMissedCalls(ctx)
+                "Missed calls list clear kar di."
+            } catch (_: Exception) {
+                "Clear failed."
+            }
+        }
+
+        @JavascriptInterface
+        fun dialLastMissedCallback(): String {
+            return try {
+                IgrisCallAnnouncer.dialLastMissedCallback(ctx)
+            } catch (_: Exception) {
+                "Callback dialer open nahi hua."
+            }
+        }
+
+        @JavascriptInterface
+        fun openNotificationAccessSettings() {
+            act.runOnUiThread {
+                try {
+                    act.startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                } catch (_: Exception) {
+                    Toast.makeText(act, "Notification Access settings open nahi hui", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun testCallAnnouncer() {
+            try { IgrisCallAnnouncer.testAnnounce(ctx) } catch (_: Exception) {}
+        }
 
         @JavascriptInterface
         fun playAssetAudio(fileName: String, volume: Float, isIntro: Boolean): Boolean {

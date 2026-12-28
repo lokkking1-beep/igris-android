@@ -30,6 +30,10 @@ class IgrisNotificationListener : NotificationListenerService() {
         val extras = sbn.notification?.extras ?: return
         val title = extras.getCharSequence("android.title")?.toString()?.trim() ?: ""
         val text = extras.getCharSequence("android.text")?.toString()?.trim() ?: ""
+        val subText = extras.getCharSequence("android.subText")?.toString()?.trim() ?: ""
+        if (pkg == IgrisCallAnnouncer.TRUECALLER_PKG) {
+            IgrisCallAnnouncer.onTruecallerNotification(pkg, title, text, subText)
+        }
         if (title.isEmpty() && text.isEmpty()) return
 
         // Safety: skip OTP / PIN / verification code notifications

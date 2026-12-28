@@ -23,6 +23,9 @@ class IgrisCallReceiver : BroadcastReceiver() {
         val state = intent.getStringExtra(TelephonyManager.EXTRA_STATE) ?: return
         lastState = state
         isRinging = (state == TelephonyManager.EXTRA_STATE_RINGING)
+        @Suppress("DEPRECATION")
+        val incomingNumber = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
+        IgrisCallAnnouncer.onCallStateChanged(context, state, incomingNumber)
         onCallStateChanged?.invoke(state)
     }
 }

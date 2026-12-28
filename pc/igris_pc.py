@@ -45,6 +45,7 @@ MEM_LOCK = threading.Lock()
 AUTOSTART_NAME = "IGRIS_PC"
 RUN_KEY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 PHONE_STATE = {"battery": -1, "charging": False, "device": "Phone", "last_seen": 0.0}
+PHONE_CALL_STATE = {"active": False, "name": "", "is_spam": False, "state": "IDLE", "label": "", "ts": 0.0}
 
 STATE = {
     "cpu": 0,
@@ -61,6 +62,7 @@ STATE = {
     "theme": "cyan",
     "host": platform.node(),
     "phone": PHONE_STATE,
+    "phone_call": PHONE_CALL_STATE,
 }
 
 
@@ -253,6 +255,29 @@ def update_phone_status(payload):
     PHONE_STATE["device"] = dev
     PHONE_STATE["last_seen"] = time.time()
     return {"ok": True, "phone": PHONE_STATE}
+
+
+def update_phone_call(payload):
+    p = payload if isinstance(payload, dict) else {}
+    call_state = str(p.get("state") or "IDLE").strip().upper()
+    if call_state not in ("RINGING", "OFFHOOK", "IDLE"):
+        call_state = "IDLE"
+    name = str(p.get("name") or "Unknown").strip()[:48] or "Unknown"
+    is_spam = bool(p.get("is_spam", False))
+    PHONE_CALL_STATE["state"] = call_state
+    PHONE_CALL_STATE["name"] = name
+    PHONE_CALL_STATE["is_spam"] = is_spam
+    PHONE_CALL_STATE["ts"] = time.time()
+    if call_state == "RINGING":
+        label = "⚠️ Spam Call" if is_spam else f"📞 {name} calling..."
+        PHONE_CALL_STATE["active"] = True
+        PHONE_CALL_STATE["label"] = label
+        STATE["last_reply"] = label
+        STATE["last_seq"] = STATE.get("last_seq", 0) + 1
+    else:
+        PHONE_CALL_STATE["active"] = False
+        PHONE_CALL_STATE["label"] = ""
+    return {"ok": True, "phone_call": PHONE_CALL_STATE}
 
 
 def open_system_mode():
@@ -2452,6 +2477,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, json.dumps(res))
             except Exception as e:
                 self._send(400, json.dumps({"ok": False, "error": str(e)}))
+        elif p.path == "/phone_call":
+            try:
+                j = json.loads(body.decode("utf-8") or "{}")
+                res = update_phone_call(j)
+                self._send(200, json.dumps(res))
+            except Exception as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}))
         elif p.path == "/clipboard":
             try:
                 j = json.loads(body.decode("utf-8") or "{}")
@@ -2804,7 +2836,14 @@ def start_floating_orb():
 
             # 8. Sleek bottom pill: live reply on command OR live CPU/RAM mini telemetry
             cv.create_text(cx, 214, text="IGRIS · ARISE", fill="#ffe699", font=("Segoe UI", 9, "bold"))
-            if st["msg_t"] > 0:
+            call_active = bool(PHONE_CALL_STATE.get("active", False)) and (time.time() - float(PHONE_CALL_STATE.get("ts") or 0)) < 90
+            if call_active:
+                sub = str(PHONE_CALL_STATE.get("label") or "📞 Incoming call")[:30]
+                scol = "#ff6b6b" if PHONE_CALL_STATE.get("is_spam") else "#7dffb3"
+                st["pulse"] = max(st["pulse"], 0.65)
+                st["idle"] = 0
+                st["last_active"] = now
+            elif st["msg_t"] > 0:
                 sub = str(STATE.get("last_reply", "Done, boss."))[:28]
                 scol = "#fff2bf"
             else:

@@ -1238,6 +1238,33 @@ class WakeOrbActivity : Activity() {
             return
         }
 
+        // 00k. Missed Call Memory & Voice Callback
+        if (normCmd.contains("missed call") && (normCmd.contains("clear") || normCmd.contains("saaf") || normCmd.contains("delete") || normCmd.contains("hata"))) {
+            IgrisCallAnnouncer.clearMissedCalls(this)
+            val msg = "Missed calls list clear kar di, sir."
+            statusTv.text = msg
+            try { speakOrb(msg) } catch (_: Exception) {}
+            try { logVoiceToBug("ORB_MISSED", "cleared") } catch (_: Exception) {}
+            handler.postDelayed({ finish() }, 2000L)
+            return
+        }
+        if (normCmd.contains("wapas call") || normCmd.contains("call back") || normCmd.contains("callback") || normCmd.contains("dubara call")) {
+            val msg = IgrisCallAnnouncer.dialLastMissedCallback(this)
+            statusTv.text = msg
+            try { speakOrb(msg) } catch (_: Exception) {}
+            try { logVoiceToBug("ORB_CALLBACK", msg.take(80)) } catch (_: Exception) {}
+            handler.postDelayed({ finish() }, 2400L)
+            return
+        }
+        if (normCmd.contains("missed call") || normCmd.contains("kiska call aaya") || normCmd.contains("kiska phone aaya") || normCmd.contains("किसका कॉल आया")) {
+            val summary = IgrisCallAnnouncer.formatMissedCallsSummary(IgrisCallAnnouncer.getMissedCalls(this), 5)
+            statusTv.text = summary
+            try { speakOrb(summary.replace("\n", ". ")) } catch (_: Exception) {}
+            try { logVoiceToBug("ORB_MISSED", summary.take(100)) } catch (_: Exception) {}
+            handler.postDelayed({ finish() }, 5000L)
+            return
+        }
+
         // 00e. Notification Reader ("koi naya message aaya hai kya?")
         if (normCmd.contains("notification") || normCmd.contains("naya message") || normCmd.contains("message aaya") || normCmd.contains("unread") || normCmd.contains("message check") || normCmd.contains("नवीन मेसेज") || normCmd.contains("नया मैसेज")) {
             if (!IgrisNotifListener.hasAccess(this)) {

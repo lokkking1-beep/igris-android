@@ -23,12 +23,17 @@ class IgrisNotifListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if (sbn == null || sbn.isOngoing) return
+        if (sbn == null) return
         val pkg = sbn.packageName ?: return
-        if (pkg == packageName || pkg == "android" || pkg == "com.android.systemui") return
         val extras = sbn.notification?.extras ?: return
         val title = extras.getCharSequence("android.title")?.toString()?.trim().orEmpty()
         val text = extras.getCharSequence("android.text")?.toString()?.trim().orEmpty()
+        val subText = extras.getCharSequence("android.subText")?.toString()?.trim().orEmpty()
+        if (pkg == IgrisCallAnnouncer.TRUECALLER_PKG) {
+            IgrisCallAnnouncer.onTruecallerNotification(pkg, title, text, subText)
+        }
+        if (sbn.isOngoing) return
+        if (pkg == packageName || pkg == "android" || pkg == "com.android.systemui") return
         if (title.isBlank() && text.isBlank()) return
         val appName = try {
             val ai = packageManager.getApplicationInfo(pkg, 0)
