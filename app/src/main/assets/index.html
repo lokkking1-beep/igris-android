@@ -1074,6 +1074,8 @@
   window.__igrisGhCache = true;
   var origFetch = window.fetch.bind(window);
   var TTL = 10 * 60 * 1000;
+  var RL_KEY = "igris_gh_ratelimit_until";
+  var RL_COOLDOWN = 30 * 60 * 1000;
   window.fetch = function(input, init) {
     var url = typeof input === "string" ? input : (input && input.url) || "";
     var method = (init && init.method ? String(init.method) : "GET").toUpperCase();
@@ -1089,6 +1091,14 @@
     if (cached && (Date.now() - cached.t) < TTL) {
       return Promise.resolve(new Response(cached.b, { status: 200, headers: { "Content-Type": "application/json" } }));
     }
+    var rlUntil = 0;
+    try { rlUntil = Number(localStorage.getItem(RL_KEY) || 0) || 0; } catch (e) {}
+    if (Date.now() < rlUntil) {
+      if (cached && cached.b) {
+        return Promise.resolve(new Response(cached.b, { status: 200, headers: { "Content-Type": "application/json" } }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({ message: "GitHub API rate-limit cooldown active" }), { status: 429, headers: { "Content-Type": "application/json" } }));
+    }
     return origFetch(input, init).then(function(res) {
       if (res.ok) {
         return res.clone().text().then(function(txt) {
@@ -1096,8 +1106,11 @@
           return res;
         });
       }
-      if (res.status === 403 && cached && cached.b) {
-        return new Response(cached.b, { status: 200, headers: { "Content-Type": "application/json" } });
+      if (res.status === 403 || res.status === 429) {
+        try { localStorage.setItem(RL_KEY, String(Date.now() + RL_COOLDOWN)); } catch (e) {}
+        if (cached && cached.b) {
+          return new Response(cached.b, { status: 200, headers: { "Content-Type": "application/json" } });
+        }
       }
       return res;
     }).catch(function(err) {
@@ -5130,7 +5143,10 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       const uStr = typeof url === "string" ? url : (url && url.url ? url.url : "");
       try {
         const res = await origFetch(url, opts);
-        if (!res.ok) igrisLog("HTTP", "HTTP " + res.status + " " + uStr, res.status >= 400 ? "error" : "warn");
+        if (!res.ok) {
+          const isGhRl = uStr.indexOf("https://api.github.com/") === 0 && (res.status === 403 || res.status === 429);
+          igrisLog("HTTP", "HTTP " + res.status + " " + uStr, (isGhRl || res.status < 400) ? "warn" : "error");
+        }
         return res;
       } catch (err) {
         igrisLog("NET", (err && err.message ? err.message : String(err)) + " " + uStr, "error");
@@ -7272,6 +7288,8 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
   .dg-item.cmd { border-color: #00e5ff; color: #ccfaff; }
   .dg-item.reply { border-color: #69f0ae; color: #d5ffe8; }
   .dg-item.bug { border-color: #ff5252; color: #ffd4d4; }
+  .dg-item.warn { border-color: #ffb300; color: #ffe8a3; }
+  .dg-item.info { border-color: #60a5fa; color: #dbeafe; }
   .dg-meta { font-size: 10px; opacity: 0.72; margin-bottom: 2px; }
   .dg-actions { display: flex; gap: 5px; flex-wrap: wrap; }
   .dg-btn {
@@ -7450,7 +7468,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
   };
   const origWarn = console.warn.bind(console);
   console.warn = function () {
-    try { addLog('bug', 'console.warn', Array.from(arguments).join(' ')); } catch (e) {}
+    try { addLog('warn', 'console.warn', Array.from(arguments).join(' ')); } catch (e) {}
     return origWarn.apply(console, arguments);
   };
 
@@ -7505,7 +7523,9 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           const clone = res.clone();
           preview = (await clone.text()).slice(0, 220);
         } catch (e) {}
-        if (!res.ok) addLog('bug', 'fetch ' + res.status + ' ' + ms + 'ms', cleanUrl + ' -> ' + preview);
+        const isGhRateLimit = cleanUrl.indexOf('https://api.github.com/') === 0 && (res.status === 403 || res.status === 429);
+        if (isGhRateLimit) addLog('warn', 'fetch ' + res.status + ' ' + ms + 'ms', cleanUrl + ' -> rate-limit/cooldown');
+        else if (!res.ok) addLog('bug', 'fetch ' + res.status + ' ' + ms + 'ms', cleanUrl + ' -> ' + preview);
         else addLog('reply', 'fetch ' + res.status + ' ' + ms + 'ms', cleanUrl + (preview ? ' -> ' + preview : ''));
         return res;
       } catch (err) {
@@ -8227,6 +8247,11 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
   window.refreshIgrisCiStatus = async function() {
     var built = getInstalled();
     try {
+      var rlUntil = Number(localStorage.getItem("igris_gh_ratelimit_until") || 0) || 0;
+      if (Date.now() < rlUntil) {
+        setSt("Installed #" + built + " (GitHub cooldown active)");
+        return;
+      }
       var r = await fetch("https://api.github.com/repos/lokkking1-beep/igris-android/actions/runs?per_page=1", { cache: "no-store" });
       if (!r.ok) { setSt("Installed #" + built + " (CI HTTP " + r.status + ")"); return; }
       var d = await r.json();
@@ -8396,8 +8421,17 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     var el = document.getElementById("sUpdateCountBadge");
     if (!el) return;
     try {
+      var rlUntil = Number(localStorage.getItem("igris_gh_ratelimit_until") || 0) || 0;
+      if (Date.now() < rlUntil) {
+        el.textContent = "GitHub cooldown active — tap Update button";
+        return;
+      }
       var built = getInstalledBuild();
       var uiRes = await fetch("https://api.github.com/repos/lokkking1-beep/igris-android/commits?path=app/src/main/assets/index.html&per_page=15", { cache: "no-store" });
+      if (uiRes.status === 403 || uiRes.status === 429) {
+        el.textContent = "GitHub API limit — tap Update button";
+        return;
+      }
       var newUiCount = 0;
       var maxUiVer = CURRENT_UI_VER;
       if (uiRes.ok) {
