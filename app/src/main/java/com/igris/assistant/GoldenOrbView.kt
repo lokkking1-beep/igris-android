@@ -21,9 +21,13 @@ class GoldenOrbView @JvmOverloads constructor(
     attrs: AttributeSet? = null
 ) : View(context, attrs) {
 
+    enum class OrbState { IDLE, LISTENING, THINKING, SPEAKING }
+
     private var angle = 0f
+    private var breathPhase = 0f
     private var targetAmp = 0.08f
     private var smoothAmp = 0.08f
+    private var orbState = OrbState.LISTENING
 
     private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         strokeCap = Paint.Cap.ROUND
@@ -40,6 +44,10 @@ class GoldenOrbView @JvmOverloads constructor(
     }
     private val hexPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
+    }
+    private val reactiveRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
     }
     private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val oval = RectF()
@@ -66,6 +74,12 @@ class GoldenOrbView @JvmOverloads constructor(
         targetAmp = amp.coerceIn(0f, 1f)
     }
 
+    fun setState(newState: OrbState) {
+        orbState = newState
+        if (newState == OrbState.IDLE) targetAmp = 0.08f
+        if (newState == OrbState.THINKING) targetAmp = 0.28f
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (width <= 0 || height <= 0) return
@@ -75,25 +89,65 @@ class GoldenOrbView @JvmOverloads constructor(
         val cy = h / 2f
         val baseR = min(w, h) * 0.28f
 
-        smoothAmp += (targetAmp - smoothAmp) * 0.22f
-        angle += 0.012f + smoothAmp * 0.045f
+        breathPhase += when (orbState) {
+            OrbState.SPEAKING -> 0.11f
+            OrbState.THINKING -> 0.14f
+            OrbState.LISTENING -> 0.055f
+            OrbState.IDLE -> 0.035f
+        }
+        val stateAmp = when (orbState) {
+            OrbState.SPEAKING -> 0.30f + (sin(breathPhase.toDouble()).toFloat() * 0.5f + 0.5f) * 0.42f
+            OrbState.THINKING -> 0.24f + (sin((breathPhase * 1.4f).toDouble()).toFloat() * 0.5f + 0.5f) * 0.16f
+            else -> targetAmp
+        }
+        smoothAmp += (stateAmp - smoothAmp) * 0.24f
+        val spinBoost = when (orbState) {
+            OrbState.THINKING -> 0.052f
+            OrbState.SPEAKING -> 0.024f
+            else -> 0.012f
+        }
+        angle += spinBoost + smoothAmp * 0.042f
 
         val pulse = 1f + smoothAmp * 0.26f
         val r = baseR * pulse
 
-        // Outer amber plasma nebula core
+        // Outer amber plasma nebula core (shimmers brighter in THINKING/SPEAKING)
+        val midR = if (orbState == OrbState.THINKING) 200 else 143
+        val midG = if (orbState == OrbState.THINKING) 175 else 143
+        val midB = if (orbState == OrbState.THINKING) 60 else 0
         corePaint.shader = RadialGradient(
-            cx, cy, r * 1.45f,
+            cx, cy, r * 1.48f,
             intArrayOf(
                 Color.argb((170 + (smoothAmp * 70).toInt()).coerceAtMost(245), 255, 224, 130),
-                Color.argb((95 + (smoothAmp * 55).toInt()).coerceAtMost(180), 255, 143, 0),
-                Color.argb(30, 120, 48, 0),
+                Color.argb((95 + (smoothAmp * 55).toInt()).coerceAtMost(185), 255, if (orbState == OrbState.THINKING) 205 else midG, if (orbState == OrbState.THINKING) 75 else midB),
+                Color.argb(34, midR / 2, 48, 0),
                 Color.TRANSPARENT
             ),
             floatArrayOf(0f, 0.28f, 0.62f, 1f),
             Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(cx, cy, r * 1.45f, corePaint)
+        canvas.drawCircle(cx, cy, r * 1.48f, corePaint)
+
+        // State-reactive outer halo ring
+        if (orbState == OrbState.LISTENING || orbState == OrbState.SPEAKING) {
+            val ringR = baseR * (1.42f + smoothAmp * 0.24f)
+            reactiveRingPaint.strokeWidth = 3f + smoothAmp * 6.5f
+            reactiveRingPaint.color = if (orbState == OrbState.SPEAKING) {
+                Color.argb((95 + smoothAmp * 130).toInt().coerceIn(80, 235), 255, 235, 160)
+            } else {
+                Color.argb((80 + smoothAmp * 155).toInt().coerceIn(70, 240), 255, 198, 70)
+            }
+            canvas.drawCircle(cx, cy, ringR, reactiveRingPaint)
+        } else if (orbState == OrbState.THINKING) {
+            val spinR = baseR * 1.46f
+            oval.set(cx - spinR, cy - spinR, cx + spinR, cy + spinR)
+            reactiveRingPaint.strokeWidth = 4.5f
+            val deg = (angle * 95f) % 360f
+            reactiveRingPaint.color = Color.argb(215, 255, 240, 175)
+            canvas.drawArc(oval, deg, 92f, false, reactiveRingPaint)
+            reactiveRingPaint.color = Color.argb(125, 255, 179, 0)
+            canvas.drawArc(oval, deg + 180f, 64f, false, reactiveRingPaint)
+        }
 
         // Compass tick ring
         val tickInner = baseR * (1.28f + smoothAmp * 0.14f)

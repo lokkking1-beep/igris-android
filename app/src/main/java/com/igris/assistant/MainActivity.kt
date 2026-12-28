@@ -2129,6 +2129,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         @JavascriptInterface
+        fun syncTasksSnapshot(tasksJson: String) {
+            try {
+                ctx.getSharedPreferences("igris_state", Context.MODE_PRIVATE)
+                    .edit().putString("tasks_json", tasksJson.take(16000)).apply()
+            } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
         fun pickFileToBeamToPc() {
             act.runOnUiThread {
                 try {

@@ -2476,8 +2476,12 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
 
     window.igrisSyncPcBrain = function () {
       try {
+        const tj = JSON.stringify(state.tasks || []);
+        if (window.IgrisNative && typeof window.IgrisNative.syncTasksSnapshot === "function") {
+          window.IgrisNative.syncTasksSnapshot(tj);
+        }
         if (window.IgrisNative && typeof window.IgrisNative.syncBrainToPc === "function") {
-          window.IgrisNative.syncBrainToPc(JSON.stringify(state.tasks || []), JSON.stringify(state.memory || []));
+          window.IgrisNative.syncBrainToPc(tj, JSON.stringify(state.memory || []));
         }
       } catch (_) {}
     };
@@ -2485,7 +2489,13 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
       try {
         const t = JSON.parse(tasksJson || "[]");
         const m = JSON.parse(memJson || "[]");
-        if (Array.isArray(t)) { state.tasks = t; storage.set("igris_tasks", t); }
+        if (Array.isArray(t)) {
+          state.tasks = t;
+          storage.set("igris_tasks", t);
+          if (window.IgrisNative && typeof window.IgrisNative.syncTasksSnapshot === "function") {
+            window.IgrisNative.syncTasksSnapshot(JSON.stringify(t));
+          }
+        }
         if (Array.isArray(m)) { state.memory = m; storage.set("igris_memory", m); }
         if (typeof updateChrome === "function") updateChrome();
       } catch (_) {}

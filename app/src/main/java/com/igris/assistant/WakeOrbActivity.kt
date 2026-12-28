@@ -26,12 +26,45 @@ import java.util.Locale
 
 class WakeOrbActivity : Activity() {
     private lateinit var orbView: GoldenOrbView
+    private lateinit var stateTv: TextView
     private lateinit var statusTv: TextView
     private val handler = Handler(Looper.getMainLooper())
     private var speechRec: SpeechRecognizer? = null
     private var handled = false
     private var retried = false
+    private var isFollowUp = false
     private var wakeText: String = "arise"
+    private var currentOrbState = GoldenOrbView.OrbState.LISTENING
+    private var activeSpeechToken = 0L
+    private var watchdogRunnable: Runnable? = null
+
+    private fun isDeviceLocked(): Boolean {
+        return try {
+            val km = getSystemService(android.content.Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+            km.isKeyguardLocked
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun setOrbState(state: GoldenOrbView.OrbState, label: String? = null) {
+        currentOrbState = state
+        runOnUiThread {
+            if (::orbView.isInitialized) orbView.setState(state)
+            if (::stateTv.isInitialized) {
+                stateTv.text = label ?: when (state) {
+                    GoldenOrbView.OrbState.LISTENING -> if (isFollowUp) "FOLLOW-UP · 4s" else "LISTENING"
+                    GoldenOrbView.OrbState.THINKING -> "THINKING"
+                    GoldenOrbView.OrbState.SPEAKING -> "SPEAKING"
+                    GoldenOrbView.OrbState.IDLE -> if (isDeviceLocked()) "LOCK SCREEN" else "READY"
+                }
+            }
+        }
+    }
+
+    private fun dp(v: Int): Int = TypedValue.applyDimension(
+        TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics
+    ).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,50 +77,105 @@ class WakeOrbActivity : Activity() {
             @Suppress("DEPRECATION")
             window.addFlags(
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                    WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
             )
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         wakeText = intent?.getStringExtra("wake_text") ?: "arise"
 
         val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#05070E"))
-            setOnClickListener { openMainAndFinish(null) }
+            setBackgroundColor(Color.parseColor("#B804070F"))
+            setOnClickListener {
+                if (isDeviceLocked()) {
+                    closeOrbSmoothly()
+                } else if (currentOrbState == GoldenOrbView.OrbState.SPEAKING) {
+                    stopAllOrbAudio()
+                    startFollowUpListening()
+                } else {
+                    openMainAndFinish(null)
+                }
+            }
         }
 
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
+            setPadding(dp(20), dp(12), dp(20), dp(12))
         }
 
-        orbView = GoldenOrbView(this)
-        val orbSize = (resources.displayMetrics.widthPixels * 0.78f).toInt()
+        orbView = GoldenOrbView(this).apply {
+            isClickable = true
+            setOnClickListener {
+                when (currentOrbState) {
+                    GoldenOrbView.OrbState.SPEAKING -> {
+                        stopAllOrbAudio()
+                        startFollowUpListening()
+                    }
+                    GoldenOrbView.OrbState.LISTENING -> closeOrbSmoothly()
+                    else -> {
+                        stopAllOrbAudio()
+                        startFollowUpListening()
+                    }
+                }
+            }
+        }
+        val orbSize = (resources.displayMetrics.widthPixels * 0.72f).toInt()
         col.addView(orbView, LinearLayout.LayoutParams(orbSize, orbSize))
 
         val titleTv = TextView(this).apply {
             text = "IGRIS · ARISE"
             setTextColor(Color.parseColor("#FDE68A"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             typeface = Typeface.DEFAULT_BOLD
-            letterSpacing = 0.18f
+            letterSpacing = 0.2f
             gravity = Gravity.CENTER
         }
         col.addView(titleTv, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = 20 })
+        ).apply { topMargin = dp(10) })
 
-        statusTv = TextView(this).apply {
-            text = "Listening... bolo boss"
-            setTextColor(Color.parseColor("#CBD5E1"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        stateTv = TextView(this).apply {
+            text = if (isDeviceLocked()) "LISTENING · LOCKED" else "LISTENING"
+            setTextColor(Color.parseColor("#FCD34D"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.16f
             gravity = Gravity.CENTER
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.parseColor("#661E293B"))
+                cornerRadius = dp(999).toFloat()
+                setStroke(dp(1), Color.parseColor("#55FBBF24"))
+            }
         }
-        col.addView(statusTv, LinearLayout.LayoutParams(
+        col.addView(stateTv, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = 10 })
+        ).apply { topMargin = dp(8) })
+
+        statusTv = TextView(this).apply {
+            text = "Sun raha hoon boss..."
+            setTextColor(Color.parseColor("#F1F5F9"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            gravity = Gravity.CENTER
+            maxLines = 4
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(18), dp(11), dp(18), dp(11))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.parseColor("#CC0B1220"))
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.parseColor("#55FDE68A"))
+            }
+        }
+        col.addView(statusTv, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            topMargin = dp(12)
+            leftMargin = dp(18)
+            rightMargin = dp(18)
+        })
 
         root.addView(col, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -96,20 +184,35 @@ class WakeOrbActivity : Activity() {
         setContentView(root)
 
         try { IgrisWakeService.pauseForOrb() } catch (_: Exception) {}
+        setOrbState(GoldenOrbView.OrbState.LISTENING, if (isDeviceLocked()) "LISTENING · LOCKED" else "LISTENING")
         playWakeBeep()
-        // Short delay so wake beep doesn't pollute mic input
-        handler.postDelayed({ startOrbListening() }, 650L)
-        // Safety timeout so orb never hangs forever
+        // Short delay so wake chime never bleeds into mic input
+        handler.postDelayed({ startOrbListening() }, 550L)
+        // Safety timeout: never launch MainActivity when locked
         handler.postDelayed({
-            if (!handled) openMainAndFinish(null)
+            if (!handled) {
+                if (isDeviceLocked()) closeOrbSmoothly() else openMainAndFinish(null)
+            }
         }, 12000L)
+    }
+
+    private fun closeOrbSmoothly() {
+        handled = true
+        stopRecognizer()
+        stopAllOrbAudio()
+        handler.removeCallbacksAndMessages(null)
+        finish()
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
     }
 
     private fun playWakeBeep() {
         try {
-            val tg = ToneGenerator(AudioManager.STREAM_MUSIC, 100)
-            tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 160)
-            handler.postDelayed({ try { tg.release() } catch (_: Exception) {} }, 250L)
+            val am = getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager
+            if (am.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
+            val tg = ToneGenerator(AudioManager.STREAM_MUSIC, 65)
+            tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 130)
+            handler.postDelayed({ try { tg.release() } catch (_: Exception) {} }, 220L)
         } catch (_: Exception) {}
     }
 
@@ -118,8 +221,10 @@ class WakeOrbActivity : Activity() {
 
     private fun startWhisperListening(groqKey: String) {
         if (handled) return
+        stopAllOrbAudio()
         whisperCancelled = false
-        statusTv.text = "Listening (Whisper)..."
+        setOrbState(GoldenOrbView.OrbState.LISTENING)
+        statusTv.text = if (isFollowUp) "Kuch aur boss?" else "Sun raha hoon boss..."
         val appCtx = applicationContext
         Thread {
             var recorder: android.media.AudioRecord? = null
@@ -145,6 +250,7 @@ class WakeOrbActivity : Activity() {
                 var speechStarted = false
                 var lastVoiceMs = startMs
                 val threshold = 650.0
+                val maxWaitNoSpeech = if (isFollowUp) 4000L else 3200L
 
                 while (!whisperCancelled && !handled) {
                     val n = recorder.read(readBuf, 0, readBuf.size)
@@ -155,6 +261,8 @@ class WakeOrbActivity : Activity() {
                         sumSq += v * v
                     }
                     val rms = kotlin.math.sqrt(sumSq / n)
+                    val liveAmp = (rms / 3200.0).toFloat().coerceIn(0.10f, 1.0f)
+                    runOnUiThread { if (!handled) orbView.setAmplitude(liveAmp) }
                     val bb = java.nio.ByteBuffer.allocate(n * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
                     for (i in 0 until n) bb.putShort(readBuf[i])
                     pcmOut.write(bb.array())
@@ -164,13 +272,13 @@ class WakeOrbActivity : Activity() {
                         speechStarted = true
                         lastVoiceMs = now
                     }
-                    if (!speechStarted && now - startMs > 3200L) {
+                    if (!speechStarted && now - startMs > maxWaitNoSpeech) {
                         break
                     }
                     if (speechStarted && now - lastVoiceMs > 1100L) {
                         break
                     }
-                    if (now - startMs > 6000L) {
+                    if (now - startMs > 6500L) {
                         break
                     }
                 }
@@ -181,9 +289,18 @@ class WakeOrbActivity : Activity() {
                 if (whisperCancelled || handled) return@Thread
                 val pcm = pcmOut.toByteArray()
                 if (!speechStarted || pcm.size < 6400) {
+                    if (isFollowUp) {
+                        runOnUiThread { closeOrbSmoothly() }
+                        return@Thread
+                    }
                     fallbackReason = "no_speech"
                 } else {
-                    runOnUiThread { if (!handled) statusTv.text = "Samajh raha hoon..." }
+                    runOnUiThread {
+                        if (!handled) {
+                            setOrbState(GoldenOrbView.OrbState.THINKING)
+                            statusTv.text = "Samajh raha hoon..."
+                        }
+                    }
                     val wav = java.io.ByteArrayOutputStream(44 + pcm.size)
                     val totalDataLen = pcm.size + 36
                     val byteRate = sampleRate * 2
@@ -275,13 +392,30 @@ class WakeOrbActivity : Activity() {
         }.start()
     }
 
+    private fun startFollowUpListening() {
+        handler.removeCallbacksAndMessages(null)
+        stopAllOrbAudio()
+        stopRecognizer()
+        handled = false
+        retried = false
+        isFollowUp = true
+        aiRoutedOnce = false
+        setOrbState(GoldenOrbView.OrbState.LISTENING, "FOLLOW-UP · 4s")
+        statusTv.text = "Kuch aur boss?"
+        handler.postDelayed({
+            if (!handled && isFollowUp) closeOrbSmoothly()
+        }, 4200L)
+        startOrbListening()
+    }
+
     private fun startOrbListening() {
         if (handled) return
+        stopAllOrbAudio()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
         ) {
             statusTv.text = "Mic permission missing"
-            openMainAndFinish(null)
+            if (isDeviceLocked()) handler.postDelayed({ closeOrbSmoothly() }, 1200L) else openMainAndFinish(null)
             return
         }
         if (!skipWhisperOnce) {
@@ -296,21 +430,24 @@ class WakeOrbActivity : Activity() {
         }
         skipWhisperOnce = false
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            openMainAndFinish(null)
+            if (isDeviceLocked()) closeOrbSmoothly() else openMainAndFinish(null)
             return
         }
         try {
             stopRecognizer()
+            setOrbState(GoldenOrbView.OrbState.LISTENING)
             speechRec = SpeechRecognizer.createSpeechRecognizer(this).apply {
                 setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
                         runOnUiThread {
-                            statusTv.text = "Sun raha hoon boss..."
+                            setOrbState(GoldenOrbView.OrbState.LISTENING)
+                            statusTv.text = if (isFollowUp) "Kuch aur boss?" else "Sun raha hoon boss..."
                             orbView.setAmplitude(0.25f)
                         }
                     }
 
                     override fun onBeginningOfSpeech() {
+                        handler.removeCallbacksAndMessages(null)
                         runOnUiThread { orbView.setAmplitude(0.55f) }
                     }
 
@@ -322,12 +459,19 @@ class WakeOrbActivity : Activity() {
                     override fun onBufferReceived(buffer: ByteArray?) {}
 
                     override fun onEndOfSpeech() {
-                        runOnUiThread { statusTv.text = "Samajh raha hoon..." }
+                        runOnUiThread {
+                            setOrbState(GoldenOrbView.OrbState.THINKING)
+                            statusTv.text = "Samajh raha hoon..."
+                        }
                     }
 
                     override fun onError(error: Int) {
                         if (handled) return
                         runOnUiThread {
+                            if (isFollowUp) {
+                                closeOrbSmoothly()
+                                return@runOnUiThread
+                            }
                             if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) && !retried) {
                                 retried = true
                                 statusTv.text = "Dobara sun raha hoon..."
@@ -336,8 +480,13 @@ class WakeOrbActivity : Activity() {
                                 return@runOnUiThread
                             }
                             logVoiceToBug("ORB_ERR", "Mic err=$error")
-                            statusTv.text = "Mic err=$error — opening IGRIS"
-                            handler.postDelayed({ openMainAndFinish(null) }, 350L)
+                            if (isDeviceLocked()) {
+                                statusTv.text = "Aawaz samajh nahi aayi — phir bolo"
+                                handler.postDelayed({ closeOrbSmoothly() }, 900L)
+                            } else {
+                                statusTv.text = "Mic err=$error — opening IGRIS"
+                                handler.postDelayed({ openMainAndFinish(null) }, 350L)
+                            }
                         }
                     }
 
@@ -346,7 +495,7 @@ class WakeOrbActivity : Activity() {
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         val cmd = matches?.firstOrNull()?.trim().orEmpty()
                         if (cmd.isBlank()) {
-                            openMainAndFinish(null)
+                            if (isDeviceLocked() || isFollowUp) closeOrbSmoothly() else openMainAndFinish(null)
                             return
                         }
                         handleSpokenCommand(cmd)
@@ -371,12 +520,12 @@ class WakeOrbActivity : Activity() {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
             }
             speechRec?.startListening(ri)
         } catch (_: Exception) {
-            openMainAndFinish(null)
+            if (isDeviceLocked()) closeOrbSmoothly() else openMainAndFinish(null)
         }
     }
 
@@ -533,6 +682,10 @@ class WakeOrbActivity : Activity() {
     @Volatile private var aiRoutedOnce = false
 
     private fun forwardToMain(cmd: String) {
+        if (isDeviceLocked()) {
+            answerGeneralQueryLocked(cmd)
+            return
+        }
         try { logVoiceToBug("ORB_FWD", "Heard=\"$cmd\" -> MainActivity") } catch (_: Exception) {}
         try {
             val launch = Intent(this, MainActivity::class.java).apply {
@@ -543,6 +696,334 @@ class WakeOrbActivity : Activity() {
             startActivity(launch)
         } catch (_: Exception) {}
         finish()
+    }
+
+    private fun replyAndFollowUp(msg: String, allowFollowUp: Boolean = true) {
+        runOnUiThread {
+            statusTv.text = msg
+            if (allowFollowUp) {
+                speakOrb(msg, allowFollowUp = true)
+            } else {
+                speakOrb(msg, allowFollowUp = false) { closeOrbSmoothly() }
+            }
+        }
+    }
+
+    private fun isStopWord(normCmd: String): Boolean {
+        val lc = normCmd.lowercase(Locale.ROOT).trim()
+        return lc in setOf(
+            "stop", "chup", "band karo", "orb band karo", "bye", "alvida",
+            "bas", "ruk", "ruko", "cancel", "nothing", "kuch nahi", "nahi kuch",
+            "thank you", "thanks", "shukriya", "ok bye", "good night bye"
+        )
+    }
+
+    private fun getPrivacyBlockReason(normCmd: String): String? {
+        val lc = normCmd.lowercase(Locale.ROOT)
+        // Sensitive personal data (WhatsApp messages, notifications, memory, passwords, API keys, contact numbers)
+        if (Regex("(last\\s+message|aakhri\\s+message|whatsapp|unread|notification|naya\\s+message|message\\s+aaya|message\\s+check|pc\\s+clipboard)").containsMatchIn(lc)) {
+            return "Sir, privacy ke liye pehle phone unlock karo."
+        }
+        if (Regex("(memory\\s+dikhao|show\\s+memory|yaad\\s+rakh|yaad\\s+rakho|password|passcode|otp|api\\s*key|secret|pin\\s+batao|bank|upi|private)").containsMatchIn(lc)) {
+            return "Sir, privacy ke liye pehle phone unlock karo."
+        }
+        if (Regex("(ka\\s+number|phone\\s+number|mobile\\s+number|number\\s+batao|number\\s+kya|number\\s+of\\s+|nickname|missed\\s+call.*clear|wapas\\s+call|call\\s+back|callback|dubara\\s+call)").containsMatchIn(lc)) {
+            return "Sir, privacy ke liye pehle phone unlock karo."
+        }
+        // App launches, calls, browser, camera, maps
+        if (Regex("\\b(open|kholo|khol|launch|call|dial|send|bhejo|instagram|telegram|chrome|youtube|maps|camera|settings|whatsapp|gpay|phonepe|paytm|spotify|snapchat|facebook)\\b").containsMatchIn(lc)
+            && !lc.contains("pc ") && !lc.contains("laptop ") && !lc.contains("torch") && !lc.contains("volume") && !lc.contains("task")) {
+            return "Sir, privacy ke liye pehle phone unlock karo."
+        }
+        return null
+    }
+
+    private fun dispatchMediaKey(keyCode: Int): Boolean {
+        return try {
+            val am = getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager
+            val now = android.os.SystemClock.uptimeMillis()
+            am.dispatchMediaKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_DOWN, keyCode, 0))
+            am.dispatchMediaKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_UP, keyCode, 0))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun getDndSilentStatus(): String {
+        val am = getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager
+        val ringer = when (am.ringerMode) {
+            AudioManager.RINGER_MODE_SILENT -> "Silent"
+            AudioManager.RINGER_MODE_VIBRATE -> "Vibrate"
+            else -> "Normal"
+        }
+        val dnd = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val nm = getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+                when (nm.currentInterruptionFilter) {
+                    android.app.NotificationManager.INTERRUPTION_FILTER_NONE -> "DND ON (Total silence)"
+                    android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY -> "DND ON (Priority only)"
+                    android.app.NotificationManager.INTERRUPTION_FILTER_ALARMS -> "DND ON (Alarms only)"
+                    else -> "DND OFF"
+                }
+            } else "DND status unavailable"
+        } catch (_: Exception) { "DND status unavailable" }
+        val vol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val pct = (vol * 100) / maxVol
+        return "Phone $ringer mode par hai, $dnd, aur media volume $pct percent hai."
+    }
+
+    private fun readLocalTasks(): org.json.JSONArray {
+        return try {
+            val raw = getSharedPreferences("igris_state", android.content.Context.MODE_PRIVATE)
+                .getString("tasks_json", "[]") ?: "[]"
+            org.json.JSONArray(raw)
+        } catch (_: Exception) {
+            org.json.JSONArray()
+        }
+    }
+
+    private fun handleTasksLocked(cmd: String, normCmd: String): Boolean {
+        val lc = normCmd.lowercase(Locale.ROOT).trim()
+        if (lc.startsWith("add task ") || lc.startsWith("task add ")) {
+            val txt = cmd.replace(Regex("^(?:add\\s+task|task\\s+add)\\s+", RegexOption.IGNORE_CASE), "").trim()
+            if (txt.isBlank()) {
+                replyAndFollowUp("Boss, task ka naam bhi bolo.")
+                return true
+            }
+            val arr = readLocalTasks()
+            val item = org.json.JSONObject()
+                .put("id", "tk_${System.currentTimeMillis()}")
+                .put("text", txt.take(120))
+                .put("done", false)
+            arr.put(item)
+            var pending = 0
+            for (i in 0 until arr.length()) {
+                if (arr.optJSONObject(i)?.optBoolean("done", false) == false) pending++
+            }
+            getSharedPreferences("igris_state", android.content.Context.MODE_PRIVATE).edit()
+                .putString("tasks_json", arr.toString())
+                .putInt("pending_tasks", pending)
+                .apply()
+            replyAndFollowUp("Task add kar diya: $txt. Ab $pending pending tasks hain.")
+            return true
+        }
+        if (lc.contains("tasks dikhao") || lc.contains("show tasks") || lc.contains("pending tasks") || lc == "tasks" || lc.contains("mere tasks")) {
+            val arr = readLocalTasks()
+            val pendingList = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                if (!o.optBoolean("done", false)) {
+                    val t = o.optString("text", "").trim()
+                    if (t.isNotEmpty()) pendingList.add(t)
+                }
+            }
+            val msg = if (pendingList.isEmpty()) {
+                val count = getSharedPreferences("igris_state", android.content.Context.MODE_PRIVATE).getInt("pending_tasks", 0)
+                if (count > 0) "Aapke $count pending tasks hain. Details ke liye app ek baar open karo."
+                else "Abhi koi pending task nahi hai boss."
+            } else {
+                "Pending tasks: " + pendingList.take(4).mapIndexed { idx, s -> "${idx + 1}. $s" }.joinToString(", ")
+            }
+            replyAndFollowUp(msg)
+            return true
+        }
+        return false
+    }
+
+    private fun extractCleanTopic(raw: String): String {
+        return raw.replace(Regex("(?i)\\b(mujhe|please|plz|zara|batao|btao|tell me|what is|who is|where is|when is|ke bare mein|ke baare mein|ke bare me|ke baare me|kya hai|kaun hai|kahan hai|kaha hai|define|meaning of|about|search|explain|igris|arise)\\b"), " ")
+            .replace(Regex("[?!.,;:]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun httpGetText(urlStr: String, timeoutMs: Int = 5500): String {
+        val conn = (java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            setRequestProperty("User-Agent", "IGRIS-Android/LockOrb")
+        }
+        return try {
+            val code = conn.responseCode
+            if (code in 200..299) conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
+        } finally {
+            try { conn.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    private fun fetchLiveWebSummary(topicRaw: String): String {
+        val topic = extractCleanTopic(topicRaw).ifBlank { topicRaw.trim() }.take(80)
+        if (topic.isBlank()) return ""
+        val enc = java.net.URLEncoder.encode(topic, "UTF-8")
+        // 1) DuckDuckGo Instant Answer
+        try {
+            val body = httpGetText("https://api.duckduckgo.com/?q=$enc&format=json&no_html=1&skip_disambig=1", 4500)
+            if (body.isNotBlank()) {
+                val o = org.json.JSONObject(body)
+                val abs = o.optString("AbstractText", "").trim()
+                if (abs.length > 20) return abs.take(360)
+                val ans = o.optString("Answer", "").trim()
+                if (ans.length > 10) return ans.take(300)
+            }
+        } catch (_: Exception) {}
+        // 2) Wikipedia REST Summary (English)
+        try {
+            val slug = java.net.URLEncoder.encode(topic.replace(" ", "_"), "UTF-8")
+            val body = httpGetText("https://en.wikipedia.org/api/rest_v1/page/summary/$slug", 4500)
+            if (body.isNotBlank()) {
+                val ext = org.json.JSONObject(body).optString("extract", "").trim()
+                if (ext.length > 25) return ext.take(360)
+            }
+        } catch (_: Exception) {}
+        // 3) Wikipedia Search fallback
+        try {
+            val sBody = httpGetText("https://en.wikipedia.org/w/api.php?action=opensearch&search=$enc&limit=1&format=json", 4500)
+            if (sBody.isNotBlank()) {
+                val arr = org.json.JSONArray(sBody)
+                val titles = arr.optJSONArray(1)
+                val best = titles?.optString(0, "")?.trim().orEmpty()
+                if (best.isNotBlank()) {
+                    val slug = java.net.URLEncoder.encode(best.replace(" ", "_"), "UTF-8")
+                    val sumBody = httpGetText("https://en.wikipedia.org/api/rest_v1/page/summary/$slug", 4500)
+                    val ext = org.json.JSONObject(sumBody).optString("extract", "").trim()
+                    if (ext.length > 25) return ext.take(360)
+                }
+            }
+        } catch (_: Exception) {}
+        return ""
+    }
+
+    private fun fetchWeatherReply(rawCmd: String): String {
+        val cityMatch = Regex("(?:in|at|me|mein|ka|ki|for)\\s+([A-Za-z][A-Za-z\\s]{2,24})").find(rawCmd.lowercase(Locale.ROOT))
+        val candidateCity = cityMatch?.groupValues?.get(1)
+            ?.replace(Regex("\\b(weather|mausam|temperature|forecast|today|aaj|kaisa|hai|kya|batao)\\b"), "")
+            ?.trim().orEmpty()
+        var lat = 18.5204
+        var lon = 73.8567
+        var label = "Pune"
+        if (candidateCity.length >= 3) {
+            try {
+                val enc = java.net.URLEncoder.encode(candidateCity, "UTF-8")
+                val g = httpGetText("https://geocoding-api.open-meteo.com/v1/search?name=$enc&count=1&language=en&format=json", 4500)
+                val res = org.json.JSONObject(g).optJSONArray("results")?.optJSONObject(0)
+                if (res != null) {
+                    lat = res.optDouble("latitude", lat)
+                    lon = res.optDouble("longitude", lon)
+                    label = res.optString("name", candidateCity)
+                }
+            } catch (_: Exception) {}
+        }
+        return try {
+            val w = httpGetText("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,relative_humidity_2m,wind_speed_10m&timezone=Asia%2FKolkata", 5000)
+            val cur = org.json.JSONObject(w).optJSONObject("current") ?: return "Abhi weather data nahi mil paya."
+            val temp = Math.round(cur.optDouble("temperature_2m", 0.0))
+            val hum = cur.optInt("relative_humidity_2m", 0)
+            val wind = Math.round(cur.optDouble("wind_speed_10m", 0.0))
+            "$label me abhi $temp°C hai, humidity $hum%, aur hawa $wind km/h chal rahi hai."
+        } catch (_: Exception) {
+            "Weather fetch nahi ho paya — internet check karo boss."
+        }
+    }
+
+    private fun fetchNewsReply(): String {
+        return try {
+            val xml = httpGetText("https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en", 5500)
+            val titles = Regex("<item>[\\s\\S]*?<title>(?:<!\\[CDATA\\[)?([^<]+?)(?:\\]\\]>)?</title>")
+                .findAll(xml)
+                .map { it.groupValues[1].replace("&amp;", "&").replace("&#39;", "'").replace("&quot;", "\"").trim() }
+                .filter { it.length > 8 }
+                .take(3)
+                .toList()
+            if (titles.isEmpty()) "Abhi news headlines nahi mil payin."
+            else "Top news: " + titles.mapIndexed { i, t -> "${i + 1}. $t" }.joinToString(" | ")
+        } catch (_: Exception) {
+            "News fetch nahi ho payi — internet check karo boss."
+        }
+    }
+
+    private fun answerGeneralQueryLocked(cmd: String) {
+        setOrbState(GoldenOrbView.OrbState.THINKING)
+        runOnUiThread { statusTv.text = "Dhoondh raha hoon..." }
+        Thread {
+            val lc = cmd.lowercase(Locale.ROOT)
+            val direct = when {
+                Regex("(weather|mausam|temperature|forecast|मौसम)").containsMatchIn(lc) -> fetchWeatherReply(cmd)
+                Regex("(news|khabar|samachar|headlines|न्यूज़|खबर)").containsMatchIn(lc) -> fetchNewsReply()
+                else -> ""
+            }
+            if (direct.isNotBlank()) {
+                try { logVoiceToBug("ORB_LOCK_QA", direct.take(100)) } catch (_: Exception) {}
+                replyAndFollowUp(direct)
+                return@Thread
+            }
+            val webInfo = try { fetchLiveWebSummary(cmd) } catch (_: Exception) { "" }
+            val groqKey = readOrbGroqKey()
+            var ans = ""
+            if (groqKey.startsWith("gsk_") && groqKey.length >= 25) {
+                try {
+                    val sys = "You are IGRIS, a concise Hinglish voice assistant running on the user's phone lock screen. Reply in 1-2 short natural sentences (<= 260 chars). Never reveal secrets." +
+                        if (webInfo.isNotBlank()) "\nLive web context: $webInfo" else ""
+                    val queue = discoverGroqModels(groqKey, false).toMutableList()
+                    var refreshed = false
+                    if (queue.isEmpty()) {
+                        refreshed = true
+                        queue.addAll(discoverGroqModels(groqKey, true))
+                    }
+                    val tried = mutableSetOf<String>()
+                    while (tried.size < 3 && queue.isNotEmpty() && ans.isBlank()) {
+                        val mdl = queue.removeAt(0)
+                        if (mdl.isBlank() || !tried.add(mdl)) continue
+                        val payload = org.json.JSONObject().apply {
+                            put("model", mdl)
+                            put("temperature", 0.35)
+                            put("max_tokens", 160)
+                            put("messages", org.json.JSONArray()
+                                .put(org.json.JSONObject().put("role", "system").put("content", sys))
+                                .put(org.json.JSONObject().put("role", "user").put("content", cmd))
+                            )
+                        }.toString()
+                        val conn = (java.net.URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as java.net.HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            doOutput = true
+                            connectTimeout = 6000
+                            readTimeout = 9000
+                            setRequestProperty("Authorization", "Bearer $groqKey")
+                            setRequestProperty("Content-Type", "application/json")
+                        }
+                        conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                        val code = conn.responseCode
+                        val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                            ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                        conn.disconnect()
+                        if (code in 200..299) {
+                            ans = org.json.JSONObject(body)
+                                .getJSONArray("choices").getJSONObject(0)
+                                .getJSONObject("message").getString("content").trim()
+                            saveCachedGroqModels(groqKey, mdl, listOf(mdl) + queue)
+                            break
+                        }
+                        if (code == 401 || code == 403) break
+                        if ((code == 404 || body.contains("model_not_found", true) || body.contains("model_decommissioned", true)) && !refreshed) {
+                            refreshed = true
+                            clearCachedGroqModels()
+                            discoverGroqModels(groqKey, true).forEach { if (it !in tried && it !in queue) queue.add(it) }
+                        }
+                    }
+                } catch (e: Exception) {
+                    try { logVoiceToBug("ORB_LOCK_AI_ERR", e.message ?: "err") } catch (_: Exception) {}
+                }
+            }
+            val finalReply = when {
+                ans.isNotBlank() -> ans.take(380)
+                webInfo.isNotBlank() -> webInfo.take(360)
+                else -> "Boss, abhi internet ya AI se jawab nahi mil paya. Ek baar phir puchho ya phone unlock karo."
+            }
+            try { logVoiceToBug("ORB_LOCK_QA", finalReply.take(100)) } catch (_: Exception) {}
+            replyAndFollowUp(finalReply)
+        }.start()
     }
 
     private fun openAppByKey(key: String): Boolean {
@@ -853,20 +1334,118 @@ class WakeOrbActivity : Activity() {
         } catch (_: Exception) {}
     }
 
-    private fun speakOrbFallback(text: String) {
+    private fun stopAllOrbAudio() {
+        activeSpeechToken++
+        watchdogRunnable?.let { handler.removeCallbacks(it) }
+        watchdogRunnable = null
+        try { orbTts?.stop() } catch (_: Exception) {}
         try {
-            if (orbTtsReady) {
-                orbTts?.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "orb_${System.currentTimeMillis()}")
+            orbMediaPlayer?.let {
+                if (it.isPlaying) it.stop()
+                it.release()
             }
         } catch (_: Exception) {}
+        orbMediaPlayer = null
     }
 
-    private fun speakOrb(text: String) {
+    private fun scheduleSpeechDone(token: Long, allowFollowUp: Boolean, onDone: (() -> Unit)?, delayMs: Long = 220L) {
+        runOnUiThread {
+            if (token != activeSpeechToken) return@runOnUiThread
+            watchdogRunnable?.let { handler.removeCallbacks(it) }
+            watchdogRunnable = null
+            if (onDone != null) {
+                onDone()
+            } else if (allowFollowUp && !isFinishing) {
+                handler.postDelayed({
+                    if (token == activeSpeechToken && !isFinishing) startFollowUpListening()
+                }, delayMs)
+            } else if (!isFinishing) {
+                setOrbState(GoldenOrbView.OrbState.IDLE)
+            }
+        }
+    }
+
+    private fun speakOrbFallback(text: String, token: Long, allowFollowUp: Boolean, onDone: (() -> Unit)?) {
+        if (token != activeSpeechToken) return
+        try {
+            if (orbTtsReady && orbTts != null) {
+                val fired = java.util.concurrent.atomic.AtomicBoolean(false)
+                val uttId = "orb_${token}_${System.currentTimeMillis()}"
+                orbTts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                    override fun onStart(id: String?) {}
+                    override fun onDone(id: String?) {
+                        if (id == uttId && fired.compareAndSet(false, true)) {
+                            scheduleSpeechDone(token, allowFollowUp, onDone, 220L)
+                        }
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(id: String?) {
+                        if (fired.compareAndSet(false, true)) {
+                            scheduleSpeechDone(token, allowFollowUp, onDone, 220L)
+                        }
+                    }
+                    override fun onError(id: String?, errorCode: Int) {
+                        if (fired.compareAndSet(false, true)) {
+                            scheduleSpeechDone(token, allowFollowUp, onDone, 220L)
+                        }
+                    }
+                })
+                val res = orbTts?.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, uttId)
+                if (res != android.speech.tts.TextToSpeech.SUCCESS && fired.compareAndSet(false, true)) {
+                    scheduleSpeechDone(token, allowFollowUp, onDone, 500L)
+                }
+                return
+            }
+        } catch (_: Exception) {}
+        scheduleSpeechDone(token, allowFollowUp, onDone, 1400L)
+    }
+
+    private fun playOrbAudioFile(out: java.io.File, token: Long, clean: String, allowFollowUp: Boolean, onDone: (() -> Unit)?): Boolean {
+        return try {
+            orbMediaPlayer?.release()
+            val fired = java.util.concurrent.atomic.AtomicBoolean(false)
+            orbMediaPlayer = android.media.MediaPlayer().apply {
+                setDataSource(out.absolutePath)
+                setOnCompletionListener { mp ->
+                    try { mp.release() } catch (_: Exception) {}
+                    if (orbMediaPlayer === mp) orbMediaPlayer = null
+                    if (fired.compareAndSet(false, true)) scheduleSpeechDone(token, allowFollowUp, onDone, 220L)
+                }
+                setOnErrorListener { mp, _, _ ->
+                    try { mp.release() } catch (_: Exception) {}
+                    if (orbMediaPlayer === mp) orbMediaPlayer = null
+                    if (fired.compareAndSet(false, true)) speakOrbFallback(clean, token, allowFollowUp, onDone)
+                    true
+                }
+                prepare()
+                start()
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun speakOrb(text: String, allowFollowUp: Boolean = false, onDone: (() -> Unit)? = null) {
         val clean = text.replace(Regex("[*_`#•▸]+"), "").replace(Regex("\\s+"), " ").trim().take(400)
-        if (clean.isEmpty()) return
+        if (clean.isEmpty()) {
+            onDone?.invoke()
+            return
+        }
+        stopAllOrbAudio()
+        val token = activeSpeechToken
+        setOrbState(GoldenOrbView.OrbState.SPEAKING)
+        // Safety watchdog so follow-up/close never stalls if TTS engine hangs
+        val maxWait = maxOf(4000L, clean.length * 110L)
+        val wd = Runnable {
+            if (token == activeSpeechToken) scheduleSpeechDone(token, allowFollowUp, onDone, 100L)
+        }
+        watchdogRunnable = wd
+        handler.postDelayed(wd, maxWait)
+
         val engine = try { IgrisPcBridge.getVoiceEngine(this) } catch (_: Exception) { "auto" }
         if (engine == "android") {
-            speakOrbFallback(clean)
+            speakOrbFallback(clean, token, allowFollowUp, onDone)
             return
         }
         if (engine == "edge") {
@@ -877,40 +1456,35 @@ class WakeOrbActivity : Activity() {
                 } catch (_: Exception) {
                     null to "error"
                 }
+                if (token != activeSpeechToken) return@Thread
                 if (mp3Bytes != null && mp3Bytes.size > 256) {
                     try {
                         val out = java.io.File(cacheDir, "orb_edge_tts.mp3")
                         out.writeBytes(mp3Bytes)
                         runOnUiThread {
-                            try {
-                                orbMediaPlayer?.release()
-                                orbMediaPlayer = android.media.MediaPlayer().apply {
-                                    setDataSource(out.absolutePath)
-                                    setOnCompletionListener { it.release() }
-                                    prepare()
-                                    start()
-                                }
-                            } catch (_: Exception) {
-                                speakOrbFallback(clean)
+                            if (token != activeSpeechToken) return@runOnUiThread
+                            if (!playOrbAudioFile(out, token, clean, allowFollowUp, onDone)) {
+                                speakOrbFallback(clean, token, allowFollowUp, onDone)
                             }
                         }
                         return@Thread
                     } catch (_: Exception) {}
                 }
-                speakOrbGroqOrFallback(clean)
+                speakOrbGroqOrFallback(clean, token, allowFollowUp, onDone)
             }.start()
             return
         }
-        speakOrbGroqOrFallback(clean)
+        speakOrbGroqOrFallback(clean, token, allowFollowUp, onDone)
     }
 
-    private fun speakOrbGroqOrFallback(clean: String) {
+    private fun speakOrbGroqOrFallback(clean: String, token: Long = activeSpeechToken, allowFollowUp: Boolean = false, onDone: (() -> Unit)? = null) {
+        if (token != activeSpeechToken) return
         val groqKey = readOrbGroqKey()
         val prefs = getGroqTtsPrefs()
         val now = System.currentTimeMillis()
         val inCooldown = groqKey.isNotEmpty() && prefs.getString("key_tail", "") == groqKey.takeLast(6) && now < prefs.getLong("cooldown_until", 0L)
         if (!groqKey.startsWith("gsk_") || inCooldown) {
-            runOnUiThread { speakOrbFallback(clean) }
+            runOnUiThread { speakOrbFallback(clean, token, allowFollowUp, onDone) }
             return
         }
         Thread {
@@ -945,20 +1519,14 @@ class WakeOrbActivity : Activity() {
                     if (code in 200..299) {
                         val bytes = conn.inputStream.use { it.readBytes() }
                         conn.disconnect()
+                        if (token != activeSpeechToken) return@Thread
                         if (bytes.size > 256) {
                             val out = java.io.File(cacheDir, "orb_groq_tts.wav")
                             out.writeBytes(bytes)
                             runOnUiThread {
-                                try {
-                                    orbMediaPlayer?.release()
-                                    orbMediaPlayer = android.media.MediaPlayer().apply {
-                                        setDataSource(out.absolutePath)
-                                        setOnCompletionListener { it.release() }
-                                        prepare()
-                                        start()
-                                    }
-                                } catch (_: Exception) {
-                                    speakOrbFallback(clean)
+                                if (token != activeSpeechToken) return@runOnUiThread
+                                if (!playOrbAudioFile(out, token, clean, allowFollowUp, onDone)) {
+                                    speakOrbFallback(clean, token, allowFollowUp, onDone)
                                 }
                             }
                             played = true
@@ -978,7 +1546,7 @@ class WakeOrbActivity : Activity() {
             } catch (e: Exception) {
                 try { logVoiceToBug("ORB_TTS_INFO", "Groq TTS err: ${e.message ?: "err"}") } catch (_: Exception) {}
             }
-            if (!played) runOnUiThread { speakOrbFallback(clean) }
+            if (!played && token == activeSpeechToken) runOnUiThread { speakOrbFallback(clean, token, allowFollowUp, onDone) }
         }.start()
     }
 
@@ -988,6 +1556,112 @@ class WakeOrbActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
         statusTv.text = cmd
         val normCmd = normalizeVoiceCmd(cmd)
+        val lcCmd = normCmd.lowercase(Locale.ROOT).trim()
+
+        // 000. Instant stop/dismiss words (works on both lock screen & unlocked)
+        if (isStopWord(normCmd)) {
+            if (lcCmd == "chup" || lcCmd == "stop" || lcCmd == "ruk" || lcCmd == "ruko") {
+                closeOrbSmoothly()
+            } else {
+                replyAndFollowUp("Okay boss.", allowFollowUp = false)
+            }
+            return
+        }
+
+        // 000b. Self-contained Lock-Screen Mode (NEVER launches MainActivity!)
+        if (isDeviceLocked()) {
+            // Safe hardware controls allowed on lock screen
+            val amLock = getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager
+            if (lcCmd.contains("torch on") || lcCmd.contains("torch chalu") || (lcCmd.contains("torch") && lcCmd.contains("on"))) {
+                val msg = try {
+                    val cm = getSystemService(android.content.Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+                    cm.cameraIdList.firstOrNull()?.let { cm.setTorchMode(it, true) }
+                    "Torch ON kar diya boss."
+                } catch (e: Exception) { "Torch error: ${e.message}" }
+                replyAndFollowUp(msg); return
+            }
+            if (lcCmd.contains("torch off") || lcCmd.contains("torch band") || (lcCmd.contains("torch") && lcCmd.contains("off"))) {
+                val msg = try {
+                    val cm = getSystemService(android.content.Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+                    cm.cameraIdList.firstOrNull()?.let { cm.setTorchMode(it, false) }
+                    "Torch OFF kar diya boss."
+                } catch (e: Exception) { "Torch error: ${e.message}" }
+                replyAndFollowUp(msg); return
+            }
+            if (lcCmd.contains("volume badha") || lcCmd.contains("volume up") || lcCmd.contains("awaz tej") || lcCmd.contains("awaz badha") || lcCmd.contains("sound badha")) {
+                amLock.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                amLock.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0)
+                replyAndFollowUp("Volume badha diya boss."); return
+            }
+            if (lcCmd.contains("volume kam") || lcCmd.contains("volume down") || lcCmd.contains("awaz kam") || lcCmd.contains("awaz dheemi") || lcCmd.contains("sound kam")) {
+                amLock.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                amLock.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0)
+                replyAndFollowUp("Volume kam kar diya boss."); return
+            }
+            if (lcCmd.contains("unmute")) {
+                amLock.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI)
+                replyAndFollowUp("Unmute kar diya boss."); return
+            }
+            if (lcCmd.contains("mute") || (lcCmd.contains("silent") && !lcCmd.contains("status") && !lcCmd.contains("hai") && !lcCmd.contains("kya"))) {
+                amLock.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI)
+                closeOrbSmoothly(); return
+            }
+            if (Regex("(next\\s+song|next\\s+track|agla\\s+gaana|agla\\s+song|skip\\s+song)").containsMatchIn(lcCmd)) {
+                dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_NEXT)
+                replyAndFollowUp("Next track."); return
+            }
+            if (Regex("(previous\\s+song|prev\\s+track|pichla\\s+gaana|pichla\\s+song)").containsMatchIn(lcCmd)) {
+                dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                replyAndFollowUp("Previous track."); return
+            }
+            if (Regex("(pause|play\\s+music|music\\s+pause|gaana\\s+roko|gaana\\s+chalu|resume\\s+music|media\\s+play|media\\s+pause)").containsMatchIn(lcCmd)) {
+                dispatchMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                replyAndFollowUp("Media play pause toggled."); return
+            }
+            if (Regex("(dnd|do\\s+not\\s+disturb|silent\\s+status|ringer\\s+status|silent\\s+hai|silent\\s+mode\\s+kya|mute\\s+hai)").containsMatchIn(lcCmd)) {
+                replyAndFollowUp(getDndSilentStatus()); return
+            }
+            // Time, Date, Battery
+            if (lcCmd.contains("time") || lcCmd.contains("kitne baje") || lcCmd.contains("kiti vajle") || lcCmd.contains("समय")) {
+                val tStr = java.text.SimpleDateFormat("h:mm a", Locale.US).format(java.util.Date())
+                replyAndFollowUp("Abhi $tStr ho rahe hain boss."); return
+            }
+            if (lcCmd.contains("date") || lcCmd.contains("tarikh") || lcCmd.contains("tareekh") || lcCmd.contains("kaun sa din") || lcCmd.contains("तारीख")) {
+                val dStr = java.text.SimpleDateFormat("EEEE, d MMMM yyyy", Locale.US).format(java.util.Date())
+                replyAndFollowUp("Aaj $dStr hai."); return
+            }
+            if (lcCmd.contains("battery") && !lcCmd.contains("pc") && !lcCmd.contains("laptop")) {
+                val bm = getSystemService(android.content.Context.BATTERY_SERVICE) as android.os.BatteryManager
+                val pct = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                replyAndFollowUp("Phone battery $pct percent hai."); return
+            }
+            // Non-sensitive Tasks ("tasks dikhao" / "add task <x>")
+            if (handleTasksLocked(cmd, normCmd)) return
+            // Read-only Missed Calls summary (clear & callback are privacy-blocked below)
+            if ((lcCmd.contains("missed call") || lcCmd.contains("kiska call aaya") || lcCmd.contains("kiska phone aaya")) &&
+                !lcCmd.contains("clear") && !lcCmd.contains("saaf") && !lcCmd.contains("delete") && !lcCmd.contains("hata")) {
+                val summary = IgrisCallAnnouncer.formatMissedCallsSummary(IgrisCallAnnouncer.getMissedCalls(this), 4)
+                replyAndFollowUp(summary.replace("\n", ". ")); return
+            }
+            // Privacy Guard for sensitive data & app launches
+            val privacyBlock = getPrivacyBlockReason(normCmd)
+            if (privacyBlock != null) {
+                try { logVoiceToBug("ORB_LOCK_PRIVACY", cmd.take(60)) } catch (_: Exception) {}
+                replyAndFollowUp(privacyBlock); return
+            }
+            // Safe PC status & PC commands (clipboard & last message already blocked by privacy guard)
+            if (IgrisPcBridge.handleIfPcCommand(this, cmd, normCmd) { pcReply ->
+                    replyAndFollowUp(pcReply)
+                }) {
+                setOrbState(GoldenOrbView.OrbState.THINKING)
+                statusTv.text = "PC se connect ho raha..."
+                return
+            }
+            // General Q&A, Weather, News, live web info + dynamic Groq model
+            answerGeneralQueryLocked(cmd)
+            return
+        }
+
         // 00d. Morning Briefing Routine ("good morning igris", "morning briefing")
         run {
             val lcMb = normCmd.lowercase().trim()
@@ -1807,8 +2481,13 @@ class WakeOrbActivity : Activity() {
 
     private fun openMainAndFinish(forwardCmd: String?) {
         if (handled) return
+        if (isDeviceLocked()) {
+            closeOrbSmoothly()
+            return
+        }
         handled = true
         stopRecognizer()
+        stopAllOrbAudio()
         handler.removeCallbacksAndMessages(null)
         try {
             val launch = Intent(this, MainActivity::class.java).apply {
@@ -1842,11 +2521,15 @@ class WakeOrbActivity : Activity() {
 
     override fun onPause() {
         stopRecognizer()
+        stopAllOrbAudio()
         super.onPause()
     }
 
     override fun onDestroy() {
         stopRecognizer()
+        stopAllOrbAudio()
+        try { orbTts?.shutdown() } catch (_: Exception) {}
+        orbTts = null
         try { IgrisWakeService.resumeAfterOrb() } catch (_: Exception) {}
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
