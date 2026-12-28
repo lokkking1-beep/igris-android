@@ -1,14 +1,24 @@
 package com.igris.assistant
 
+import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.DatagramPacket
@@ -20,6 +30,7 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
 import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -294,6 +305,194 @@ object IgrisPcBridge {
         }
     }
 
+    private fun setPhoneVolumePct(ctx: Context, pct: Int) {
+        try {
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val target = ((max * pct.coerceIn(0, 100)) / 100).coerceIn(0, max)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+        } catch (_: Exception) {}
+    }
+
+    private fun setPhoneBrightnessPct(ctx: Context, pct: Int) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.System.canWrite(ctx)) return
+            val val255 = ((255 * pct.coerceIn(5, 100)) / 100).coerceIn(10, 255)
+            Settings.System.putInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+            Settings.System.putInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS, val255)
+        } catch (_: Exception) {}
+    }
+
+    private fun enablePhoneDndOrSilent(ctx: Context) {
+        try {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && nm.isNotificationPolicyAccessGranted) {
+                nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+                return
+            }
+        } catch (_: Exception) {}
+        try {
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+        } catch (_: Exception) {}
+    }
+
+    private fun applyPhoneMacro(ctx: Context, mode: String): String {
+        return when (mode) {
+            "coding" -> {
+                enablePhoneDndOrSilent(ctx)
+                "Phone Coding Mode (DND/Vibrate)"
+            }
+            "gaming" -> {
+                enablePhoneDndOrSilent(ctx)
+                setPhoneBrightnessPct(ctx, 100)
+                setPhoneVolumePct(ctx, 90)
+                "Phone Gaming Mode (DND, Bright 100%, Vol 90%)"
+            }
+            "night chill" -> {
+                enablePhoneDndOrSilent(ctx)
+                setPhoneBrightnessPct(ctx, 20)
+                setPhoneVolumePct(ctx, 45)
+                "Phone Night Chill (DND, Bright 20%, Vol 45%)"
+            }
+            else -> "Phone ready"
+        }
+    }
+
+    fun uploadFileUriToPc(ctx: Context, uri: Uri, onReply: (String) -> Unit) {
+        Thread {
+            val maxBytes = 50L * 1024L * 1024L
+            var displayName = "beam_${System.currentTimeMillis()}.bin"
+            try {
+                ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cur ->
+                    if (cur.moveToFirst()) {
+                        val idx = cur.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) cur.getString(idx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                    }
+                }
+            } catch (_: Exception) {}
+
+            val bytes = try {
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(16384)
+                var total = 0L
+                ctx.contentResolver.openInputStream(uri)?.use { inp ->
+                    while (true) {
+                        val n = inp.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxBytes) {
+                            playAckChirp(false)
+                            onReply("File 50 MB limit se badi hai.")
+                            return@Thread
+                        }
+                        out.write(buf, 0, n)
+                    }
+                } ?: run {
+                    playAckChirp(false)
+                    onReply("File read nahi ho saki.")
+                    return@Thread
+                }
+                out.toByteArray()
+            } catch (e: Exception) {
+                playAckChirp(false)
+                onReply("File error: ${e.message ?: "read failed"}")
+                return@Thread
+            }
+
+            if (bytes.isEmpty()) {
+                playAckChirp(false)
+                onReply("Selected file khaali hai.")
+                return@Thread
+            }
+
+            val encName = URLEncoder.encode(displayName, "UTF-8")
+            val res = runWithAutoDiscovery(ctx) { host ->
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = (URL("http://$host:$PORT/beam/upload?name=$encName").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 4000
+                        readTimeout = 30000
+                        doOutput = true
+                        setFixedLengthStreamingMode(bytes.size)
+                        setRequestProperty("Content-Type", "application/octet-stream")
+                        setRequestProperty("X-Filename", displayName)
+                    }
+                    conn.outputStream.use { it.write(bytes) }
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    val body = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() } ?: "{}"
+                    val obj = try { JSONObject(body) } catch (_: Exception) { JSONObject() }
+                    Pair(code in 200..299, obj)
+                } catch (e: Exception) {
+                    Pair(false, JSONObject().put("error", e.message ?: "upload failed"))
+                } finally {
+                    try { conn?.disconnect() } catch (_: Exception) {}
+                }
+            }
+            val ok = res.first && (res.second?.optBoolean("ok", false) == true)
+            playAckChirp(ok)
+            val reply = if (res.first) {
+                res.second?.optString("reply")?.ifBlank { res.second?.optString("error", "Upload failed") } ?: "File bhej di!"
+            } else {
+                "Boss, PC connect nahi hua. Same Wi-Fi check karo."
+            }
+            onReply(reply)
+        }.start()
+    }
+
+    private fun fetchAndOpenLatestScreenshot(ctx: Context): String {
+        val outDir = File(ctx.cacheDir, "screenshots").apply { mkdirs() }
+        val outFile = File(outDir, "latest_pc.png")
+        val res = runWithAutoDiscovery(ctx) { host ->
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL("http://$host:$PORT/beam/latest_screenshot").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 3000
+                    readTimeout = 10000
+                }
+                val code = conn.responseCode
+                if (code in 200..299) {
+                    conn.inputStream.use { inp ->
+                        FileOutputStream(outFile).use { out -> inp.copyTo(out) }
+                    }
+                    Pair(true, JSONObject().put("ok", true))
+                } else {
+                    val body = conn.errorStream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() } ?: "{}"
+                    val obj = try { JSONObject(body) } catch (_: Exception) { JSONObject() }
+                    Pair(true, obj.put("ok", false))
+                }
+            } catch (e: Exception) {
+                Pair(false, JSONObject().put("error", e.message ?: "unreachable"))
+            } finally {
+                try { conn?.disconnect() } catch (_: Exception) {}
+            }
+        }
+        if (!res.first) {
+            playAckChirp(false)
+            return "Boss, PC connect nahi hua. Same Wi-Fi check karo."
+        }
+        if (res.second?.optBoolean("ok", false) != true || !outFile.exists() || outFile.length() == 0L) {
+            playAckChirp(false)
+            return res.second?.optString("reply")?.ifBlank { "PC par abhi koi screenshot nahi mila." } ?: "PC par abhi koi screenshot nahi mila."
+        }
+        return try {
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", outFile)
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "image/png")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(viewIntent)
+            playAckChirp(true)
+            "Latest PC screenshot phone par khol diya."
+        } catch (e: Exception) {
+            playAckChirp(false)
+            "Screenshot viewer error: ${e.message ?: "failed"}"
+        }
+    }
+
     fun handleIfPcCommand(
         ctx: Context,
         rawCmd: String,
@@ -307,6 +506,39 @@ object IgrisPcBridge {
             setIp(ctx, newIp)
             playAckChirp(true)
             onReply("Done boss, PC IP saved.")
+            return true
+        }
+
+        // Cross-device macro modes ("coding mode", "gaming mode", "night chill")
+        val macroMode = when {
+            lc.contains("coding mode") -> "coding"
+            lc.contains("gaming mode") -> "gaming"
+            lc.contains("night chill") -> "night chill"
+            else -> null
+        }
+        if (macroMode != null) {
+            val phoneNote = applyPhoneMacro(ctx, macroMode)
+            Thread {
+                val payload = JSONObject().put("mode", macroMode)
+                val res = runWithAutoDiscovery(ctx) { host -> httpJson(host, "POST", "/macro", payload) }
+                playAckChirp(true)
+                val pcNote = if (res.first) {
+                    res.second?.optString("reply", "PC synced") ?: "PC synced"
+                } else {
+                    "PC offline — skipped"
+                }
+                onReply("$phoneNote | $pcNote")
+            }.start()
+            return true
+        }
+
+        // Fetch & show latest PC screenshot on phone ("pc screenshot phone pe dikhao")
+        val wantsShowShot = Regex("(pc\\s+screenshot\\s+(?:phone|mobile)|pc\\s+ka\\s+screenshot\\s+dikhao|show\\s+pc\\s+screenshot|screenshot\\s+phone\\s+pe\\s+dikhao)").containsMatchIn(lc)
+        if (wantsShowShot) {
+            Thread {
+                val reply = fetchAndOpenLatestScreenshot(ctx)
+                onReply(reply)
+            }.start()
             return true
         }
 

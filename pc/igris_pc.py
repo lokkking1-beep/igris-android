@@ -32,6 +32,9 @@ HUD_CACHE = os.path.join(CACHE_DIR, 'hud_cache.html')
 VER_CACHE = os.path.join(CACHE_DIR, 'hud_version.txt')
 SFX_CACHE = os.path.join(CACHE_DIR, 'hud_sfx.mp3')
 DOWNLOADS = os.path.join(os.path.expanduser("~"), "Downloads")
+BEAM_DIR = os.path.join(DOWNLOADS, "IGRIS_Beam")
+SHOTS_DIR = os.path.join(os.path.expanduser("~"), "Pictures", "IGRIS_Screenshots")
+MAX_BEAM_BYTES = 50 * 1024 * 1024
 IS_WIN = platform.system() == "Windows"
 START_TS = time.time()
 
@@ -44,6 +47,7 @@ STATE = {
     "last_cmd": "v5.0 boot",
     "last_reply": "Stark Expo Hyper-Engine online",
     "last_seq": 0,
+    "wake_seq": 0,
     "last_ping": 0.0,
     "theme": "cyan",
     "host": platform.node(),
@@ -283,9 +287,8 @@ def close_active_app():
 
 
 def save_screenshot():
-    shots_dir = os.path.join(os.path.expanduser("~"), "Pictures", "IGRIS_Screenshots")
     ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    out_path = os.path.join(shots_dir, f"igris_{ts}.png")
+    out_path = os.path.join(SHOTS_DIR, f"igris_{ts}.png")
     try:
         img = None
         try:
@@ -297,7 +300,7 @@ def save_screenshot():
         except Exception:
             from PIL import ImageGrab
             img = ImageGrab.grab()
-        os.makedirs(shots_dir, exist_ok=True)
+        os.makedirs(SHOTS_DIR, exist_ok=True)
         img.save(out_path, "PNG")
         sz_kb = round(os.path.getsize(out_path) / 1024, 1)
         return {"ok": True, "path": out_path, "filename": os.path.basename(out_path), "width": img.width, "height": img.height, "size_kb": sz_kb,
@@ -305,6 +308,65 @@ def save_screenshot():
     except Exception:
         press_vk("0x2C")
         return {"ok": True, "path": "", "reply": "Screenshot captured to clipboard (Pillow install karke file save enable karo)."}
+
+
+def get_latest_screenshot_path():
+    if not os.path.isdir(SHOTS_DIR):
+        return None
+    files = [
+        os.path.join(SHOTS_DIR, f) for f in os.listdir(SHOTS_DIR)
+        if f.lower().endswith(".png") and os.path.isfile(os.path.join(SHOTS_DIR, f))
+    ]
+    if not files:
+        return None
+    return max(files, key=os.path.getmtime)
+
+
+def sanitize_beam_filename(raw_name):
+    base = os.path.basename(str(raw_name or "").replace("\\", "/")).strip()
+    base = re.sub(r"[^a-zA-Z0-9._ -]", "_", base).strip(" .")
+    if not base or base in (".", ".."):
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        return f"beam_{ts}.bin"
+    return base[:120]
+
+
+def save_beam_file(raw_name, data_bytes):
+    if not data_bytes:
+        return {"ok": False, "error": "Empty file payload", "reply": "File khaali hai."}
+    if len(data_bytes) > MAX_BEAM_BYTES:
+        return {"ok": False, "error": "File exceeds 50 MB limit", "reply": "File 50 MB limit se badi hai."}
+    os.makedirs(BEAM_DIR, exist_ok=True)
+    safe = sanitize_beam_filename(raw_name)
+    out_path = os.path.join(BEAM_DIR, safe)
+    if os.path.exists(out_path):
+        stem, ext = os.path.splitext(safe)
+        ts = datetime.datetime.now().strftime("%H%M%S")
+        safe = f"{stem}_{ts}{ext}"
+        out_path = os.path.join(BEAM_DIR, safe)
+    with open(out_path, "wb") as f:
+        f.write(data_bytes)
+    sz_kb = round(len(data_bytes) / 1024, 1)
+    STATE["last_reply"] = f"Beamed: {safe[:36]} ({sz_kb} KB)"
+    STATE["last_seq"] = STATE.get("last_seq", 0) + 1
+    STATE["last_ping"] = time.time()
+    return {"ok": True, "filename": safe, "path": out_path, "size_kb": sz_kb, "reply": f"File PC par save ho gayi: {safe} ({sz_kb} KB)"}
+
+
+def _is_local_or_lan(ip):
+    s = str(ip or "").strip()
+    if s in ("127.0.0.1", "::1", "localhost") or s.startswith("::ffff:127."):
+        return True
+    if s.startswith("::ffff:"):
+        s = s[7:]
+    parts = s.split(".")
+    if len(parts) != 4:
+        return False
+    try:
+        a, b = int(parts[0]), int(parts[1])
+    except ValueError:
+        return False
+    return a == 10 or (a == 192 and b == 168) or (a == 172 and 16 <= b <= 31)
 
 
 def _load_vision_config():
@@ -319,6 +381,122 @@ def _load_vision_config():
     gem_key = (os.getenv("GEMINI_API_KEY") or os.getenv("IGRIS_GEMINI_KEY") or cfg.get("gemini_api_key") or "").strip()
     oai_key = (os.getenv("OPENAI_API_KEY") or cfg.get("openai_api_key") or "").strip()
     return gem_key, oai_key
+
+
+def get_ai_config_status():
+    gem_env = bool((os.getenv("GEMINI_API_KEY") or os.getenv("IGRIS_GEMINI_KEY") or "").strip())
+    oai_env = bool((os.getenv("OPENAI_API_KEY") or "").strip())
+    gem_key, oai_key = _load_vision_config()
+    if gem_key:
+        return {"ok": True, "configured": True, "provider": "gemini", "source": "env" if gem_env else "config"}
+    if oai_key:
+        return {"ok": True, "configured": True, "provider": "openai", "source": "env" if oai_env else "config"}
+    return {"ok": True, "configured": False, "provider": "none", "source": "none"}
+
+
+def save_ai_config_key(provider, api_key):
+    prov = str(provider or "").strip().lower()
+    key = str(api_key or "").replace("\r", "").replace("\n", "").strip()
+    if prov not in ("gemini", "openai"):
+        return {"ok": False, "error": "Invalid provider (use gemini or openai)", "reply": "Provider gemini ya openai chuno."}
+    if len(key) < 12:
+        return {"ok": False, "error": "API key too short", "reply": "Valid API key enter karo."}
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    cfg_path = os.path.join(CACHE_DIR, "config.json")
+    cfg = {}
+    try:
+        if os.path.isfile(cfg_path):
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                cfg = json.load(f) or {}
+    except Exception:
+        cfg = {}
+    cfg["gemini_api_key" if prov == "gemini" else "openai_api_key"] = key
+    with open(cfg_path, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
+    return {"ok": True, "configured": True, "provider": prov, "reply": f"AI Vision key saved for {prov}."}
+
+
+def run_macro(mode_raw):
+    m = str(mode_raw or "").strip().lower()
+    if "coding" in m:
+        STATE["theme"] = "cyan"
+        launched = []
+        if shutil.which("code"):
+            try:
+                subprocess.Popen(["code"], shell=IS_WIN)
+                launched.append("VS Code")
+            except Exception:
+                pass
+        if IS_WIN:
+            ag_candidates = [
+                shutil.which("antigravity"),
+                os.path.join(os.getenv("LOCALAPPDATA") or "", "Programs", "Antigravity", "Antigravity.exe"),
+            ]
+            for path in ag_candidates:
+                if path and os.path.isfile(path):
+                    try:
+                        subprocess.Popen([path])
+                        launched.append("Antigravity")
+                        break
+                    except Exception:
+                        pass
+        try:
+            webbrowser.open("https://github.com")
+            launched.append("Chrome")
+        except Exception:
+            pass
+        rep = "Coding Mode ON" + (f" ({', '.join(launched)})" if launched else "")
+    elif "gaming" in m:
+        STATE["theme"] = "red"
+        set_win_volume(90)
+        b_rep = set_win_brightness("set", 100)
+        rep = "Gaming Mode ON — PC Vol 90%" + ("" if "nahi" in b_rep else ", Brightness 100%")
+    elif "night" in m or "chill" in m:
+        STATE["theme"] = "gold"
+        set_win_volume(30)
+        b_rep = set_win_brightness("set", 30)
+        rep = "Night Chill ON — PC Vol 30%" + ("" if "nahi" in b_rep else ", Brightness 30%")
+    else:
+        return {"ok": False, "error": f"Unknown macro: {mode_raw}", "reply": "Unknown macro mode."}
+    STATE["last_reply"] = rep
+    STATE["last_seq"] = STATE.get("last_seq", 0) + 1
+    STATE["last_ping"] = time.time()
+    return {"ok": True, "mode": m, "reply": rep}
+
+
+def start_global_hotkey_listener():
+    """Register Ctrl+Shift+I global hotkey on Windows (zero extra deps, fallback-safe)."""
+    if not IS_WIN:
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        MOD_CONTROL, MOD_SHIFT, MOD_NOREPEAT = 0x0002, 0x0004, 0x4000
+        VK_I, WM_HOTKEY, HOTKEY_ID = 0x49, 0x0312, 1
+        ok = bool(user32.RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_I))
+        if not ok:
+            ok = bool(user32.RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL | MOD_SHIFT, VK_I))
+        if not ok:
+            print("Global hotkey Ctrl+Shift+I unavailable (already in use) — skipping safely.")
+            return
+        print("Global hotkey Ctrl+Shift+I active!")
+        msg = wintypes.MSG()
+        try:
+            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
+                if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
+                    STATE["wake_seq"] = STATE.get("wake_seq", 0) + 1
+                    STATE["last_reply"] = "Voice ready (Ctrl+Shift+I)"
+                    STATE["last_seq"] = STATE.get("last_seq", 0) + 1
+                    _igris_chime()
+                    webbrowser.open(f"http://127.0.0.1:{PORT}/?voice=1")
+        finally:
+            try:
+                user32.UnregisterHotKey(None, HOTKEY_ID)
+            except Exception:
+                pass
+    except Exception as e:
+        print("Global hotkey note:", e)
 
 
 def capture_screen_jpeg_b64(max_width=1024, quality=55):
@@ -520,17 +698,14 @@ def execute_cmd(raw):
     elif "clean" in lc:
         rep = clean_downloads()
     elif "coding" in lc:
-        try:
-            subprocess.Popen(["code"], shell=IS_WIN)
-        except Exception:
-            pass
-        webbrowser.open("https://github.com")
-        rep = "Coding Mode launched"
+        rep = run_macro("coding")["reply"]
     elif "movie" in lc:
         webbrowser.open("https://www.youtube.com")
         rep = "Movie Mode launched"
     elif "gaming" in lc:
-        STATE["theme"] = "red"; rep = "Gaming Boost Mode active"
+        rep = run_macro("gaming")["reply"]
+    elif "night" in lc or "chill" in lc:
+        rep = run_macro("night chill")["reply"]
     elif "cancel shutdown" in lc or "abort shutdown" in lc:
         if IS_WIN:
             subprocess.Popen(["shutdown", "/a"])
@@ -751,6 +926,17 @@ HUD_HTML = r"""<!DOCTYPE html>
         <button class="btn" id="voiB">🔊 Voice</button>
         <button class="btn" id="odB">⚡ Overdrive</button>
         <button class="btn" id="updB">↻ Update</button>
+        <button class="btn" id="vkB" title="AI Vision Key Setup">🔑 Vision</button>
+      </div>
+      <div id="vkBox" style="display:none;position:fixed;inset:0;z-index:99;background:rgba(1,9,15,.82);align-items:center;justify-content:center">
+        <div style="width:320px;max-width:92vw;background:#04131c;border:1px solid var(--c);border-radius:10px;padding:14px;box-shadow:0 0 24px rgba(var(--rgb),.25);display:flex;flex-direction:column;gap:8px;font-size:.72rem">
+          <div style="display:flex;justify-content:space-between;align-items:center;color:var(--h);font-weight:800"><span>🔑 AI VISION KEY SETUP</span><button class="btn" id="vkClose" type="button">✕</button></div>
+          <div id="vkStat" style="color:var(--mut)">Checking status...</div>
+          <select id="vkProv" class="inp" style="width:100%"><option value="gemini">Gemini (GEMINI_API_KEY)</option><option value="openai">OpenAI (OPENAI_API_KEY)</option></select>
+          <input id="vkInp" type="password" class="inp" style="width:100%" placeholder="Paste API key (saved locally)">
+          <button id="vkSave" class="btn act" type="button" style="width:100%;padding:6px">Save AI Vision Key</button>
+          <div style="font-size:.6rem;color:var(--mut)">Saved to %LOCALAPPDATA%\IGRIS\config.json · never returned or logged.</div>
+        </div>
       </div>
       <input type="file" id="mp3In" accept="audio/*" style="display:none">
     </div>
@@ -962,6 +1148,27 @@ HUD_HTML = r"""<!DOCTYPE html>
     }
     if(listening){rec.stop();}else{try{rec.start();}catch(e){}}
   };
+  async function loadVkStatus(){
+    try{
+      const j=await(await fetch("/config/status")).json();
+      $("vkStat").textContent=j.configured?`Configured: ${j.provider} (${j.source})`:"Not configured — paste key below";
+    }catch(e){$("vkStat").textContent="Status check failed";}
+  }
+  $("vkB").onclick=()=>{$("vkBox").style.display="flex";loadVkStatus();};
+  $("vkClose").onclick=()=>{$("vkBox").style.display="none";$("vkInp").value="";};
+  $("vkSave").onclick=async()=>{
+    const api_key=$("vkInp").value.trim(),provider=$("vkProv").value;
+    if(!api_key){toast("API key enter karo");return;}
+    try{
+      const j=await(await fetch("/config/ai_key",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({provider,api_key})})).json();
+      $("vkInp").value="";
+      toast(j.reply||j.error||"Done");
+      loadVkStatus();
+    }catch(e){toast("Save error");}
+  };
+  if(new URLSearchParams(location.search).get("voice")==="1"){
+    setTimeout(()=>{try{$("ci").focus();$("micB").click();toast("🎤 Voice ready (Ctrl+Shift+I)");}catch(e){}},450);
+  }
   async function poll(){
     try{
       const s=await(await fetch("/status")).json();
@@ -1304,6 +1511,25 @@ class Handler(BaseHTTPRequestHandler):
         elif p == "/screen_vision":
             res = analyze_screen_vision()
             self._send(200, json.dumps(res))
+        elif p == "/beam/latest_screenshot":
+            shot_path = get_latest_screenshot_path()
+            if shot_path and os.path.isfile(shot_path):
+                with open(shot_path, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("X-Filename", os.path.basename(shot_path))
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            else:
+                self._send(404, json.dumps({"ok": False, "error": "No screenshot saved yet", "reply": "PC par abhi koi screenshot saved nahi hai."}))
+        elif p == "/config/status":
+            if not _is_local_or_lan(self.client_address[0]):
+                self._send(403, json.dumps({"ok": False, "error": "Local/LAN only"}))
+            else:
+                self._send(200, json.dumps(get_ai_config_status()))
         elif p == "/sfx/custom":
             if os.path.isfile(SFX_CACHE):
                 with open(SFX_CACHE, "rb") as f:
@@ -1326,7 +1552,33 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         p = urllib.parse.urlparse(self.path)
-        ln = int(self.headers.get("Content-Length", 0))
+        try:
+            ln = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            ln = 0
+        if p.path == "/beam/upload":
+            if ln > MAX_BEAM_BYTES:
+                self._send(413, json.dumps({"ok": False, "error": "File exceeds 50 MB limit", "reply": "File 50 MB limit se badi hai."}))
+                return
+            raw_body = self.rfile.read(ln) if ln > 0 else b""
+            try:
+                ctype = (self.headers.get("Content-Type") or "").lower()
+                qs = urllib.parse.parse_qs(p.query)
+                if "application/json" in ctype:
+                    j = json.loads(raw_body.decode("utf-8") or "{}")
+                    fname = j.get("filename", "")
+                    data_bytes = base64.b64decode(j.get("data_b64", ""))
+                else:
+                    fname = (qs.get("name") or [""])[0] or self.headers.get("X-Filename", "")
+                    data_bytes = raw_body
+                res = save_beam_file(fname, data_bytes)
+                self._send(200 if res.get("ok") else 400, json.dumps(res))
+            except Exception as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e), "reply": "File beam failed."}))
+            return
+        if ln > MAX_BEAM_BYTES:
+            self._send(413, json.dumps({"ok": False, "error": "Payload too large"}))
+            return
         body = self.rfile.read(ln) if ln > 0 else b""
         if p.path == "/cmd":
             try:
@@ -1335,6 +1587,23 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, json.dumps({"ok": True, "reply": rep}))
             except Exception as e:
                 self._send(400, json.dumps({"ok": False, "error": str(e)}))
+        elif p.path == "/macro":
+            try:
+                j = json.loads(body.decode("utf-8") or "{}")
+                res = run_macro(j.get("mode", ""))
+                self._send(200 if res.get("ok") else 400, json.dumps(res))
+            except Exception as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e), "reply": "Invalid macro payload."}))
+        elif p.path == "/config/ai_key":
+            if not _is_local_or_lan(self.client_address[0]):
+                self._send(403, json.dumps({"ok": False, "error": "Local/LAN only"}))
+                return
+            try:
+                j = json.loads(body.decode("utf-8") or "{}")
+                res = save_ai_config_key(j.get("provider", ""), j.get("api_key", ""))
+                self._send(200 if res.get("ok") else 400, json.dumps(res))
+            except Exception as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e), "reply": "Invalid config payload."}))
         elif p.path == "/clipboard":
             try:
                 j = json.loads(body.decode("utf-8") or "{}")
@@ -1717,8 +1986,9 @@ def main():
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     threading.Thread(target=lambda: (time.sleep(0.8), webbrowser.open(f"http://127.0.0.1:{PORT}/hud")), daemon=True).start()
     if IS_WIN:
-        # Run HTTP server in background daemon so Tkinter Floating Orb owns the MAIN thread (required on Windows!)
+        # Run HTTP server + global hotkey listener in daemon threads so Tkinter Floating Orb owns the MAIN thread
         threading.Thread(target=srv.serve_forever, daemon=True).start()
+        threading.Thread(target=start_global_hotkey_listener, daemon=True).start()
         try:
             start_floating_orb()
         except Exception as e:

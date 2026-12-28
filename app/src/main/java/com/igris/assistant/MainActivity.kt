@@ -546,6 +546,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 sendJs("window.onNativeVoiceResult && window.onNativeVoiceResult($safe);")
             }
         }
+        if (requestCode == 709 && resultCode == RESULT_OK && data?.data != null) {
+            val uri = data.data!!
+            Toast.makeText(this, "PC par file bhej raha hoon...", Toast.LENGTH_SHORT).show()
+            IgrisPcBridge.uploadFileUriToPc(this, uri) { reply ->
+                runOnUiThread {
+                    Toast.makeText(this, reply, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         if (wakeLoopActive) scheduleWakeRestart(450L)
     }
 
@@ -1935,6 +1944,22 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 ctx.getSharedPreferences("igris_state", Context.MODE_PRIVATE)
                     .edit().putInt("pending_tasks", count.coerceAtLeast(0)).apply()
             } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
+        fun pickFileToBeamToPc() {
+            act.runOnUiThread {
+                try {
+                    val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                    @Suppress("DEPRECATION")
+                    act.startActivityForResult(i, 709)
+                } catch (e: Exception) {
+                    Toast.makeText(act, "File picker error: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
 
     }
