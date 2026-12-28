@@ -196,4 +196,45 @@ class IgrisAccessibilityService : AccessibilityService() {
         return box.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
+    /**
+     * Captures a fresh screenshot on Android 11+ (API 30+) without MediaProjection prompts.
+     * Callback is invoked on the main executor with a software ARGB_8888 Bitmap or null on failure.
+     */
+    fun captureScreenBitmap(onResult: (android.graphics.Bitmap?) -> Unit) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+            onResult(null)
+            return
+        }
+        try {
+            takeScreenshot(
+                android.view.Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        var hw: android.graphics.Bitmap? = null
+                        val out: android.graphics.Bitmap? = try {
+                            val hb = screenshot.hardwareBuffer
+                            val cs = screenshot.colorSpace
+                            hw = android.graphics.Bitmap.wrapHardwareBuffer(hb, cs)
+                            val copy = hw?.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                            hb.close()
+                            copy
+                        } catch (_: Exception) {
+                            null
+                        } finally {
+                            try { hw?.recycle() } catch (_: Exception) {}
+                        }
+                        onResult(out)
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        onResult(null)
+                    }
+                }
+            )
+        } catch (_: Exception) {
+            onResult(null)
+        }
+    }
+
 }

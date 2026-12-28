@@ -118,6 +118,93 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
     @Volatile private var voiceHintsEnabled = true
     @Volatile private var paused = false
     @Volatile private var flipped = false
+    @Volatile private var scanning = false
+    private var snapReceiverRegistered = false
+
+    private val snapReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == ACTION_REQUEST_SNAP) {
+                scanLiveBoard()
+            }
+        }
+    }
+
+    private fun showToast(msg: String) {
+        mainHandler.post {
+            try { android.widget.Toast.makeText(applicationContext, msg, android.widget.Toast.LENGTH_SHORT).show() } catch (_: Exception) {}
+        }
+    }
+
+    private fun scanLiveBoard() {
+        if (scanning) return
+        val acc = IgrisAccessibilityService.instance
+        if (acc == null) {
+            caption = "Accessibility ON karo live Scan ke liye"
+            planText = "Settings → Accessibility → IGRIS enable karo"
+            arrowView?.invalidate()
+            showToast("Accessibility ON karo live Scan ke liye")
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            caption = "Live Scan requires Android 11+"
+            planText = ""
+            arrowView?.invalidate()
+            showToast("Live Scan Android 11+ par available hai")
+            return
+        }
+        scanning = true
+        val prevVis = arrowView?.visibility ?: View.VISIBLE
+        // Temporarily hide our own arrows so they never obscure pieces during capture
+        arrowView?.visibility = View.INVISIBLE
+        mainHandler.postDelayed({
+            acc.captureScreenBitmap { rawBmp ->
+                arrowView?.visibility = prevVis
+                if (rawBmp == null) {
+                    scanning = false
+                    caption = "Screen capture fail hua — phir Scan dabao"
+                    planText = ""
+                    arrowView?.invalidate()
+                    showToast("Screen capture fail hua — Accessibility check karo")
+                    return@captureScreenBitmap
+                }
+                caption = "Reading board (${if (flipped) "Black" else "White"} to move)..."
+                planText = "Gemini Vision FEN scan chal raha hai..."
+                arrowView?.invalidate()
+                Thread {
+                    var cropBmp: android.graphics.Bitmap? = null
+                    try {
+                        cropBmp = ChessVisionReader.cropBoardBitmap(rawBmp, boardLeft, boardTop, boardSize)
+                        if (!ChessVisionReader.looksLikeChessboard(cropBmp)) {
+                            val msg = "Board clear nahi dikha — Classic/Neo theme try karo"
+                            mainHandler.post {
+                                caption = msg
+                                planText = ""
+                                arrowView?.invalidate()
+                                showToast(msg)
+                            }
+                            return@Thread
+                        }
+                        val read = ChessVisionReader.readFenWithGemini(applicationContext, cropBmp, flipped)
+                        mainHandler.post {
+                            if (read.ok && read.fen.isNotBlank()) {
+                                analyzeFenAsync(read.fen, force = true)
+                            } else {
+                                val errMsg = read.error.ifBlank { "Board clear nahi dikha — Classic/Neo theme try karo" }
+                                caption = errMsg
+                                planText = ""
+                                arrowView?.invalidate()
+                                showToast(errMsg)
+                            }
+                        }
+                    } finally {
+                        scanning = false
+                        try { if (cropBmp != null && cropBmp !== rawBmp) cropBmp.recycle() } catch (_: Exception) {}
+                        try { rawBmp.recycle() } catch (_: Exception) {}
+                    }
+                }.start()
+            }
+        }, 90L)
+    }
 
     private val stabilityGuard = FrameStabilityGuard()
     private var lastFen = ""
@@ -226,6 +313,15 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
         ensureForeground()
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         tts = TextToSpeech(this, this)
+        try {
+            val filter = android.content.IntentFilter(ACTION_REQUEST_SNAP)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(snapReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(snapReceiver, filter)
+            }
+            snapReceiverRegistered = true
+        } catch (_: Exception) {}
         addArrowLayer()
         addControlBar()
     }
@@ -233,6 +329,7 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ensureForeground()
         when (intent?.action) {
+            ACTION_REQUEST_SNAP -> scanLiveBoard()
             ACTION_ANALYZE_FEN -> {
                 val fen = intent.getStringExtra("fen") ?: ""
                 val force = intent.getBooleanExtra("force", false)
@@ -368,12 +465,22 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
         flipBtn = mkBtn("Flip:W", "#3949AB") {
             flipped = !flipped
             flipBtn?.text = if (flipped) "Flip:B" else "Flip:W"
+            if (lastFen.isNotBlank()) {
+                val parts = lastFen.trim().split(Regex("\\s+")).toMutableList()
+                if (parts.size >= 2) {
+                    parts[1] = if (flipped) "b" else "w"
+                    val updated = parts.joinToString(" ")
+                    if (ChessEngine.validateFen(updated).valid) {
+                        analyzeFenAsync(updated, force = true)
+                        return@mkBtn
+                    }
+                }
+            }
             arrowView?.invalidate()
         }.also { row.addView(it) }
 
         row.addView(mkBtn("Scan", "#00838F") {
             sendBroadcast(Intent(ACTION_REQUEST_SNAP).setPackage(packageName))
-            if (lastFen.isNotBlank()) analyzeFenAsync(lastFen, force = true)
         })
 
         row.addView(mkBtn("Alt", "#5E35B1") {
@@ -446,6 +553,10 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        if (snapReceiverRegistered) {
+            try { unregisterReceiver(snapReceiver) } catch (_: Exception) {}
+            snapReceiverRegistered = false
+        }
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
         try { arrowView?.let { wm.removeView(it) } } catch (_: Exception) {}
         try { barView?.let { wm.removeView(it) } } catch (_: Exception) {}

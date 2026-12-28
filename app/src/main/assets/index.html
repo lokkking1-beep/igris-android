@@ -2664,6 +2664,9 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
         if (window.IgrisNative && typeof window.IgrisNative.setVoiceTtsConfig === "function") {
           window.IgrisNative.setVoiceTtsConfig(state.voiceEngine, state.edgeTtsVoice);
         }
+        if (window.IgrisNative && typeof window.IgrisNative.setGeminiKey === "function" && state.geminiKey) {
+          window.IgrisNative.setGeminiKey(state.geminiKey);
+        }
         if (window.IgrisNative && typeof window.IgrisNative.pushPhoneStatusToPc === "function") window.IgrisNative.pushPhoneStatusToPc();
         window.igrisSyncPcBrain();
         // Silent daily auto-backup (max 1x per 24h when PC is reachable)
@@ -5368,6 +5371,11 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           storage.set("igris_wake", state.wakeWord);
           storage.set("igris_gemini_key", state.geminiKey);
           storage.set("igris_groq_key", state.groqKey);
+          try {
+            if (window.IgrisNative && typeof window.IgrisNative.setGeminiKey === "function") {
+              window.IgrisNative.setGeminiKey(state.geminiKey || "");
+            }
+          } catch (_) {}
           storage.set("igris_tts", state.ttsEnabled);
           updateChrome(); closeModal(); showToast("Settings saved!");
         });

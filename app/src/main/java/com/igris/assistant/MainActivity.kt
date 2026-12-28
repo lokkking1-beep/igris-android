@@ -972,6 +972,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         @JavascriptInterface
+        fun setGeminiKey(key: String) {
+            try {
+                act.getSharedPreferences(IgrisReplyOverlayService.PREFS_KEY, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(ChessVisionReader.KEY_GEMINI, key.trim())
+                    .apply()
+            } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
         fun classifyIntent(text: String): String {
             return try { IgrisLocalIntentClassifier.classify(text) } catch (_: Exception) { "CHAT" }
         }
