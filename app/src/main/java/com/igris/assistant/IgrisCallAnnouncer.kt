@@ -195,7 +195,7 @@ object IgrisCallAnnouncer {
         val label = when {
             !contactName.isNullOrBlank() -> contactName.trim()
             truecaller?.isSpam == true -> "spam"
-            !truecaller?.name.isNullOrBlank() -> truecaller.name.trim()
+            !truecaller?.name.isNullOrBlank() -> truecaller?.name?.trim().orEmpty()
             else -> {
                 val digits = phoneNumber.orEmpty().filter { it.isDigit() }
                 if (digits.length >= 4) "Last 4 digits ${digits.takeLast(4).toCharArray().joinToString(" ")}"
