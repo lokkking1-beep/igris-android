@@ -50,21 +50,22 @@ object ChessVisionReader {
         }
     }
 
-    fun cropBoardBitmap(
+    fun cropBoardRect(
         src: Bitmap,
-        boardLeftFrac: Float,
-        boardTopFrac: Float,
-        boardSizeFrac: Float
+        leftFrac: Float,
+        topFrac: Float,
+        rightFrac: Float,
+        bottomFrac: Float
     ): Bitmap {
         val w = src.width
         val h = src.height
-        val size = (w * boardSizeFrac).toInt().coerceIn(64, w)
-        val pad = (size * 0.04f).toInt()
-        val x = (w * boardLeftFrac).toInt().coerceIn(0, (w - size).coerceAtLeast(0))
-        val y = ((h * boardTopFrac).toInt() - pad).coerceIn(0, (h - 64).coerceAtLeast(0))
-        val cropW = size.coerceAtMost(w - x)
-        val cropH = (size + pad * 2).coerceAtMost(h - y)
-        val cropped = Bitmap.createBitmap(src, x, y, cropW, cropH)
+        val l = (w * leftFrac.coerceIn(0f, 0.95f)).toInt().coerceIn(0, (w - 64).coerceAtLeast(0))
+        val t = (h * topFrac.coerceIn(0f, 0.95f)).toInt().coerceIn(0, (h - 64).coerceAtLeast(0))
+        val r = (w * rightFrac.coerceIn(0.05f, 1f)).toInt().coerceIn((l + 64).coerceAtMost(w), w)
+        val b = (h * bottomFrac.coerceIn(0.05f, 1f)).toInt().coerceIn((t + 64).coerceAtMost(h), h)
+        val cropW = (r - l).coerceAtLeast(64.coerceAtMost(w))
+        val cropH = (b - t).coerceAtLeast(64.coerceAtMost(h))
+        val cropped = Bitmap.createBitmap(src, l, t, cropW, cropH)
         val maxDim = 768
         return if (cropped.width > maxDim || cropped.height > maxDim) {
             val scale = maxDim.toFloat() / maxOf(cropped.width, cropped.height).toFloat()
@@ -76,6 +77,22 @@ object ChessVisionReader {
         } else {
             cropped
         }
+    }
+
+    fun cropBoardBitmap(
+        src: Bitmap,
+        boardLeftFrac: Float,
+        boardTopFrac: Float,
+        boardSizeFrac: Float
+    ): Bitmap {
+        val w = src.width.toFloat()
+        val h = src.height.toFloat().coerceAtLeast(1f)
+        val sizePx = w * boardSizeFrac
+        val pad = sizePx * 0.04f
+        val rFrac = (boardLeftFrac + boardSizeFrac).coerceIn(0.05f, 1f)
+        val tFrac = ((h * boardTopFrac - pad) / h).coerceIn(0f, 0.95f)
+        val bFrac = ((h * boardTopFrac + sizePx + pad) / h).coerceIn(0.05f, 1f)
+        return cropBoardRect(src, boardLeftFrac, tFrac, rFrac, bFrac)
     }
 
     /** Fast lightweight 8x8 checkerboard contrast check (runs in ~2ms). */

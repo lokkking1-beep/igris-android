@@ -135,6 +135,98 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private var calView: CalibrationView? = null
+    private var calibrating = false
+
+    // Persisted normalized board bounds relative to full screen (FLAG_LAYOUT_IN_SCREEN)
+    private var boardLeft = 0.0f
+    private var boardTop = 0.280f
+    private var boardRight = 1.0f
+    private var boardBottom = 0.720f
+
+    private fun loadBoardBounds() {
+        val sp = getSharedPreferences("igris_chess_prefs", Context.MODE_PRIVATE)
+        if (sp.contains("board_left") && sp.contains("board_top") &&
+            sp.contains("board_right") && sp.contains("board_bottom")
+        ) {
+            boardLeft = sp.getFloat("board_left", 0.0f).coerceIn(0f, 0.85f)
+            boardTop = sp.getFloat("board_top", 0.280f).coerceIn(0f, 0.85f)
+            boardRight = sp.getFloat("board_right", 1.0f).coerceIn(boardLeft + 0.15f, 1f)
+            boardBottom = sp.getFloat("board_bottom", 0.720f).coerceIn(boardTop + 0.15f, 1f)
+        } else {
+            // Default square centered vertically to match Chess.com portrait layout
+            val dm = resources.displayMetrics
+            val sqFracH = (dm.widthPixels.toFloat() / dm.heightPixels.toFloat().coerceAtLeast(1f)).coerceIn(0.25f, 0.75f)
+            boardLeft = 0.0f
+            boardRight = 1.0f
+            boardTop = ((1f - sqFracH) * 0.48f).coerceIn(0.08f, 0.45f)
+            boardBottom = (boardTop + sqFracH).coerceIn(boardTop + 0.20f, 0.95f)
+        }
+    }
+
+    private fun saveBoardBounds() {
+        getSharedPreferences("igris_chess_prefs", Context.MODE_PRIVATE).edit()
+            .putFloat("board_left", boardLeft)
+            .putFloat("board_top", boardTop)
+            .putFloat("board_right", boardRight)
+            .putFloat("board_bottom", boardBottom)
+            .apply()
+    }
+
+    private fun resetBoardBounds() {
+        getSharedPreferences("igris_chess_prefs", Context.MODE_PRIVATE).edit().clear().apply()
+        loadBoardBounds()
+        calView?.invalidate()
+        arrowView?.invalidate()
+        showToast("Board box reset to default!")
+    }
+
+    private fun toggleCalibration() {
+        if (calibrating) {
+            calibrating = false
+            saveBoardBounds()
+            try { calView?.let { wm.removeView(it) } } catch (_: Exception) {}
+            calView = null
+            calBtn?.text = "Cal"
+            calBtn?.background = GradientDrawable().apply {
+                setColor(Color.parseColor("#6D4C41"))
+                cornerRadius = 22f
+            }
+            arrowView?.invalidate()
+            showToast("Board locked! Ab Scan dabao.")
+        } else {
+            calibrating = true
+            calBtn?.text = "Lock"
+            calBtn?.background = GradientDrawable().apply {
+                setColor(Color.parseColor("#2E7D32"))
+                cornerRadius = 22f
+            }
+            val cv = CalibrationView(this)
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            calView = cv
+            // Add calibration layer below barView so Lock button remains clickable!
+            try { wm.addView(cv, lp) } catch (_: Exception) {}
+            try {
+                barView?.let { bv ->
+                    val bLp = bv.layoutParams
+                    wm.removeView(bv)
+                    wm.addView(bv, bLp)
+                }
+            } catch (_: Exception) {}
+            showToast("4 corners drag karke board par lock karo")
+        }
+    }
+
     private fun scanLiveBoard() {
         if (scanning) return
         val acc = IgrisAccessibilityService.instance
@@ -153,12 +245,15 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
             return
         }
         scanning = true
-        val prevVis = arrowView?.visibility ?: View.VISIBLE
-        // Temporarily hide our own arrows so they never obscure pieces during capture
+        val prevArrowVis = arrowView?.visibility ?: View.VISIBLE
+        val prevCalVis = calView?.visibility ?: View.GONE
+        // Temporarily hide our own arrows & calibration grid so they never obscure pieces during capture
         arrowView?.visibility = View.INVISIBLE
+        calView?.visibility = View.INVISIBLE
         mainHandler.postDelayed({
             acc.captureScreenBitmap { rawBmp ->
-                arrowView?.visibility = prevVis
+                arrowView?.visibility = prevArrowVis
+                calView?.visibility = prevCalVis
                 if (rawBmp == null) {
                     scanning = false
                     caption = "Screen capture fail hua — phir Scan dabao"
@@ -173,12 +268,12 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
                 Thread {
                     var cropBmp: android.graphics.Bitmap? = null
                     try {
-                        cropBmp = ChessVisionReader.cropBoardBitmap(rawBmp, boardLeft, boardTop, boardSize)
+                        cropBmp = ChessVisionReader.cropBoardRect(rawBmp, boardLeft, boardTop, boardRight, boardBottom)
                         if (!ChessVisionReader.looksLikeChessboard(cropBmp)) {
                             val msg = "Board clear nahi dikha — Classic/Neo theme try karo"
                             mainHandler.post {
                                 caption = msg
-                                planText = ""
+                                planText = "Tip: Cal dabao aur box ko board edges par lock karo"
                                 arrowView?.invalidate()
                                 showToast(msg)
                             }
@@ -203,7 +298,7 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
                     }
                 }.start()
             }
-        }, 90L)
+        }, 100L)
     }
 
     private val stabilityGuard = FrameStabilityGuard()
@@ -216,10 +311,7 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
     private var activeAltIdx = 0
     private var demoIdx = 0
 
-    private var boardLeft = 0.0f
-    private var boardTop = 0.320f
-    private var boardSize = 1.0f
-
+    private var calBtn: Button? = null
     private var voiceBtn: Button? = null
     private var pauseBtn: Button? = null
     private var flipBtn: Button? = null
@@ -312,6 +404,7 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
         // Android 12+/14+ requirement: always enter foreground before overlay logic
         ensureForeground()
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        loadBoardBounds()
         tts = TextToSpeech(this, this)
         try {
             val filter = android.content.IntentFilter(ACTION_REQUEST_SNAP)
@@ -427,6 +520,9 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
         try { wm.addView(arrowView, lp) } catch (_: Exception) {}
     }
 
@@ -434,7 +530,7 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(10, 8, 10, 8)
+            setPadding(8, 6, 8, 6)
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#E607111F"))
                 cornerRadius = 36f
@@ -446,11 +542,11 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
             Button(this).apply {
                 text = txt
                 setTextColor(Color.WHITE)
-                textSize = 10.5f
+                textSize = 10f
                 isAllCaps = false
                 minWidth = 0
                 minimumWidth = 0
-                setPadding(15, 5, 15, 5)
+                setPadding(11, 5, 11, 5)
                 background = GradientDrawable().apply {
                     setColor(Color.parseColor(bg))
                     cornerRadius = 22f
@@ -458,7 +554,7 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(4, 0, 4, 0) }
+                ).apply { setMargins(3, 0, 3, 0) }
                 setOnClickListener { onClick() }
             }
 
@@ -480,8 +576,17 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
         }.also { row.addView(it) }
 
         row.addView(mkBtn("Scan", "#00838F") {
-            sendBroadcast(Intent(ACTION_REQUEST_SNAP).setPackage(packageName))
+            scanLiveBoard()
         })
+
+        calBtn = mkBtn(if (calibrating) "Lock" else "Cal", if (calibrating) "#2E7D32" else "#6D4C41") {
+            toggleCalibration()
+        }.apply {
+            setOnLongClickListener {
+                resetBoardBounds()
+                true
+            }
+        }.also { row.addView(it) }
 
         row.addView(mkBtn("Alt", "#5E35B1") {
             val sz = lastResult?.topMoves?.size ?: 0
@@ -495,9 +600,9 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
             }
         })
 
-        voiceBtn = mkBtn("Voice:ON", "#0277BD") {
+        voiceBtn = mkBtn("V:ON", "#0277BD") {
             voiceHintsEnabled = !voiceHintsEnabled
-            voiceBtn?.text = if (voiceHintsEnabled) "Voice:ON" else "Voice:OFF"
+            voiceBtn?.text = if (voiceHintsEnabled) "V:ON" else "V:OFF"
             if (voiceHintsEnabled) speakCoach(forceSpeak = true) else try { tts?.stop() } catch (_: Exception) {}
         }.also { row.addView(it) }
 
@@ -553,11 +658,14 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        calibrating = false
         if (snapReceiverRegistered) {
             try { unregisterReceiver(snapReceiver) } catch (_: Exception) {}
             snapReceiverRegistered = false
         }
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
+        try { calView?.let { wm.removeView(it) } } catch (_: Exception) {}
+        calView = null
         try { arrowView?.let { wm.removeView(it) } } catch (_: Exception) {}
         try { barView?.let { wm.removeView(it) } } catch (_: Exception) {}
         super.onDestroy()
@@ -628,27 +736,38 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
         private val headPath = Path()
         private val pillRect = RectF()
 
-        private fun uciCenter(sq: String, bx: Float, by: Float, sqSz: Float): PointF? {
+        private fun uciCenter(sq: String, bx: Float, by: Float, sqW: Float, sqH: Float): PointF? {
             if (sq.length < 2) return null
             val colRaw = "abcdefgh".indexOf(sq[0].lowercaseChar())
             val rankRaw = sq[1].digitToIntOrNull() ?: return null
             if (colRaw !in 0..7 || rankRaw !in 1..8) return null
             val col = if (flipped) 7 - colRaw else colRaw
             val row = if (flipped) rankRaw - 1 else 8 - rankRaw
-            return PointF(bx + (col + 0.5f) * sqSz, by + (row + 0.5f) * sqSz)
+            return PointF(bx + (col + 0.5f) * sqW, by + (row + 0.5f) * sqH)
         }
 
-        private fun drawArrow(canvas: Canvas, uci: String, bx: Float, by: Float, sqSz: Float, lineP: Paint, fillP: Paint, solidHead: Boolean = true) {
+        private fun drawArrow(
+            canvas: Canvas,
+            uci: String,
+            bx: Float,
+            by: Float,
+            sqW: Float,
+            sqH: Float,
+            lineP: Paint,
+            fillP: Paint,
+            solidHead: Boolean = true
+        ) {
             if (uci.length < 4) return
-            val a = uciCenter(uci.substring(0, 2), bx, by, sqSz) ?: return
-            val b = uciCenter(uci.substring(2, 4), bx, by, sqSz) ?: return
-            canvas.drawCircle(a.x, a.y, sqSz * 0.30f, goldPaint)
-            canvas.drawCircle(b.x, b.y, sqSz * 0.40f, fillP)
-            canvas.drawCircle(b.x, b.y, sqSz * 0.40f, lineP)
+            val a = uciCenter(uci.substring(0, 2), bx, by, sqW, sqH) ?: return
+            val b = uciCenter(uci.substring(2, 4), bx, by, sqW, sqH) ?: return
+            val sqMin = minOf(sqW, sqH)
+            canvas.drawCircle(a.x, a.y, sqMin * 0.30f, goldPaint)
+            canvas.drawCircle(b.x, b.y, sqMin * 0.40f, fillP)
+            canvas.drawCircle(b.x, b.y, sqMin * 0.40f, lineP)
             canvas.drawLine(a.x, a.y, b.x, b.y, lineP)
 
             val ang = atan2((b.y - a.y).toDouble(), (b.x - a.x).toDouble())
-            val headLen = sqSz * (if (solidHead) 0.30f else 0.22f)
+            val headLen = sqMin * (if (solidHead) 0.30f else 0.22f)
             headPath.reset()
             headPath.moveTo(b.x, b.y)
             headPath.lineTo((b.x - headLen * cos(ang - 0.45)).toFloat(), (b.y - headLen * sin(ang - 0.45)).toFloat())
@@ -670,16 +789,19 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
             if (res == null && legacyFromUci.length < 4 && caption.isEmpty()) return
             val w = width.toFloat()
             val h = height.toFloat()
-            val bSz = w * boardSize
             val bx = w * boardLeft
             val by = h * boardTop
-            val sqSz = bSz / 8f
+            val bw = w * (boardRight - boardLeft)
+            val bh = h * (boardBottom - boardTop)
+            val sqW = bw / 8f
+            val sqH = bh / 8f
+            val sqMin = minOf(sqW, sqH)
 
             // Red hanging-piece threat alerts
             res?.threats?.forEach { th ->
-                uciCenter(th.square, bx, by, sqSz)?.let { pt ->
-                    canvas.drawCircle(pt.x, pt.y, sqSz * 0.44f, threatFill)
-                    canvas.drawCircle(pt.x, pt.y, sqSz * 0.44f, threatPaint)
+                uciCenter(th.square, bx, by, sqW, sqH)?.let { pt ->
+                    canvas.drawCircle(pt.x, pt.y, sqMin * 0.44f, threatFill)
+                    canvas.drawCircle(pt.x, pt.y, sqMin * 0.44f, threatPaint)
                 }
             }
 
@@ -689,17 +811,17 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
                     if (idx == activeAltIdx) return@forEachIndexed
                     val lp = if (idx == 1) alt2Line else alt3Line
                     val fp = if (idx == 1) alt2Fill else alt3Fill
-                    drawArrow(canvas, cand.uci, bx, by, sqSz, lp, fp, solidHead = false)
+                    drawArrow(canvas, cand.uci, bx, by, sqW, sqH, lp, fp, solidHead = false)
                 }
                 val mainCand = res.topMoves[activeAltIdx.coerceIn(0, res.topMoves.lastIndex)]
-                drawArrow(canvas, mainCand.uci, bx, by, sqSz, bestLine, bestFill, solidHead = true)
+                drawArrow(canvas, mainCand.uci, bx, by, sqW, sqH, bestLine, bestFill, solidHead = true)
             } else if (legacyFromUci.length >= 4) {
                 if (legacyReplyUci.length >= 4) {
-                    uciCenter(legacyReplyUci.substring(2, 4), bx, by, sqSz)?.let { rp ->
-                        canvas.drawCircle(rp.x, rp.y, sqSz * 0.36f, alt2Line)
+                    uciCenter(legacyReplyUci.substring(2, 4), bx, by, sqW, sqH)?.let { rp ->
+                        canvas.drawCircle(rp.x, rp.y, sqMin * 0.36f, alt2Line)
                     }
                 }
-                drawArrow(canvas, legacyFromUci, bx, by, sqSz, bestLine, bestFill, solidHead = true)
+                drawArrow(canvas, legacyFromUci, bx, by, sqW, sqH, bestLine, bestFill, solidHead = true)
             }
 
             if (caption.isNotBlank()) {
@@ -712,6 +834,220 @@ class ChessOverlayService : Service(), TextToSpeech.OnInitListener {
                     canvas.drawText(planText.take(60), w / 2f, py + 26f, subPaint)
                 }
             }
+        }
+    }
+
+    /** Interactive 4-corner drag/resize calibration box to lock arrows onto exact board edges. */
+    inner class CalibrationView(ctx: Context) : View(ctx) {
+        private val MODE_NONE = 0
+        private val MODE_TL = 1
+        private val MODE_TR = 2
+        private val MODE_BL = 3
+        private val MODE_BR = 4
+        private val MODE_MOVE = 5
+
+        private val MIN_BOX = 0.20f
+        private val density = resources.displayMetrics.density
+        private val handleRadius = 16f * density
+        private val hitRadius = maxOf(56f, 28f * density)
+
+        private var dragMode = MODE_NONE
+        private var startX = 0f
+        private var startY = 0f
+        private var origL = 0f
+        private var origT = 0f
+        private var origR = 0f
+        private var origB = 0f
+
+        private val outsideShade = Paint().apply {
+            color = Color.parseColor("#66000000")
+            style = Paint.Style.FILL
+        }
+        private val insideTint = Paint().apply {
+            color = Color.parseColor("#18FFD54F")
+            style = Paint.Style.FILL
+        }
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FFFFD54F")
+            style = Paint.Style.STROKE
+            strokeWidth = 2.5f * density
+        }
+        private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#88FFD54F")
+            style = Paint.Style.STROKE
+            strokeWidth = 1f * density
+        }
+        private val handleFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FFFFD54F")
+            style = Paint.Style.FILL
+        }
+        private val handleStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FF07111F")
+            style = Paint.Style.STROKE
+            strokeWidth = 2.5f * density
+        }
+        private val handleDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FF07111F")
+            style = Paint.Style.FILL
+        }
+        private val labelBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#E607111F")
+            style = Paint.Style.FILL
+        }
+        private val labelText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FFFFD54F")
+            textSize = 12.5f * density
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        private val labelRect = RectF()
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+
+            val bx = w * boardLeft
+            val by = h * boardTop
+            val br = w * boardRight
+            val bb = h * boardBottom
+            val bw = br - bx
+            val bh = bb - by
+
+            // Dim outside region while keeping the chessboard bright & clear for exact alignment
+            canvas.drawRect(0f, 0f, w, by, outsideShade)
+            canvas.drawRect(0f, bb, w, h, outsideShade)
+            canvas.drawRect(0f, by, bx, bb, outsideShade)
+            canvas.drawRect(br, by, w, bb, outsideShade)
+
+            canvas.drawRect(bx, by, br, bb, insideTint)
+
+            // Crisp golden 8x8 internal grid
+            for (i in 1..7) {
+                val gx = bx + bw * (i / 8f)
+                val gy = by + bh * (i / 8f)
+                canvas.drawLine(gx, by, gx, bb, gridPaint)
+                canvas.drawLine(bx, gy, br, gy, gridPaint)
+            }
+
+            canvas.drawRect(bx, by, br, bb, borderPaint)
+
+            // 4 finger-friendly circular corner drag handles
+            val corners = arrayOf(
+                bx to by,
+                br to by,
+                bx to bb,
+                br to bb
+            )
+            for ((cx, cy) in corners) {
+                canvas.drawCircle(cx, cy, handleRadius, handleFill)
+                canvas.drawCircle(cx, cy, handleRadius, handleStroke)
+                canvas.drawCircle(cx, cy, handleRadius * 0.28f, handleDot)
+            }
+
+            // Instruction pill
+            val msg = "Drag 4 corners to board edges · Tap Lock"
+            val tw = labelText.measureText(msg)
+            val pillHalfW = (tw / 2f + 16f * density).coerceAtMost(w * 0.47f)
+            val pillHalfH = 16f * density
+            val cy = if (by > 240f) {
+                by - 28f * density
+            } else {
+                (bb + 28f * density).coerceAtMost(h - pillHalfH - 12f)
+            }
+            labelRect.set(w / 2f - pillHalfW, cy - pillHalfH, w / 2f + pillHalfW, cy + pillHalfH)
+            canvas.drawRoundRect(labelRect, 14f * density, 14f * density, labelBg)
+            canvas.drawRoundRect(labelRect, 14f * density, 14f * density, borderPaint)
+            val fm = labelText.fontMetrics
+            canvas.drawText(msg, w / 2f, cy - (fm.ascent + fm.descent) / 2f, labelText)
+        }
+
+        private fun hitCorner(px: Float, py: Float, cx: Float, cy: Float): Float {
+            val dx = px - cx
+            val dy = py - cy
+            val d2 = dx * dx + dy * dy
+            return if (d2 <= hitRadius * hitRadius) d2 else Float.MAX_VALUE
+        }
+
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            val w = width.toFloat().coerceAtLeast(1f)
+            val h = height.toFloat().coerceAtLeast(1f)
+            val px = ev.x
+            val py = ev.y
+
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    val bx = w * boardLeft
+                    val by = h * boardTop
+                    val br = w * boardRight
+                    val bb = h * boardBottom
+
+                    val dTL = hitCorner(px, py, bx, by)
+                    val dTR = hitCorner(px, py, br, by)
+                    val dBL = hitCorner(px, py, bx, bb)
+                    val dBR = hitCorner(px, py, br, bb)
+                    val minD = minOf(dTL, dTR, dBL, dBR)
+
+                    dragMode = when {
+                        minD < Float.MAX_VALUE && minD == dTL -> MODE_TL
+                        minD < Float.MAX_VALUE && minD == dTR -> MODE_TR
+                        minD < Float.MAX_VALUE && minD == dBL -> MODE_BL
+                        minD < Float.MAX_VALUE && minD == dBR -> MODE_BR
+                        px in bx..br && py in by..bb -> MODE_MOVE
+                        else -> MODE_NONE
+                    }
+                    startX = px
+                    startY = py
+                    origL = boardLeft
+                    origT = boardTop
+                    origR = boardRight
+                    origB = boardBottom
+                    return dragMode != MODE_NONE
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    if (dragMode == MODE_NONE) return false
+                    val nx = (px / w).coerceIn(0f, 1f)
+                    val ny = (py / h).coerceIn(0f, 1f)
+                    when (dragMode) {
+                        MODE_TL -> {
+                            boardLeft = nx.coerceAtMost(boardRight - MIN_BOX).coerceAtLeast(0f)
+                            boardTop = ny.coerceAtMost(boardBottom - MIN_BOX).coerceAtLeast(0f)
+                        }
+                        MODE_TR -> {
+                            boardRight = nx.coerceAtLeast(boardLeft + MIN_BOX).coerceAtMost(1f)
+                            boardTop = ny.coerceAtMost(boardBottom - MIN_BOX).coerceAtLeast(0f)
+                        }
+                        MODE_BL -> {
+                            boardLeft = nx.coerceAtMost(boardRight - MIN_BOX).coerceAtLeast(0f)
+                            boardBottom = ny.coerceAtLeast(boardTop + MIN_BOX).coerceAtMost(1f)
+                        }
+                        MODE_BR -> {
+                            boardRight = nx.coerceAtLeast(boardLeft + MIN_BOX).coerceAtMost(1f)
+                            boardBottom = ny.coerceAtLeast(boardTop + MIN_BOX).coerceAtMost(1f)
+                        }
+                        MODE_MOVE -> {
+                            val dx = (px - startX) / w
+                            val dy = (py - startY) / h
+                            val bw = origR - origL
+                            val bh = origB - origT
+                            boardLeft = (origL + dx).coerceIn(0f, (1f - bw).coerceAtLeast(0f))
+                            boardTop = (origT + dy).coerceIn(0f, (1f - bh).coerceAtLeast(0f))
+                            boardRight = (boardLeft + bw).coerceAtMost(1f)
+                            boardBottom = (boardTop + bh).coerceAtMost(1f)
+                        }
+                    }
+                    invalidate()
+                    return true
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    dragMode = MODE_NONE
+                    return true
+                }
+            }
+            return false
         }
     }
 }
