@@ -10,6 +10,7 @@ import os
 import platform
 import shutil
 import socket
+import struct
 import sys
 import subprocess
 import threading
@@ -48,6 +49,7 @@ STATE = {
     "last_reply": "Stark Expo Hyper-Engine online",
     "last_seq": 0,
     "wake_seq": 0,
+    "eco_fullscreen": False,
     "last_ping": 0.0,
     "theme": "cyan",
     "host": platform.node(),
@@ -465,28 +467,28 @@ def run_macro(mode_raw):
 
 
 def start_global_hotkey_listener():
-    """Register Ctrl+Shift+I global hotkey on Windows (zero extra deps, fallback-safe)."""
+    """Register Ctrl+Alt+I global hotkey on Windows (zero extra deps, fallback-safe)."""
     if not IS_WIN:
         return
     try:
         import ctypes
         from ctypes import wintypes
         user32 = ctypes.windll.user32
-        MOD_CONTROL, MOD_SHIFT, MOD_NOREPEAT = 0x0002, 0x0004, 0x4000
+        MOD_ALT, MOD_CONTROL, MOD_NOREPEAT = 0x0001, 0x0002, 0x4000
         VK_I, WM_HOTKEY, HOTKEY_ID = 0x49, 0x0312, 1
-        ok = bool(user32.RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_I))
+        ok = bool(user32.RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_I))
         if not ok:
-            ok = bool(user32.RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL | MOD_SHIFT, VK_I))
+            ok = bool(user32.RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL | MOD_ALT, VK_I))
         if not ok:
-            print("Global hotkey Ctrl+Shift+I unavailable (already in use) — skipping safely.")
+            print("Global hotkey Ctrl+Alt+I unavailable (already in use) — skipping safely.")
             return
-        print("Global hotkey Ctrl+Shift+I active!")
+        print("Global hotkey Ctrl+Alt+I active!")
         msg = wintypes.MSG()
         try:
             while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
                 if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
                     STATE["wake_seq"] = STATE.get("wake_seq", 0) + 1
-                    STATE["last_reply"] = "Voice ready (Ctrl+Shift+I)"
+                    STATE["last_reply"] = "Voice ready (Ctrl+Alt+I)"
                     STATE["last_seq"] = STATE.get("last_seq", 0) + 1
                     _igris_chime()
                     webbrowser.open(f"http://127.0.0.1:{PORT}/?voice=1")
@@ -497,6 +499,120 @@ def start_global_hotkey_listener():
                 pass
     except Exception as e:
         print("Global hotkey note:", e)
+
+
+WAKE_RE = re.compile(r"\b(?:hey\s+igris|hello\s+igris|oye\s+igris|igris|arise)\b[\s,.:;-]*(.*)", re.I)
+BG_MIC = {"enabled": False, "thread": None, "armed_until": 0.0}
+
+
+def parse_wake_phrase(text):
+    """Return (matched_wake: bool, remainder_cmd: str) for supported wake words."""
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not t:
+        return False, ""
+    m = WAKE_RE.search(t)
+    if not m:
+        return False, ""
+    return True, m.group(1).strip()
+
+
+def _pcm_rms(raw_bytes):
+    n = len(raw_bytes) // 2
+    if n <= 0:
+        return 0.0
+    samples = struct.unpack(f"<{n}h", raw_bytes[: n * 2])
+    return (sum(s * s for s in samples) / n) ** 0.5
+
+
+def _bg_mic_loop(on_state=None):
+    try:
+        import sounddevice as sd
+        import speech_recognition as sr
+    except Exception as e:
+        BG_MIC["enabled"] = False
+        msg = "Background mic unavailable (sounddevice/SpeechRecognition missing)."
+        STATE["last_reply"] = msg
+        STATE["last_seq"] = STATE.get("last_seq", 0) + 1
+        print(msg, e)
+        if on_state:
+            on_state(False, msg)
+        return
+
+    rec = sr.Recognizer()
+    sr_rate = 16000
+    chunk_frames = 8000  # 0.5s low-CPU chunk
+    rms_thresh = 420.0
+    max_chunks = 7  # ~3.5s max utterance
+    try:
+        with sd.RawInputStream(samplerate=sr_rate, channels=1, dtype="int16", blocksize=chunk_frames) as stream:
+            print("Background Wake Word Mic active (low-CPU RMS gate).")
+            while BG_MIC["enabled"]:
+                if STATE.get("eco_fullscreen", False):
+                    time.sleep(0.8)
+                    continue
+                data, _overflow = stream.read(chunk_frames)
+                raw = bytes(data)
+                if _pcm_rms(raw) < rms_thresh:
+                    continue
+                frames = [raw]
+                quiet = 0
+                while BG_MIC["enabled"] and len(frames) < max_chunks:
+                    if STATE.get("eco_fullscreen", False):
+                        break
+                    d2, _ov = stream.read(chunk_frames)
+                    r2 = bytes(d2)
+                    frames.append(r2)
+                    if _pcm_rms(r2) < rms_thresh * 0.7:
+                        quiet += 1
+                        if quiet >= 2:
+                            break
+                    else:
+                        quiet = 0
+                audio = sr.AudioData(b"".join(frames), sr_rate, 2)
+                try:
+                    txt = rec.recognize_google(audio, language="en-IN").strip()
+                except Exception:
+                    continue
+                if not txt:
+                    continue
+                now = time.time()
+                woke, rem = parse_wake_phrase(txt)
+                if woke:
+                    if rem:
+                        BG_MIC["armed_until"] = 0.0
+                        execute_cmd(rem)
+                    else:
+                        BG_MIC["armed_until"] = now + 5.0
+                        STATE["wake_seq"] = STATE.get("wake_seq", 0) + 1
+                        STATE["last_reply"] = "Sun raha hoon boss (5s)..."
+                        STATE["last_seq"] = STATE.get("last_seq", 0) + 1
+                        _igris_chime()
+                elif now < BG_MIC["armed_until"]:
+                    BG_MIC["armed_until"] = 0.0
+                    execute_cmd(txt)
+    except Exception as e:
+        BG_MIC["enabled"] = False
+        msg = f"Background mic stopped: {e}"
+        STATE["last_reply"] = msg[:90]
+        STATE["last_seq"] = STATE.get("last_seq", 0) + 1
+        print(msg)
+        if on_state:
+            on_state(False, msg)
+
+
+def start_bg_mic(on_state=None):
+    if BG_MIC["enabled"] and BG_MIC["thread"] and BG_MIC["thread"].is_alive():
+        return True
+    BG_MIC["enabled"] = True
+    t = threading.Thread(target=_bg_mic_loop, args=(on_state,), daemon=True)
+    BG_MIC["thread"] = t
+    t.start()
+    return True
+
+
+def stop_bg_mic():
+    BG_MIC["enabled"] = False
+    BG_MIC["armed_until"] = 0.0
 
 
 def capture_screen_jpeg_b64(max_width=1024, quality=55):
@@ -920,7 +1036,8 @@ HUD_HTML = r"""<!DOCTYPE html>
         <button class="btn" data-th="green">Green</button>
       </div>
       <div class="pills">
-        <button class="btn" id="micB" title="Speak directly to PC">🎤 Mic</button>
+        <button class="btn" id="hfB" title="Hands-Free Wake Word (igris / hey igris / arise)">🎙️ Wake: ON</button>
+        <button class="btn" id="micB" title="Speak directly to PC (Ctrl+Alt+I)">🎤 Mic</button>
         <button class="btn" id="sfxB">🔇 SFX</button>
         <button class="btn" id="mp3B" title="Load your HUD MP3 once">🎵 MP3</button>
         <button class="btn" id="voiB">🔊 Voice</button>
@@ -1136,14 +1253,95 @@ HUD_HTML = r"""<!DOCTYPE html>
   let seenSeq=0;
   function speakHUD(txt){try{const u=new SpeechSynthesisUtterance(txt);u.lang="en-IN";u.rate=.88;u.pitch=.58;speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}}
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  const WAKE_RE=/\b(?:hey\s+igris|hello\s+igris|oye\s+igris|igris|arise)\b[\s,.:;-]*(.*)/i;
   let rec=null,listening=false;
+  let hfRec=null,hfRunning=false,hfTimer=null,hfBackoff=3000,hfArmedUntil=0,hfLastCmd="",hfLastAt=0;
+  let hfOn=localStorage.getItem("igris_hf_wake")!=="0";
+  function renderHf(){
+    const b=$("hfB");if(!b)return;
+    const armed=Date.now()<hfArmedUntil;
+    b.classList.toggle("act",hfOn||armed);
+    b.textContent=!hfOn?"🎙️ Wake: OFF":(armed?"🟢 Sun raha (5s)...":(hfRunning?"🎙️ Wake: ON":"🎙️ Wake: WAIT"));
+  }
+  function fireWakeCmd(txt){
+    const c=(txt||"").trim();if(!c)return;
+    const now=Date.now();
+    if(c.toLowerCase()===hfLastCmd&&now-hfLastAt<2500)return;
+    hfLastCmd=c.toLowerCase();hfLastAt=now;
+    hfArmedUntil=0;renderHf();
+    toast("🎤 "+c);cmd(c);
+  }
+  function armWakeWindow(){
+    hfArmedUntil=Date.now()+5000;renderHf();fire(.9);
+    try{if(sfx)playConnChime();}catch(e){}
+    toast("🟢 Sun raha hoon boss (5s)...");
+    setTimeout(renderHf,5200);
+  }
+  function scheduleHfRestart(ms){
+    if(hfTimer){clearTimeout(hfTimer);hfTimer=null;}
+    if(!hfOn||listening)return;
+    hfTimer=setTimeout(()=>{hfTimer=null;startHf();},ms);
+  }
+  function stopHf(){
+    if(hfTimer){clearTimeout(hfTimer);hfTimer=null;}
+    if(hfRec){try{hfRec.onend=null;hfRec.stop();}catch(e){}hfRec=null;}
+    hfRunning=false;renderHf();
+  }
+  function startHf(){
+    if(!hfOn||listening||!SR){renderHf();if(!SR&&hfOn)$("hfB").textContent="🎙️ Wake: N/A";return;}
+    if(hfRec)return;
+    try{
+      const r=new SR();
+      r.lang="en-IN";r.continuous=true;r.interimResults=true;
+      r.onstart=()=>{hfRunning=true;renderHf();};
+      r.onresult=e=>{
+        hfBackoff=3000;
+        for(let i=e.resultIndex;i<e.results.length;i++){
+          const res=e.results[i];
+          const tr=(res[0]&&res[0].transcript||"").trim();
+          if(!tr)continue;
+          const m=WAKE_RE.exec(tr);
+          if(m){
+            const rem=(m[1]||"").trim();
+            if(rem&&res.isFinal)fireWakeCmd(rem);
+            else if(!rem&&res.isFinal)armWakeWindow();
+          }else if(res.isFinal&&Date.now()<hfArmedUntil){
+            fireWakeCmd(tr);
+          }
+        }
+      };
+      r.onerror=e=>{
+        const err=e&&e.error||"";
+        hfRunning=false;hfRec=null;renderHf();
+        if(!hfOn||listening)return;
+        if(err==="not-allowed"||err==="service-not-allowed"){
+          const wait=hfBackoff;hfBackoff=Math.min(30000,hfBackoff*2);
+          toast("Mic permission allow karo — retry "+Math.round(wait/1000)+"s");
+          scheduleHfRestart(wait);
+        }else if(err==="network"){
+          scheduleHfRestart(1800);
+        }else{
+          scheduleHfRestart(700);
+        }
+      };
+      r.onend=()=>{hfRunning=false;hfRec=null;renderHf();if(hfOn&&!listening)scheduleHfRestart(350);};
+      hfRec=r;r.start();
+    }catch(e){hfRunning=false;hfRec=null;scheduleHfRestart(1500);}
+  }
+  $("hfB").onclick=()=>{
+    hfOn=!hfOn;hfBackoff=3000;
+    try{localStorage.setItem("igris_hf_wake",hfOn?"1":"0");}catch(e){}
+    if(hfOn){startHf();toast("Hands-Free Wake Word ON ('igris' / 'arise')");}
+    else{stopHf();toast("Hands-Free Wake Word OFF");}
+  };
   $("micB").onclick=()=>{
     if(!SR){toast("Chrome mic unsupported here");return;}
+    stopHf();
     if(!rec){
       rec=new SR();rec.lang="en-IN";rec.continuous=false;rec.interimResults=false;
       rec.onstart=()=>{listening=true;$("micB").textContent="🔴 Sun raha...";$("micB").classList.add("act");fire(.8);};
-      rec.onend=()=>{listening=false;$("micB").textContent="🎤 Mic";$("micB").classList.remove("act");};
-      rec.onerror=()=>{listening=false;$("micB").textContent="🎤 Mic";$("micB").classList.remove("act");toast("Mic error - permission check karo");};
+      rec.onend=()=>{listening=false;$("micB").textContent="🎤 Mic";$("micB").classList.remove("act");if(hfOn)scheduleHfRestart(450);};
+      rec.onerror=()=>{listening=false;$("micB").textContent="🎤 Mic";$("micB").classList.remove("act");toast("Mic error - permission check karo");if(hfOn)scheduleHfRestart(900);};
       rec.onresult=e=>{const t=e.results[0][0].transcript.trim();if(t){toast("🎤 "+t);cmd(t);}};
     }
     if(listening){rec.stop();}else{try{rec.start();}catch(e){}}
@@ -1166,8 +1364,10 @@ HUD_HTML = r"""<!DOCTYPE html>
       loadVkStatus();
     }catch(e){toast("Save error");}
   };
+  renderHf();
+  if(hfOn)setTimeout(startHf,600);
   if(new URLSearchParams(location.search).get("voice")==="1"){
-    setTimeout(()=>{try{$("ci").focus();$("micB").click();toast("🎤 Voice ready (Ctrl+Shift+I)");}catch(e){}},450);
+    setTimeout(()=>{try{$("ci").focus();if(hfOn){startHf();armWakeWindow();}else{$("micB").click();}toast("🎤 Voice ready (Ctrl+Alt+I)");}catch(e){}},450);
   }
   async function poll(){
     try{
@@ -1740,12 +1940,26 @@ def start_floating_orb():
             if not st["paused"]:
                 wake()
 
+        bg_mic_var = tk.BooleanVar(value=False)
+        def on_bg_mic_state(active, _msg):
+            try:
+                root.after(0, lambda: bg_mic_var.set(bool(active)))
+            except Exception:
+                pass
+        def toggle_bg_mic():
+            if bg_mic_var.get():
+                start_bg_mic(on_state=on_bg_mic_state)
+            else:
+                stop_bg_mic()
+            wake()
+
         menu = tk.Menu(root, tearoff=0)
         menu.add_command(label="Open IGRIS HUD", command=lambda: webbrowser.open(f"http://127.0.0.1:{PORT}/hud"))
         menu.add_command(label="Trigger Pulse", command=lambda: wake(1.8))
         menu.add_checkbutton(label="Video Eco Mode (Auto-Hide)", variable=eco_var, command=toggle_eco)
+        menu.add_checkbutton(label="Background Wake Word (Mic)", variable=bg_mic_var, command=toggle_bg_mic)
         menu.add_command(label="Pause / Resume Orb", command=toggle_pause)
-        menu.add_command(label="Hide Floating Orb", command=root.destroy)
+        menu.add_command(label="Hide Floating Orb", command=lambda: (stop_bg_mic(), root.destroy()))
         cv.bind("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root))
 
         def is_fullscreen_active():
@@ -1805,16 +2019,20 @@ def start_floating_orb():
                 st["last_active"] = now
                 st["waves"].append([22.0, 1.0])
             if st["auto_hide"] and is_fullscreen_active():
+                STATE["eco_fullscreen"] = True
                 if not st["hidden"]:
                     st["hidden"] = True
                     root.withdraw()
                 schedule(600)
                 return
             elif st["hidden"]:
+                STATE["eco_fullscreen"] = False
                 st["hidden"] = False
                 root.deiconify()
                 st["idle"] = 0
                 st["last_active"] = now
+            else:
+                STATE["eco_fullscreen"] = False
             is_idle_frozen = (
                 not st["hover"]
                 and not st["dragging"]
