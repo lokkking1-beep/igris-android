@@ -8248,17 +8248,31 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     }
     var built = getInstalled();
     try {
-      var r = await fetch("https://api.github.com/repos/lokkking1-beep/igris-android/releases/latest", { cache: "no-store" });
       var latestBuild = 0;
-      if (r.ok) {
-        var rel = await r.json();
-        var text = String((rel && rel.name) || "") + " " + String((rel && rel.tag_name) || "");
-        var nums = text.match(/\d+/g);
-        if (nums && nums.length) latestBuild = Number(nums[nums.length - 1]) || 0;
-      }
+      var apiOk = false;
+      var apiStatus = 0;
+      try {
+        var r = await fetch("https://api.github.com/repos/lokkking1-beep/igris-android/releases/latest", { cache: "no-store" });
+        apiStatus = r.status;
+        if (r.ok) {
+          var rel = await r.json();
+          var text = String((rel && rel.name) || "") + " " + String((rel && rel.tag_name) || "");
+          var nums = text.match(/\d+/g);
+          if (nums && nums.length) {
+            latestBuild = Number(nums[nums.length - 1]) || 0;
+            apiOk = latestBuild > 0;
+          }
+        }
+      } catch (_) {}
 
-      if (latestBuild > built && typeof N.checkGitHubUpdate === "function") {
-        setSt("New APK #" + latestBuild + " found — downloading...");
+      if ((!apiOk || latestBuild > built) && typeof N.checkGitHubUpdate === "function") {
+        if (latestBuild > built) {
+          setSt("New APK #" + latestBuild + " found — downloading...");
+        } else if (apiStatus === 403 || apiStatus === 429) {
+          setSt("GitHub API limit (" + apiStatus + ") — checking via redirect...");
+        } else {
+          setSt("Checking APK release via redirect...");
+        }
         N.checkGitHubUpdate();
         return;
       }
@@ -8472,11 +8486,6 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
 </script>
 <script>(function(){
 if(window.__igrisV153)return;window.__igrisV153=1;
-document.addEventListener("click",function(e){
-var b=e.target&&e.target.closest?e.target.closest("button"):null;
-if(b&&(b.textContent||"").indexOf("Update Igris")>=0){
-try{Object.keys(localStorage).forEach(function(k){if(k.indexOf("igris_gh_c_")===0)localStorage.removeItem(k);});}catch(_){}
-}},true);
 var tags=["Hub","Key","Weather","Dr. Bug","Core","@cyber"],last=null;
 function sync(){
 var v=document.getElementById("sVersionBanner");

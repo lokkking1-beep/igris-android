@@ -43,14 +43,19 @@ object IgrisUpdater {
                     readTimeout = 10000
                     setRequestProperty("User-Agent", "IgrisAndroidUpdater")
                 }
+                val rCode = rConn.responseCode
                 val loc = rConn.getHeaderField("Location") ?: ""
                 rConn.disconnect()
-                if (loc.contains("/tag/")) {
-                    tag = loc.substringAfter("/tag/").substringBefore("?").trim()
-                    title = tag
-                    val nm = Regex("(\\d+)").findAll(tag).lastOrNull()
-                    latestBuild = nm?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                    apkUrl = "https://github.com/lokkking1-beep/igris-android/releases/latest/download/app-debug.apk"
+                if (rCode in setOf(301, 302, 303, 307, 308) && loc.contains("/tag/")) {
+                    val parsedTag = loc.substringAfter("/tag/").substringBefore("?").substringBefore("#").trim()
+                    val nm = Regex("(\\d+)").findAll(parsedTag).lastOrNull()
+                    val parsedBuild = nm?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                    if (parsedTag.isNotBlank() && parsedBuild > 0) {
+                        tag = parsedTag
+                        title = parsedTag
+                        latestBuild = parsedBuild
+                        apkUrl = "https://github.com/lokkking1-beep/igris-android/releases/latest/download/app-debug.apk"
+                    }
                 }
             } catch (_: Exception) {}
 
@@ -113,51 +118,94 @@ object IgrisUpdater {
 
                 onStatus("Downloading Build #${if (latestBuild > 0) latestBuild else "latest"}...")
                 val outDir = File(ctx.cacheDir, "updates").apply { mkdirs() }
-                val outFile = File(outDir, "igris-latest.apk")
-                if (outFile.exists()) outFile.delete()
+                val outFile = File(outDir, "app-debug.apk")
+                val tmpFile = File(outDir, "app-debug.apk.tmp")
+                if (tmpFile.exists()) tmpFile.delete()
 
                 var curUrl = apkUrl
                 var dlConn: HttpURLConnection? = null
+                val redirectCodes = setOf(301, 302, 303, 307, 308)
                 for (hop in 0..5) {
                     val c = (URL(curUrl).openConnection() as HttpURLConnection).apply {
-                        instanceFollowRedirects = true
+                        instanceFollowRedirects = false
                         connectTimeout = 20000
-                        readTimeout = 30000
+                        readTimeout = 45000
                         setRequestProperty("User-Agent", "IgrisAndroidUpdater")
                     }
                     val rc = c.responseCode
-                    if (rc in 300..399) {
-                        val loc = c.getHeaderField("Location") ?: break
+                    if (rc in redirectCodes) {
+                        val loc = c.getHeaderField("Location")
                         c.disconnect()
-                        curUrl = loc
+                        if (loc.isNullOrBlank()) {
+                            onStatus("Download failed: empty redirect (HTTP $rc)")
+                            return@Thread
+                        }
+                        curUrl = URL(URL(curUrl), loc).toString()
                         continue
+                    }
+                    if (rc !in 200..299) {
+                        c.disconnect()
+                        onStatus("Download failed (HTTP $rc)")
+                        return@Thread
                     }
                     dlConn = c
                     break
                 }
-                val finalConn = dlConn ?: throw RuntimeException("Redirect failed")
+                val finalConn = dlConn ?: run {
+                    onStatus("Download failed: too many redirects")
+                    return@Thread
+                }
                 val total = finalConn.contentLengthLong
                 var downloaded = 0L
                 var lastPct = -1
-                finalConn.inputStream.use { inp ->
-                    FileOutputStream(outFile).use { out ->
-                        val buf = ByteArray(16384)
-                        while (true) {
-                            val n = inp.read(buf)
-                            if (n <= 0) break
-                            out.write(buf, 0, n)
-                            downloaded += n
-                            if (total > 0) {
-                                val pct = ((downloaded * 100) / total).toInt()
-                                if (pct != lastPct && (pct % 5 == 0 || pct == 100)) {
-                                    lastPct = pct
-                                    onStatus("Downloading update: $pct%")
+                try {
+                    finalConn.inputStream.use { inp ->
+                        FileOutputStream(tmpFile).use { out ->
+                            val buf = ByteArray(16384)
+                            while (true) {
+                                val n = inp.read(buf)
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
+                                downloaded += n
+                                if (total > 0) {
+                                    val pct = ((downloaded * 100) / total).toInt()
+                                    if (pct != lastPct && (pct % 5 == 0 || pct == 100)) {
+                                        lastPct = pct
+                                        onStatus("Downloading update: $pct%")
+                                    }
                                 }
                             }
                         }
                     }
+                } catch (e: Exception) {
+                    tmpFile.delete()
+                    onStatus("Download error: ${e.message ?: "network interrupted"}")
+                    return@Thread
+                } finally {
+                    finalConn.disconnect()
                 }
-                finalConn.disconnect()
+
+                val minApkBytes = 20L * 1024L * 1024L
+                if (downloaded < minApkBytes) {
+                    tmpFile.delete()
+                    onStatus("Download failed: APK too small (${downloaded / (1024 * 1024)} MB)")
+                    return@Thread
+                }
+                if (total > 0L && downloaded != total) {
+                    tmpFile.delete()
+                    onStatus("Download incomplete (${downloaded / (1024 * 1024)}/${total / (1024 * 1024)} MB)")
+                    return@Thread
+                }
+                if (outFile.exists() && !outFile.delete()) {
+                    tmpFile.delete()
+                    onStatus("Update error: old APK replace nahi ho saka")
+                    return@Thread
+                }
+                if (!tmpFile.renameTo(outFile)) {
+                    tmpFile.delete()
+                    onStatus("Update error: APK save nahi ho saka")
+                    return@Thread
+                }
 
                 onStatus("Opening installer...")
                 val apkUri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", outFile)
@@ -216,12 +264,18 @@ object IgrisUpdater {
                     return@Thread
                 }
 
+                val finalHtml = if (!File(ctx.filesDir, "audio").exists()) {
+                    html.replace(Regex("""(["'(])audio/([^"'()]+\.mp3)"""), "\$1file:///android_asset/audio/\$2")
+                } else {
+                    html
+                }
+
                 val tmp = File(ctx.filesDir, "live_index.html.tmp")
                 val out = File(ctx.filesDir, "live_index.html")
-                tmp.writeText(html, Charsets.UTF_8)
+                tmp.writeText(finalHtml, Charsets.UTF_8)
                 if (out.exists()) out.delete()
                 tmp.renameTo(out)
-                onStatus("UI updated (${html.length / 1024} KB)! Reloading...")
+                onStatus("UI updated (${finalHtml.length / 1024} KB)! Reloading...")
                 onDone("file://${out.absolutePath}")
             } catch (e: Exception) {
                 onStatus("UI update error: ${e.message ?: "unknown"}")
