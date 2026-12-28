@@ -2674,9 +2674,8 @@ body:not(.igris-off){transition:filter .8s ease}`;
           ov.classList.remove("open");
           const cmd = String(text || "").trim();
           if (cmd) {
-            if (typeof runCommand === "function") runCommand(cmd);
-            else if (typeof handleSubmit === "function") handleSubmit(cmd);
-            else if (typeof window.onNativeWakeHeard === "function") window.onNativeWakeHeard(cmd);
+            if (typeof window.onNativeWakeHeard === "function") window.onNativeWakeHeard(cmd);
+            else if (typeof window.handleSend === "function") window.handleSend(cmd);
           }
         }
       } catch (_) {}
@@ -3344,8 +3343,10 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         await Promise.allSettled(cmds.map((c) => executeSingleCommand(c, true)));
         return;
       }
-      return executeSingleCommand(orig, false);
+      addMessage("user", orig);
+      return executeSingleCommand(orig, true);
     }
+    window.handleSend = handleSend;
 
 
     // === IGRIS v24 AUTONOMOUS MEMORY & INTERNET AUTO-LEARN ENGINE ===
@@ -4288,6 +4289,12 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       setStatus("idle", "Wake mic error: " + msg);
     };
     window.onNativeWakeHeard = (raw) => {
+      const reportErr = (err) => {
+        const msg = (err && err.message) ? err.message : String(err || "unknown error");
+        try { if (typeof showToast === "function") showToast("Wake cmd error: " + msg); } catch (_) {}
+        try { if (window.IgrisDebug && typeof window.IgrisDebug.logBug === "function") window.IgrisDebug.logBug(msg, "onNativeWakeHeard"); } catch (_) {}
+        console.error("wake err", err);
+      };
       try {
         const spoken = String(raw || "").trim();
         if (!spoken) return;
@@ -4300,9 +4307,25 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           return;
         }
         const cmd = ww.clean || spoken;
-        if (typeof handleSend === "function") handleSend(cmd);
-        else if (typeof executeSingleCommand === "function") executeSingleCommand(cmd);
-      } catch (e) { console.error("wake err", e); }
+        const inp = document.querySelector("#chatInput, #input, textarea");
+        if (inp) {
+          inp.value = cmd;
+          try { inp.dispatchEvent(new Event("input", { bubbles: true })); } catch (_) {}
+        }
+        if (typeof window.handleSend === "function") {
+          const p = window.handleSend(cmd);
+          if (p && typeof p.catch === "function") p.catch(reportErr);
+        } else {
+          const btn = document.querySelector("#sendBtn, #submitBtn, button[type='submit']");
+          if (btn && typeof btn.click === "function") btn.click();
+          else if (typeof window.executeSingleCommand === "function") {
+            const p2 = window.executeSingleCommand(cmd);
+            if (p2 && typeof p2.catch === "function") p2.catch(reportErr);
+          } else {
+            reportErr("Neither handleSend nor #sendBtn found");
+          }
+        }
+      } catch (e) { reportErr(e); }
     };
     window.__oldNativeWakeHeard =  (spoken) => {
       const txt = String(spoken || "").trim();
@@ -5669,7 +5692,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
   }
   function speakAndShow(text) {
     try {
-      if (typeof window.addMessage === "function") window.addMessage("igris", text, "@talk");
+      if (typeof window.addMessage === "function") window.addMessage("assistant", text, { agent: "talk" });
       else {
         const box = document.querySelector("#chat, #messages, .chat, .messages") || document.body;
         const d = document.createElement("div"); d.textContent = "IGRIS (" + style + "): " + text;
@@ -6149,7 +6172,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     try { if (window.IgrisNative && typeof window.IgrisNative.speak === "function") window.IgrisNative.speak(clean.slice(0, 420)); } catch (_) {}
   }
   function showMsg(title, text) {
-    try { if (typeof window.addMessage === "function") { window.addMessage("igris", text, "@live"); return; } } catch (_) {}
+    try { if (typeof window.addMessage === "function") { window.addMessage("assistant", text, { agent: "live" }); return; } } catch (_) {}
     try {
       const box = document.querySelector("#chat, #messages, .chat, .messages") || document.body;
       const card = document.createElement("div");
@@ -6433,7 +6456,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         const ans = await askGroqAuto(raw, webInfo);
         if (ans) {
           logBD("GROQ", "answered ok (" + cachedModel + (webInfo ? "+web" : "") + ")", "info");
-          try { if (typeof window.addMessage === "function") window.addMessage("igris", ans, "@groq"); } catch (_) {}
+          try { if (typeof window.addMessage === "function") window.addMessage("assistant", ans, { agent: "groq" }); } catch (_) {}
           try { if (window.IgrisDebug && typeof window.IgrisDebug.logReply === "function") window.IgrisDebug.logReply(ans, webInfo ? "groq+web" : "groq"); } catch (_) {}
           try { if (window.IgrisNative && window.IgrisNative.speak) window.IgrisNative.speak(ans.slice(0, 420)); } catch (_) {}
           return ans;

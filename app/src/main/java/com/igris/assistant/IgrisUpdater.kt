@@ -223,15 +223,29 @@ object IgrisUpdater {
 
     private const val RAW_INDEX_URL = "https://raw.githubusercontent.com/lokkking1-beep/igris-android/main/app/src/main/assets/index.html"
 
+    private const val PREFS_NAME = "igris_updater_prefs"
+    private const val KEY_LIVE_UI_BUILD = "live_index_apk_build"
+
     fun getStartUrl(ctx: Context): String {
         val f = File(ctx.filesDir, "live_index.html")
-        return if (f.exists() && f.length() > 50_000L) "file://${f.absolutePath}"
-        else "file:///android_asset/index.html"
+        if (f.exists()) {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val savedBuild = prefs.getInt(KEY_LIVE_UI_BUILD, 0)
+            val installedBuild = getInstalledBuild(ctx)
+            if (installedBuild > 0 && savedBuild < installedBuild) {
+                f.delete()
+                prefs.edit().remove(KEY_LIVE_UI_BUILD).apply()
+                return "file:///android_asset/index.html"
+            }
+            if (f.length() > 50_000L) return "file://${f.absolutePath}"
+        }
+        return "file:///android_asset/index.html"
     }
 
     fun resetLiveHtml(ctx: Context): String {
         val f = File(ctx.filesDir, "live_index.html")
         if (f.exists()) f.delete()
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().remove(KEY_LIVE_UI_BUILD).apply()
         return "file:///android_asset/index.html"
     }
 
@@ -275,6 +289,10 @@ object IgrisUpdater {
                 tmp.writeText(finalHtml, Charsets.UTF_8)
                 if (out.exists()) out.delete()
                 tmp.renameTo(out)
+                ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putInt(KEY_LIVE_UI_BUILD, getInstalledBuild(ctx))
+                    .apply()
                 onStatus("UI updated (${finalHtml.length / 1024} KB)! Reloading...")
                 onDone("file://${out.absolutePath}")
             } catch (e: Exception) {
