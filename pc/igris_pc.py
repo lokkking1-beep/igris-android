@@ -111,7 +111,7 @@ def stats_loop():
                 STATE["net_kb"] = round(12 + (c * 0.4), 1)
         except Exception:
             pass
-        time.sleep(2.5)
+        time.sleep(2.5 if psutil else 15.0)
 
 
 def list_downloads():
@@ -1098,25 +1098,102 @@ def start_floating_orb():
         cv = tk.Canvas(root, width=W, height=H, bg=bg, highlightthickness=0, bd=0, cursor="hand2")
         cv.pack()
 
+        st = {
+            "t": 0.0,
+            "pulse": 0.0,
+            "seq": STATE.get("last_seq", 0),
+            "msg_t": 0,
+            "waves": [],
+            "paused": False,
+            "idle": 0,
+            "hover": False,
+            "dragging": False,
+            "hidden": False,
+            "auto_hide": True,
+            "last_active": time.time(),
+            "after_id": None,
+        }
+
+        def schedule(ms):
+            if st["after_id"] is not None:
+                try:
+                    root.after_cancel(st["after_id"])
+                except Exception:
+                    pass
+                st["after_id"] = None
+            st["after_id"] = root.after(ms, tick)
+
+        def wake(pulse_val=None):
+            st["last_active"] = time.time()
+            st["idle"] = 0
+            if pulse_val is not None:
+                st["pulse"] = max(st["pulse"], pulse_val)
+                st["waves"].append([22.0, 1.0])
+            if not st["hidden"] and not st["paused"]:
+                schedule(0)
+
         drag = {"x": 0, "y": 0, "moved": False}
         def on_down(e):
             drag["x"], drag["y"], drag["moved"] = e.x_root - root.winfo_x(), e.y_root - root.winfo_y(), False
+            st["dragging"] = True
+            wake()
         def on_move(e):
             drag["moved"] = True
+            st["last_active"] = time.time()
+            st["idle"] = 0
             root.geometry(f"+{e.x_root - drag['x']}+{e.y_root - drag['y']}")
         def on_up(_e):
+            st["dragging"] = False
+            st["last_active"] = time.time()
             if not drag["moved"]:
                 webbrowser.open(f"http://127.0.0.1:{PORT}/hud")
+            wake()
         cv.bind("<ButtonPress-1>", on_down)
         cv.bind("<B1-Motion>", on_move)
         cv.bind("<ButtonRelease-1>", on_up)
+        cv.bind("<Enter>", lambda _e: (st.__setitem__("hover", True), wake()))
+        cv.bind("<Leave>", lambda _e: (st.__setitem__("hover", False), st.__setitem__("last_active", time.time())))
+
+        eco_var = tk.BooleanVar(value=True)
+        def toggle_eco():
+            st["auto_hide"] = bool(eco_var.get())
+            if not st["auto_hide"] and st["hidden"]:
+                st["hidden"] = False
+                root.deiconify()
+            wake()
+        def toggle_pause():
+            st["paused"] = not st["paused"]
+            if not st["paused"]:
+                wake()
 
         menu = tk.Menu(root, tearoff=0)
         menu.add_command(label="Open IGRIS HUD", command=lambda: webbrowser.open(f"http://127.0.0.1:{PORT}/hud"))
-        menu.add_command(label="Trigger Pulse", command=lambda: st.__setitem__("pulse", 1.8))
-        menu.add_command(label="Pause / Resume Orb", command=lambda: st.__setitem__("paused", not st["paused"]))
+        menu.add_command(label="Trigger Pulse", command=lambda: wake(1.8))
+        menu.add_checkbutton(label="Video Eco Mode (Auto-Hide)", variable=eco_var, command=toggle_eco)
+        menu.add_command(label="Pause / Resume Orb", command=toggle_pause)
         menu.add_command(label="Hide Floating Orb", command=root.destroy)
         cv.bind("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root))
+
+        def is_fullscreen_active():
+            try:
+                import ctypes
+                from ctypes import wintypes
+                user32 = ctypes.windll.user32
+                hwnd = user32.GetForegroundWindow()
+                if not hwnd or hwnd == root.winfo_id():
+                    return False
+                if hwnd in (user32.GetDesktopWindow(), user32.GetShellWindow()):
+                    return False
+                cls_buf = ctypes.create_unicode_buffer(64)
+                if user32.GetClassNameW(hwnd, cls_buf, 64) > 0:
+                    if cls_buf.value in ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+                        return False
+                rect = wintypes.RECT()
+                if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                    return False
+                return rect.left <= 0 and rect.top <= 0 and (rect.right - rect.left) >= sw and (rect.bottom - rect.top) >= sh
+            except Exception:
+                return False
 
         # 26-node ultra-light 3D geodesic mesh sphere (zero video lag!)
         N = 26
@@ -1142,18 +1219,38 @@ def start_floating_orb():
             for k in range(8)
         ]
 
-        st = {"t": 0.0, "pulse": 0.0, "seq": STATE.get("last_seq", 0), "msg_t": 0, "waves": [], "paused": False, "idle": 0}
-
         def tick():
+            st["after_id"] = None
+            now = time.time()
             cur_seq = STATE.get("last_seq", 0)
             if cur_seq != st["seq"]:
                 st["seq"] = cur_seq
                 st["pulse"] = 1.8
                 st["msg_t"] = 90
                 st["idle"] = 0
+                st["last_active"] = now
                 st["waves"].append([22.0, 1.0])
-            if st["paused"]:
-                root.after(220, tick)
+            if st["auto_hide"] and is_fullscreen_active():
+                if not st["hidden"]:
+                    st["hidden"] = True
+                    root.withdraw()
+                schedule(600)
+                return
+            elif st["hidden"]:
+                st["hidden"] = False
+                root.deiconify()
+                st["idle"] = 0
+                st["last_active"] = now
+            is_idle_frozen = (
+                not st["hover"]
+                and not st["dragging"]
+                and st["pulse"] <= 0.12
+                and not st["waves"]
+                and st["msg_t"] <= 0
+                and (now - st["last_active"]) >= 5.0
+            )
+            if st["paused"] or is_idle_frozen:
+                schedule(600)
                 return
             st["idle"] += 1
             st["pulse"] *= 0.92
@@ -1270,8 +1367,8 @@ def start_floating_orb():
                 scol = "#7dffb3" if linked else "#d9a23b"
             cv.create_text(cx, 232, text=sub, fill=scol, font=("Segoe UI", 7, "bold"))
             cv.create_text(cx, 248, text="CLICK TO OPEN HUD", fill="#8c6724", font=("Segoe UI", 6, "bold"))
-            # Adaptive Eco FPS: fast during pulse (38ms), chill during idle/video (105ms) -> ~70% less CPU!
-            root.after(38 if (st["pulse"] > 0.12 or st["waves"]) else (70 if st["idle"] < 80 else 105), tick)
+            # Adaptive Eco FPS: fast during pulse (38ms), chill while active (70-105ms), 0 FPS when idle >= 5s
+            schedule(38 if (st["pulse"] > 0.12 or st["waves"]) else (70 if st["idle"] < 80 else 105))
 
         tick()
         root.mainloop()
