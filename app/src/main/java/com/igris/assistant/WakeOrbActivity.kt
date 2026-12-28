@@ -573,6 +573,83 @@ class WakeOrbActivity : Activity() {
         return false
     }
 
+    private fun getGroqModelPrefs() = getSharedPreferences("igris_groq_prefs", Context.MODE_PRIVATE)
+
+    private fun readCachedGroqModels(groqKey: String): List<String> {
+        val prefs = getGroqModelPrefs()
+        val tail = groqKey.takeLast(6)
+        val savedTail = prefs.getString("key_tail", "") ?: ""
+        val ts = prefs.getLong("ts", 0L)
+        val ttl = 24L * 60L * 60L * 1000L
+        if (savedTail != tail || (System.currentTimeMillis() - ts) >= ttl) return emptyList()
+        val raw = prefs.getString("models", "") ?: ""
+        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    private fun saveCachedGroqModels(groqKey: String, preferred: String, models: List<String>) {
+        val ordered = (listOf(preferred) + models).filter { it.isNotBlank() }.distinct()
+        getGroqModelPrefs().edit()
+            .putString("key_tail", groqKey.takeLast(6))
+            .putLong("ts", System.currentTimeMillis())
+            .putString("models", ordered.joinToString(","))
+            .apply()
+    }
+
+    private fun clearCachedGroqModels() {
+        getGroqModelPrefs().edit().clear().apply()
+    }
+
+    private fun discoverGroqModels(groqKey: String, forceRefresh: Boolean): List<String> {
+        val cached = readCachedGroqModels(groqKey)
+        if (!forceRefresh && cached.isNotEmpty()) return cached
+        val excludeRe = Regex("whisper|tts|guard|embed|moderation|audio|playai|orpheus|rerank|safeguard", RegexOption.IGNORE_CASE)
+        val prefsOrder = listOf(
+            "llama-3.3-70b-versatile",
+            "llama-3.1-8b-instant",
+            "openai/gpt-oss-120b",
+            "meta-llama/llama-4-scout-17b-16e-instruct",
+            "qwen/qwen3-32b",
+            "gemma2-9b-it"
+        )
+        return try {
+            val conn = (java.net.URL("https://api.groq.com/openai/v1/models").openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 6000
+                readTimeout = 8000
+                setRequestProperty("Authorization", "Bearer $groqKey")
+            }
+            val code = conn.responseCode
+            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            conn.disconnect()
+            if (code !in 200..299) {
+                try { logVoiceToBug("ORB_AI_ERR", "models HTTP $code: ${body.take(100)}") } catch (_: Exception) {}
+                return cached
+            }
+            val data = org.json.JSONObject(body).optJSONArray("data") ?: return cached
+            val ids = mutableListOf<String>()
+            for (i in 0 until data.length()) {
+                val m = data.optJSONObject(i) ?: continue
+                if (m.has("active") && !m.optBoolean("active", true)) continue
+                val id = m.optString("id", "").trim()
+                if (id.isNotEmpty() && !excludeRe.containsMatchIn(id)) ids.add(id)
+            }
+            val ordered = ids.distinct().sortedBy { id ->
+                val idx = prefsOrder.indexOf(id)
+                when {
+                    cached.firstOrNull() == id -> -1
+                    idx >= 0 -> idx
+                    else -> 999
+                }
+            }
+            if (ordered.isNotEmpty()) saveCachedGroqModels(groqKey, ordered.first(), ordered)
+            ordered
+        } catch (e: Exception) {
+            try { logVoiceToBug("ORB_AI_ERR", "models err: ${e.message ?: "err"}") } catch (_: Exception) {}
+            cached
+        }
+    }
+
     private fun aiRouteWithGroq(cmd: String, groqKey: String) {
         aiRoutedOnce = true
         statusTv.text = "Soch raha hoon..."
@@ -580,33 +657,60 @@ class WakeOrbActivity : Activity() {
             var dispatched = false
             try {
                 val sysPrompt = "You are an intent router for an Android voice assistant in India (Hindi, Marathi, Hinglish, English). Output ONLY a single JSON object with one action: {\"action\":\"call\",\"target\":\"<contact name or number>\"} OR {\"action\":\"youtube_play\",\"query\":\"<topic/channel>\",\"latest\":true/false} OR {\"action\":\"torch\",\"on\":true/false} OR {\"action\":\"camera\"} OR {\"action\":\"battery\"} OR {\"action\":\"open_app\",\"app\":\"whatsapp|instagram|youtube|telegram|chrome|maps|settings|dialer\"} OR {\"action\":\"forward\"} for general chat, questions, web search, or unclear commands."
-                val payload = org.json.JSONObject().apply {
-                    put("model", "llama-3.1-8b-instant")
-                    put("temperature", 0.0)
-                    put("max_tokens", 120)
-                    put("response_format", org.json.JSONObject().put("type", "json_object"))
-                    put("messages", org.json.JSONArray()
-                        .put(org.json.JSONObject().put("role", "system").put("content", sysPrompt))
-                        .put(org.json.JSONObject().put("role", "user").put("content", cmd))
-                    )
-                }.toString()
-                val conn = (java.net.URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as java.net.HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    doOutput = true
-                    connectTimeout = 6000
-                    readTimeout = 8000
-                    setRequestProperty("Authorization", "Bearer $groqKey")
-                    setRequestProperty("Content-Type", "application/json")
+                val queue = discoverGroqModels(groqKey, false).toMutableList()
+                var refreshed = false
+                if (queue.isEmpty()) {
+                    refreshed = true
+                    queue.addAll(discoverGroqModels(groqKey, true))
                 }
-                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-                val code = conn.responseCode
-                val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                    ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-                conn.disconnect()
-                if (code !in 200..299) {
-                    try { logVoiceToBug("ORB_AI_ERR", "HTTP $code: ${body.take(120)}") } catch (_: Exception) {}
-                } else {
-                    val content = org.json.JSONObject(body)
+                val tried = mutableSetOf<String>()
+                var okBody = ""
+                var okModel = ""
+                while (tried.size < 3 && queue.isNotEmpty()) {
+                    val mdl = queue.removeAt(0)
+                    if (mdl.isBlank() || !tried.add(mdl)) continue
+                    val payload = org.json.JSONObject().apply {
+                        put("model", mdl)
+                        put("temperature", 0.0)
+                        put("max_tokens", 120)
+                        put("response_format", org.json.JSONObject().put("type", "json_object"))
+                        put("messages", org.json.JSONArray()
+                            .put(org.json.JSONObject().put("role", "system").put("content", sysPrompt))
+                            .put(org.json.JSONObject().put("role", "user").put("content", cmd))
+                        )
+                    }.toString()
+                    val conn = (java.net.URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as java.net.HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        doOutput = true
+                        connectTimeout = 6000
+                        readTimeout = 8000
+                        setRequestProperty("Authorization", "Bearer $groqKey")
+                        setRequestProperty("Content-Type", "application/json")
+                    }
+                    conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                    val code = conn.responseCode
+                    val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                        ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                    conn.disconnect()
+                    if (code in 200..299) {
+                        okBody = body
+                        okModel = mdl
+                        saveCachedGroqModels(groqKey, mdl, listOf(mdl) + queue)
+                        break
+                    }
+                    try { logVoiceToBug("ORB_AI_ERR", "HTTP $code ($mdl): ${body.take(120)}") } catch (_: Exception) {}
+                    if (code == 401 || code == 403) break
+                    if ((code == 404 || body.contains("model_not_found", true) || body.contains("model_decommissioned", true)) && !refreshed) {
+                        refreshed = true
+                        clearCachedGroqModels()
+                        val fresh = discoverGroqModels(groqKey, true)
+                        for (fm in fresh) {
+                            if (fm !in tried && fm !in queue) queue.add(fm)
+                        }
+                    }
+                }
+                if (okBody.isNotEmpty()) {
+                    val content = org.json.JSONObject(okBody)
                         .getJSONArray("choices")
                         .getJSONObject(0)
                         .getJSONObject("message")
@@ -614,7 +718,7 @@ class WakeOrbActivity : Activity() {
                         .trim()
                     val obj = org.json.JSONObject(content)
                     val act = obj.optString("action", "forward").lowercase(Locale.ROOT)
-                    try { logVoiceToBug("ORB_AI", "$cmd -> $content") } catch (_: Exception) {}
+                    try { logVoiceToBug("ORB_AI", "[$okModel] $cmd -> $content") } catch (_: Exception) {}
                     when (act) {
                         "call" -> {
                             val tgt = obj.optString("target", "").trim()

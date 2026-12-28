@@ -2257,6 +2257,143 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
     }
 
     // Multi-Provider AI Fallback Ladder (Gemini -> Groq)
+    // === Dynamic Groq Model Auto-Discovery (24h cache + instant 404 retry) ===
+    window.igrisGroqModelPool = (() => {
+      const CACHE_KEY = "igris_groq_models_cache_v1";
+      const TTL_MS = 24 * 60 * 60 * 1000;
+      const EXCLUDE_RE = /whisper|tts|guard|embed|moderation|audio|playai|orpheus|rerank|safeguard/i;
+      const PREFS = [
+        "llama-3.3-70b-versatile",
+        "llama-3.1-8b-instant",
+        "openai/gpt-oss-120b",
+        "meta-llama/llama-4-scout-17b-16e-instruct",
+        "qwen/qwen3-32b",
+        "gemma2-9b-it"
+      ];
+      let memCache = null;
+
+      function cleanKey(raw) {
+        let s = String(raw || "").trim();
+        if (s.startsWith('"') && s.endsWith('"')) { try { s = JSON.parse(s); } catch (_) {} }
+        return String(s || "").replace(/["']/g, "").trim();
+      }
+      function readCache(key) {
+        const tail = key.slice(-6);
+        const now = Date.now();
+        if (memCache && memCache.tail === tail && (now - memCache.ts) < TTL_MS && Array.isArray(memCache.models) && memCache.models.length) {
+          return memCache;
+        }
+        try {
+          const parsed = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
+          if (parsed && parsed.tail === tail && (now - Number(parsed.ts || 0)) < TTL_MS && Array.isArray(parsed.models) && parsed.models.length) {
+            memCache = parsed;
+            return parsed;
+          }
+        } catch (_) {}
+        return null;
+      }
+      function saveCache(key, model, models) {
+        const uniq = Array.from(new Set([model, ...(Array.isArray(models) ? models : [])].filter(Boolean)));
+        memCache = { tail: key.slice(-6), ts: Date.now(), model: model || uniq[0] || "", models: uniq };
+        try { localStorage.setItem(CACHE_KEY, JSON.stringify(memCache)); } catch (_) {}
+      }
+      function clearCache() {
+        memCache = null;
+        try { localStorage.removeItem(CACHE_KEY); } catch (_) {}
+      }
+      function orderModels(ids, preferredFirst) {
+        const valid = Array.from(new Set(ids.filter((id) => id && !EXCLUDE_RE.test(id))));
+        const rank = (id) => {
+          if (preferredFirst && id === preferredFirst) return -1;
+          const idx = PREFS.indexOf(id);
+          return idx >= 0 ? idx : 999;
+        };
+        return valid.sort((a, b) => rank(a) - rank(b));
+      }
+      async function discover(rawKey, forceRefresh, logFn) {
+        const key = cleanKey(rawKey);
+        if (!key) return [];
+        const cached = readCache(key);
+        if (!forceRefresh && cached) return cached.models.slice();
+        try {
+          const r = await fetch("https://api.groq.com/openai/v1/models", {
+            headers: { "Authorization": "Bearer " + key }
+          });
+          if (!r.ok) {
+            if (typeof logFn === "function") logFn("GROQ", "models HTTP " + r.status, "error");
+            return cached ? cached.models.slice() : [];
+          }
+          const d = await r.json();
+          const rawIds = (Array.isArray(d && d.data) ? d.data : [])
+            .filter((m) => m && m.id && m.active !== false)
+            .map((m) => String(m.id).trim());
+          const ordered = orderModels(rawIds, cached && cached.model);
+          if (ordered.length) {
+            saveCache(key, ordered[0], ordered);
+            if (typeof logFn === "function") logFn("GROQ", "discovered " + ordered.length + " models; top=" + ordered[0], "info");
+          }
+          return ordered;
+        } catch (e) {
+          if (typeof logFn === "function") logFn("GROQ", "models err: " + (e && e.message ? e.message : e), "warn");
+          return cached ? cached.models.slice() : [];
+        }
+      }
+      async function chatWithAutoRetry(rawKey, bodyBuilder, logFn) {
+        const key = cleanKey(rawKey);
+        if (!key || key.length < 10) return { text: "", model: "", error: "Groq key missing" };
+        let queue = await discover(key, false, logFn);
+        let refreshed = false;
+        if (!queue.length) {
+          refreshed = true;
+          queue = await discover(key, true, logFn);
+        }
+        const tried = new Set();
+        const errors = [];
+        let lastModel = "";
+        while (tried.size < 4 && queue.length) {
+          const mdl = queue.shift();
+          if (!mdl || tried.has(mdl)) continue;
+          tried.add(mdl);
+          lastModel = mdl;
+          try {
+            const payload = bodyBuilder(mdl);
+            const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+              body: JSON.stringify(payload)
+            });
+            if (r.ok) {
+              const d = await r.json();
+              const text = String((d && d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "").trim();
+              if (text) {
+                saveCache(key, mdl, [mdl, ...queue]);
+                return { text, model: mdl, error: "" };
+              }
+              errors.push("Groq(" + mdl + "): empty reply");
+              continue;
+            }
+            const errBody = await r.text().catch(() => "");
+            errors.push("Groq(" + mdl + "): HTTP " + r.status);
+            if (typeof logFn === "function") logFn("GROQ", "chat HTTP " + r.status + " (" + mdl + "): " + errBody.slice(0, 120), "error");
+            if (r.status === 401 || r.status === 403) break;
+            if ((r.status === 404 || /model_not_found|model_decommissioned|does not exist/i.test(errBody)) && !refreshed) {
+              refreshed = true;
+              clearCache();
+              const fresh = await discover(key, true, logFn);
+              for (const fm of fresh) {
+                if (!tried.has(fm) && !queue.includes(fm)) queue.push(fm);
+              }
+            }
+          } catch (e) {
+            errors.push("Groq(" + mdl + "): " + (e && e.message ? e.message : e));
+            if (typeof logFn === "function") logFn("GROQ", "chat err (" + mdl + "): " + (e && e.message ? e.message : e), "error");
+          }
+        }
+        return { text: "", model: lastModel, error: errors.join(" | ") || "No active Groq chat models available" };
+      }
+      return { discover, chatWithAutoRetry, clearCache, readCache, cleanKey, CACHE_KEY };
+    })();
+
     async function callAI(prompt, agent) {
       if (state.geminiKey && state.geminiKey.trim().length > 6 && window.IgrisNative?.askGeminiNative) {
         const sysPrompt = "You are IGRIS, a sharp warm Hinglish voice assistant like JARVIS. Reply short, clear, useful, and add 1 helpful suggestion when relevant.";
@@ -2284,21 +2421,28 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
         }
       }
 
-      if (state.groqKey.trim().length > 6) {
-        for (const mdl of ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]) {
-          try {
-            const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "Authorization": `Bearer ${state.groqKey}` },
-              body: JSON.stringify({ model: mdl, messages: [{ role: "system", content: sys }, { role: "user", content: prompt }] })
-            });
-            if (!r.ok) { errors.push(`Groq(${mdl}): HTTP ${r.status}`); continue; }
-            const d = await r.json();
-            const text = d.choices?.[0]?.message?.content;
-            if (text) return { text, provider: mdl };
-          } catch (e) { errors.push(`Groq(${mdl}): ${e.message}`); }
-        }
+      if (state.groqKey.trim().length > 6 && window.igrisGroqModelPool) {
+        const logFn = (tag, msg, lvl) => { try { if (typeof window.igrisLog === "function") window.igrisLog(tag, msg, lvl || "info"); } catch (_) {} };
+        const res = await window.igrisGroqModelPool.chatWithAutoRetry(
+          state.groqKey,
+          (mdl) => ({ model: mdl, messages: [{ role: "system", content: sys }, { role: "user", content: prompt }] }),
+          logFn
+        );
+        if (res.text) return { text: res.text, provider: res.model };
+        if (res.error) errors.push(res.error);
       }
+
+      // Guaranteed live web summary fallback if all AI providers fail
+      try {
+        if (window.igrisLiveBrainV104 && typeof window.igrisLiveBrainV104.fetchLiveWebSummary === "function") {
+          const topic = (typeof window.igrisLiveBrainV104.extractSearchTopic === "function")
+            ? (window.igrisLiveBrainV104.extractSearchTopic(prompt) || prompt)
+            : prompt;
+          const webAns = await window.igrisLiveBrainV104.fetchLiveWebSummary(topic);
+          if (webAns) return { text: webAns, provider: "live-web" };
+        }
+      } catch (_) {}
+
       throw new Error(errors.length ? errors.join(" | ") : "No API keys configured");
     }
 
@@ -6271,19 +6415,15 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
   async function askGroq(prompt, contextText) {
     let key = "";
     try { key = String(localStorage.getItem("igris_groq_key") || "").replace(/["']/g, "").trim(); } catch (_) {}
-    if (!key.startsWith("gsk_") || key.length < 20) return "";
-    try {
-      const sys = "You are IGRIS, a sharp, warm Hinglish voice assistant. Answer in 2-3 short natural sentences using the LIVE WEB INFO below if provided.";
-      const userMsg = contextText ? ("LIVE WEB INFO:\n" + contextText + "\n\nUSER QUESTION: " + prompt) : prompt;
-      const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
-        body: JSON.stringify({ model: "llama-3.1-8b-instant", messages: [{ role: "system", content: sys }, { role: "user", content: userMsg }], temperature: 0.4, max_tokens: 220 })
-      });
-      if (!r.ok) { logBD("GROQ", "HTTP " + r.status, "error"); return ""; }
-      const d = await r.json();
-      return String((d && d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "").trim();
-    } catch (e) { logBD("GROQ", "err: " + (e && e.message ? e.message : e), "error"); return ""; }
+    if (!key.startsWith("gsk_") || key.length < 20 || !window.igrisGroqModelPool) return "";
+    const sys = "You are IGRIS, a sharp, warm Hinglish voice assistant. Answer in 2-3 short natural sentences using the LIVE WEB INFO below if provided.";
+    const userMsg = contextText ? ("LIVE WEB INFO:\n" + contextText + "\n\nUSER QUESTION: " + prompt) : prompt;
+    const res = await window.igrisGroqModelPool.chatWithAutoRetry(
+      key,
+      (mdl) => ({ model: mdl, messages: [{ role: "system", content: sys }, { role: "user", content: userMsg }], temperature: 0.4, max_tokens: 220 }),
+      logBD
+    );
+    return res.text || "";
   }
   function isReservedCommand(raw) {
     const l = String(raw || "").trim().toLowerCase();
@@ -6357,24 +6497,15 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     try { if (typeof window.igrisLog === "function") window.igrisLog(tag, msg, lvl || "info"); } catch (_) {}
   }
 
-  async function pickActiveGroqModel(key) {
-    if (cachedModel) return cachedModel;
-    try {
-      const r = await fetch("https://api.groq.com/openai/v1/models", {
-        headers: { "Authorization": "Bearer " + key }
-      });
-      if (!r.ok) { logBD("GROQ", "models HTTP " + r.status, "error"); return "llama-3.1-8b-instant"; }
-      const d = await r.json();
-      const ids = (Array.isArray(d.data) ? d.data : []).map(m => String(m.id || "")).filter(id => id && !/whisper|tts|guard|embed|playai/i.test(id));
-      const prefs = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "meta-llama/llama-4-scout-17b-16e-instruct", "qwen/qwen3-32b", "gemma2-9b-it"];
-      const chosen = prefs.find(p => ids.includes(p)) || ids[0] || "llama-3.1-8b-instant";
-      cachedModel = chosen;
-      logBD("GROQ", "auto-model=" + chosen, "info");
-      return chosen;
-    } catch (e) {
-      logBD("GROQ", "models err: " + (e && e.message ? e.message : e), "warn");
-      return "llama-3.1-8b-instant";
+  async function pickActiveGroqModel(key, forceRefresh) {
+    if (window.igrisGroqModelPool) {
+      const list = await window.igrisGroqModelPool.discover(key, !!forceRefresh, logBD);
+      if (list.length) {
+        cachedModel = list[0];
+        return cachedModel;
+      }
     }
+    return cachedModel || "";
   }
 
   async function askGroqAuto(prompt, contextText) {
@@ -6391,28 +6522,16 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         }
       }
     const key = getCleanGroqKey();
-    if (!key.startsWith("gsk_") || key.length < 20) return "";
-    const model = await pickActiveGroqModel(key);
-    try {
-      const sys = "You are IGRIS, a sharp, warm Hinglish voice assistant. Answer clearly in 2-4 helpful sentences. Never mention being scripted.";
-      const userMsg = contextText ? ("LIVE WEB INFO:\n" + contextText + "\n\nUSER QUESTION: " + prompt) : prompt;
-      const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
-        body: JSON.stringify({ model, messages: [{ role: "system", content: sys }, { role: "user", content: userMsg }], temperature: 0.4, max_tokens: 260 })
-      });
-      if (!r.ok) {
-        const errBody = await r.text().catch(() => "");
-        logBD("GROQ", "chat HTTP " + r.status + " (" + model + "): " + errBody.slice(0, 120), "error");
-        cachedModel = "";
-        return "";
-      }
-      const d = await r.json();
-      return String((d && d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "").trim();
-    } catch (e) {
-      logBD("GROQ", "chat err: " + (e && e.message ? e.message : e), "error");
-      return "";
-    }
+    if (!key.startsWith("gsk_") || key.length < 20 || !window.igrisGroqModelPool) return "";
+    const sys = "You are IGRIS, a sharp, warm Hinglish voice assistant. Answer clearly in 2-4 helpful sentences. Never mention being scripted.";
+    const userMsg = contextText ? ("LIVE WEB INFO:\n" + contextText + "\n\nUSER QUESTION: " + prompt) : prompt;
+    const res = await window.igrisGroqModelPool.chatWithAutoRetry(
+      key,
+      (mdl) => ({ model: mdl, messages: [{ role: "system", content: sys }, { role: "user", content: userMsg }], temperature: 0.4, max_tokens: 260 }),
+      logBD
+    );
+    if (res.model) cachedModel = res.model;
+    return res.text || "";
   }
 
   // Upgrade v104's askGroq directly!
@@ -6460,6 +6579,13 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           try { if (window.IgrisDebug && typeof window.IgrisDebug.logReply === "function") window.IgrisDebug.logReply(ans, webInfo ? "groq+web" : "groq"); } catch (_) {}
           try { if (window.IgrisNative && window.IgrisNative.speak) window.IgrisNative.speak(ans.slice(0, 420)); } catch (_) {}
           return ans;
+        }
+        if (webInfo) {
+          logBD("GROQ", "groq failed — served live web fallback", "warn");
+          try { if (typeof window.addMessage === "function") window.addMessage("assistant", webInfo, { agent: "web" }); } catch (_) {}
+          try { if (window.IgrisDebug && typeof window.IgrisDebug.logReply === "function") window.IgrisDebug.logReply(webInfo, "web-fallback"); } catch (_) {}
+          try { if (window.IgrisNative && window.IgrisNative.speak) window.IgrisNative.speak(webInfo.slice(0, 420)); } catch (_) {}
+          return webInfo;
         }
       }
       return await orig.apply(this, arguments);
