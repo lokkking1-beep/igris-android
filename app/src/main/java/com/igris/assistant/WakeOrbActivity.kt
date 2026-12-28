@@ -1662,6 +1662,21 @@ class WakeOrbActivity : Activity() {
             return
         }
 
+        // 00c. Chess voice hint trigger ("best move kya hai")
+        if (lcCmd.contains("best move") || lcCmd.contains("best chal") || lcCmd.contains("chess hint") || lcCmd.contains("agli chal kya")) {
+            try {
+                val ci = Intent(this, ChessOverlayService::class.java).apply {
+                    action = ChessOverlayService.ACTION_VOICE_HINT
+                }
+                androidx.core.content.ContextCompat.startForegroundService(this, ci)
+                statusTv.text = "Chess voice hint bhej diya..."
+            } catch (_: Exception) {
+                statusTv.text = "Chess overlay start karo pehle."
+            }
+            handler.postDelayed({ closeOrbSmoothly() }, 900L)
+            return
+        }
+
         // 00d. Morning Briefing Routine ("good morning igris", "morning briefing")
         run {
             val lcMb = normCmd.lowercase().trim()

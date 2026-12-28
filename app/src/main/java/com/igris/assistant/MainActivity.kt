@@ -910,6 +910,30 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         fun stopChessOverlay() {
             act.runOnUiThread { act.stopService(android.content.Intent(act, ChessOverlayService::class.java)) }
         }
+        @android.webkit.JavascriptInterface
+        fun analyzeChessFen(fen: String, force: Boolean) {
+            val i = android.content.Intent(act, ChessOverlayService::class.java).apply {
+                action = ChessOverlayService.ACTION_ANALYZE_FEN
+                putExtra("fen", fen)
+                putExtra("force", force)
+            }
+            act.runOnUiThread {
+                try {
+                    androidx.core.content.ContextCompat.startForegroundService(act, i)
+                } catch (_: Exception) {}
+            }
+        }
+        @android.webkit.JavascriptInterface
+        fun speakChessHint() {
+            val i = android.content.Intent(act, ChessOverlayService::class.java).apply {
+                action = ChessOverlayService.ACTION_VOICE_HINT
+            }
+            act.runOnUiThread {
+                try {
+                    androidx.core.content.ContextCompat.startForegroundService(act, i)
+                } catch (_: Exception) {}
+            }
+        }
 
 
         @JavascriptInterface

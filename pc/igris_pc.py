@@ -408,6 +408,542 @@ def load_phone_backup():
             return {"ok": False, "error": str(e), "reply": f"Backup read error: {e}"}
 
 
+CHESS_JOURNAL_FILE = os.path.join(CACHE_DIR, "chess_journal.json")
+CHESS_LOCK = threading.Lock()
+CHESS_MAX_GAMES = 100
+CHESS_MAX_PLIES = 120
+CHESS_MAT = {"p": 100, "n": 320, "b": 330, "r": 500, "q": 900, "k": 0}
+CHESS_START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+
+def find_stockfish_binary():
+    candidates = [
+        shutil.which("stockfish"),
+        os.path.join(CACHE_DIR, "stockfish.exe"),
+        os.path.join(CACHE_DIR, "stockfish"),
+        os.path.join(DOWNLOADS, "stockfish.exe"),
+        os.path.join(DOWNLOADS, "stockfish"),
+    ]
+    for c in candidates:
+        if c and os.path.isfile(c):
+            return c
+    for folder in (CACHE_DIR, DOWNLOADS):
+        try:
+            if os.path.isdir(folder):
+                for fn in os.listdir(folder):
+                    if fn.lower().startswith("stockfish") and (fn.lower().endswith(".exe") or "." not in fn):
+                        fp = os.path.join(folder, fn)
+                        if os.path.isfile(fp):
+                            return fp
+        except OSError:
+            pass
+    return None
+
+
+def _chess_parse_fen_grid(fen):
+    parts = str(fen or "").strip().split()
+    if len(parts) < 2:
+        return None
+    ranks = parts[0].split("/")
+    if len(ranks) != 8:
+        return None
+    grid = [[None] * 8 for _ in range(8)]
+    wk = bk = 0
+    for r, row in enumerate(ranks):
+        f = 0
+        for ch in row:
+            if ch in "12345678":
+                f += int(ch)
+            elif ch in "pnbrqkPNBRQK":
+                if f > 7:
+                    return None
+                grid[r][f] = ch
+                if ch == "K":
+                    wk += 1
+                elif ch == "k":
+                    bk += 1
+                f += 1
+            else:
+                return None
+        if f != 8:
+            return None
+    if wk != 1 or bk != 1 or parts[1] not in ("w", "b"):
+        return None
+    return grid, parts[1], (parts[2] if len(parts) >= 3 else "-")
+
+
+def _chess_grid_to_fen(grid, turn, castle="-", ep="-", half=0, full=1):
+    rows = []
+    for r in range(8):
+        empty = 0
+        s = []
+        for f in range(8):
+            pc = grid[r][f]
+            if pc is None:
+                empty += 1
+            else:
+                if empty:
+                    s.append(str(empty))
+                    empty = 0
+                s.append(pc)
+        if empty:
+            s.append(str(empty))
+        rows.append("".join(s))
+    return f"{'/'.join(rows)} {turn} {castle or '-'} {ep or '-'} {half} {full}"
+
+
+def _chess_sq_attacked(grid, tr, tf, by_white):
+    # Pawn
+    pr = tr + (1 if by_white else -1)
+    pawn = "P" if by_white else "p"
+    if 0 <= pr < 8:
+        for df in (-1, 1):
+            pf = tf + df
+            if 0 <= pf < 8 and grid[pr][pf] == pawn:
+                return True
+    # Knight
+    kn = "N" if by_white else "n"
+    for dr, df in ((-2, -1), (-2, 1), (-1, -2), (-1, 2), (1, -2), (1, 2), (2, -1), (2, 1)):
+        nr, nf = tr + dr, tf + df
+        if 0 <= nr < 8 and 0 <= nf < 8 and grid[nr][nf] == kn:
+            return True
+    # King
+    kg = "K" if by_white else "k"
+    for dr in (-1, 0, 1):
+        for df in (-1, 0, 1):
+            if dr == 0 and df == 0:
+                continue
+            nr, nf = tr + dr, tf + df
+            if 0 <= nr < 8 and 0 <= nf < 8 and grid[nr][nf] == kg:
+                return True
+    # Sliders
+    rk, bs, qn = ("R", "B", "Q") if by_white else ("r", "b", "q")
+    for dr, df in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        nr, nf = tr + dr, tf + df
+        while 0 <= nr < 8 and 0 <= nf < 8:
+            pc = grid[nr][nf]
+            if pc is not None:
+                if pc in (rk, qn):
+                    return True
+                break
+            nr += dr
+            nf += df
+    for dr, df in ((-1, -1), (-1, 1), (1, -1), (1, 1)):
+        nr, nf = tr + dr, tf + df
+        while 0 <= nr < 8 and 0 <= nf < 8:
+            pc = grid[nr][nf]
+            if pc is not None:
+                if pc in (bs, qn):
+                    return True
+                break
+            nr += dr
+            nf += df
+    return False
+
+
+def _chess_eval_fen_fallback(fen):
+    """Lightweight pure-Python evaluator (White perspective centipawns) + weakness tag."""
+    parsed = _chess_parse_fen_grid(fen)
+    if not parsed:
+        return None
+    grid, turn, _castle = parsed
+    score = 0
+    hanging_tag = ""
+    for r in range(8):
+        for f in range(8):
+            pc = grid[r][f]
+            if pc is None:
+                continue
+            is_w = pc.isupper()
+            pt = pc.lower()
+            val = CHESS_MAT[pt]
+            # Center & advancement bonuses
+            center = 18 if (r in (3, 4) and f in (3, 4)) else (8 if (r in (2, 3, 4, 5) and f in (2, 3, 4, 5)) else 0)
+            adv = (6 - r) * 6 if (pt == "p" and is_w) else ((r - 1) * 6 if (pt == "p" and not is_w) else 0)
+            total = val + center + adv
+            if pt != "k":
+                atk_opp = _chess_sq_attacked(grid, r, f, not is_w)
+                def_own = _chess_sq_attacked(grid, r, f, is_w)
+                if atk_opp and not def_own:
+                    total -= val // 3
+                    if pt in ("q", "r", "b", "n"):
+                        sq = f"{'abcdefgh'[f]}{8 - r}"
+                        hanging_tag = f"hanging_piece:{sq}"
+            score += total if is_w else -total
+    # Simple back-rank vulnerability note
+    weakness = hanging_tag
+    if not weakness:
+        for is_w, br, sr in ((True, 7, 6), (False, 0, 1)):
+            kg = "K" if is_w else "k"
+            kf = next((f for f in range(8) if grid[br][f] == kg), -1)
+            if kf >= 0:
+                blocked = all(grid[sr][nf] is not None for nf in range(max(0, kf - 1), min(8, kf + 2)))
+                if blocked and _chess_sq_attacked(grid, br, max(0, kf - 1), not is_w):
+                    weakness = "back_rank"
+                    break
+    return score, weakness
+
+
+def _chess_apply_san(grid, turn, san):
+    """Minimal pure-Python SAN mover for PGN post-game review."""
+    s = re.sub(r"[+#!?]+$", "", str(san or "").strip())
+    if not s:
+        return None
+    is_w = (turn == "w")
+    if s in ("O-O", "0-0"):
+        r = 7 if is_w else 0
+        grid[r][4] = None
+        grid[r][7] = None
+        grid[r][6] = "K" if is_w else "k"
+        grid[r][5] = "R" if is_w else "r"
+        return f"e{8 - r}g{8 - r}"
+    if s in ("O-O-O", "0-0-0"):
+        r = 7 if is_w else 0
+        grid[r][4] = None
+        grid[r][0] = None
+        grid[r][2] = "K" if is_w else "k"
+        grid[r][3] = "R" if is_w else "r"
+        return f"e{8 - r}c{8 - r}"
+    promo = None
+    if "=" in s:
+        s, promo_ch = s.split("=", 1)
+        promo = promo_ch[:1].upper() if is_w else promo_ch[:1].lower()
+    is_cap = "x" in s
+    s_clean = s.replace("x", "")
+    if len(s_clean) < 2:
+        return None
+    dest = s_clean[-2:]
+    if dest[0] not in "abcdefgh" or dest[1] not in "12345678":
+        return None
+    tr, tf = 8 - int(dest[1]), ord(dest[0]) - ord("a")
+    prefix = s_clean[:-2]
+    if prefix and prefix[0] in "NBRQK":
+        pt = prefix[0]
+        dis = prefix[1:]
+    else:
+        pt = "P"
+        dis = prefix
+    target_ch = pt if is_w else pt.lower()
+    dis_file = next((ord(c) - ord("a") for c in dis if c in "abcdefgh"), None)
+    dis_rank = next((8 - int(c) for c in dis if c in "12345678"), None)
+    for r in range(8):
+        for f in range(8):
+            if grid[r][f] != target_ch:
+                continue
+            if dis_file is not None and f != dis_file:
+                continue
+            if dis_rank is not None and r != dis_rank:
+                continue
+            dr, df = tr - r, tf - f
+            ok = False
+            if pt == "P":
+                step = -1 if is_w else 1
+                start_r = 6 if is_w else 1
+                if not is_cap and df == 0 and grid[tr][tf] is None:
+                    if dr == step:
+                        ok = True
+                    elif dr == 2 * step and r == start_r and grid[r + step][f] is None:
+                        ok = True
+                elif is_cap and abs(df) == 1 and dr == step:
+                    if grid[tr][tf] is not None:
+                        ok = True
+            elif pt == "N":
+                ok = (abs(dr), abs(df)) in ((1, 2), (2, 1))
+            elif pt == "K":
+                ok = max(abs(dr), abs(df)) == 1
+            elif pt in ("B", "R", "Q"):
+                if pt == "B" and abs(dr) != abs(df):
+                    continue
+                if pt == "R" and dr != 0 and df != 0:
+                    continue
+                if pt == "Q" and abs(dr) != abs(df) and dr != 0 and df != 0:
+                    continue
+                sr = 0 if dr == 0 else (1 if dr > 0 else -1)
+                sf = 0 if df == 0 else (1 if df > 0 else -1)
+                cr, cf = r + sr, f + sf
+                clear = True
+                while (cr, cf) != (tr, tf):
+                    if grid[cr][cf] is not None:
+                        clear = False
+                        break
+                    cr += sr
+                    cf += sf
+                ok = clear
+            if ok:
+                grid[r][f] = None
+                grid[tr][tf] = promo or target_ch
+                uci = f"{'abcdefgh'[f]}{8 - r}{'abcdefgh'[tf]}{8 - tr}"
+                if promo:
+                    uci += promo.lower()
+                return uci
+    return None
+
+
+def _extract_fens_from_pgn(pgn_text):
+    raw = str(pgn_text or "")[:25000]
+    body = re.sub(r"\[[^\]]*\]", " ", raw)
+    body = re.sub(r"\{[^}]*\}", " ", body)
+    body = re.sub(r"\([^)]*\)", " ", body)
+    tokens = []
+    for tok in body.split():
+        if re.match(r"^\d+\.+$", tok) or tok in ("1-0", "0-1", "1/2-1/2", "*"):
+            continue
+        tok = re.sub(r"^\d+\.+", "", tok).strip()
+        if tok:
+            tokens.append(tok)
+    grid, turn, _ = _chess_parse_fen_grid(CHESS_START_FEN)
+    fens = [CHESS_START_FEN]
+    moves = []
+    full = 1
+    for san in tokens[:CHESS_MAX_PLIES]:
+        uci = _chess_apply_san(grid, turn, san)
+        if not uci:
+            break
+        moves.append((san, uci))
+        next_turn = "b" if turn == "w" else "w"
+        if next_turn == "w":
+            full += 1
+        turn = next_turn
+        fens.append(_chess_grid_to_fen(grid, turn, "-", "-", 0, full))
+    return fens, moves
+
+
+def _stockfish_eval_fens(bin_path, fens, movetime_ms=80):
+    proc = subprocess.Popen(
+        [bin_path],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        bufsize=1,
+    )
+    evals = []
+    try:
+        proc.stdin.write("uci\nisready\n")
+        proc.stdin.flush()
+        while True:
+            ln = proc.stdout.readline()
+            if not ln or "readyok" in ln:
+                break
+        for fen in fens:
+            parts = fen.split()
+            turn_w = (len(parts) < 2 or parts[1] == "w")
+            proc.stdin.write(f"position fen {fen}\ngo movetime {movetime_ms}\n")
+            proc.stdin.flush()
+            score_cp = 0
+            best = ""
+            while True:
+                ln = proc.stdout.readline()
+                if not ln:
+                    break
+                m_cp = re.search(r"score cp (-?\d+)", ln)
+                m_mt = re.search(r"score mate (-?\d+)", ln)
+                if m_mt:
+                    mv = int(m_mt.group(1))
+                    score_cp = (10000 - abs(mv) * 10) * (1 if mv > 0 else -1)
+                elif m_cp:
+                    score_cp = int(m_cp.group(1))
+                if ln.startswith("bestmove "):
+                    best = ln.split()[1].strip()
+                    break
+            evals.append((score_cp if turn_w else -score_cp, best))
+    finally:
+        try:
+            proc.stdin.write("quit\n")
+            proc.stdin.flush()
+        except Exception:
+            pass
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+    return evals
+
+
+def _load_chess_journal_unlocked():
+    try:
+        if os.path.isfile(CHESS_JOURNAL_FILE):
+            with open(CHESS_JOURNAL_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f) or {}
+            if isinstance(data.get("games"), list) and isinstance(data.get("weaknesses"), dict):
+                return data
+    except Exception:
+        pass
+    return {"games": [], "weaknesses": {}, "puzzles": []}
+
+
+def _save_chess_journal_unlocked(data):
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    data["games"] = list(data.get("games") or [])[-CHESS_MAX_GAMES:]
+    data["puzzles"] = list(data.get("puzzles") or [])[-150:]
+    tmp_path = CHESS_JOURNAL_FILE + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+        f.flush()
+        try:
+            os.fsync(f.fileno())
+        except Exception:
+            pass
+    os.replace(tmp_path, CHESS_JOURNAL_FILE)
+
+
+def get_chess_puzzles():
+    with CHESS_LOCK:
+        j = _load_chess_journal_unlocked()
+    return {
+        "ok": True,
+        "weaknesses": j.get("weaknesses") or {},
+        "puzzles": list(reversed(j.get("puzzles") or []))[:40],
+        "games_count": len(j.get("games") or []),
+    }
+
+
+def get_chess_journal():
+    with CHESS_LOCK:
+        j = _load_chess_journal_unlocked()
+    return {
+        "ok": True,
+        "games_count": len(j.get("games") or []),
+        "weaknesses": j.get("weaknesses") or {},
+        "recent_games": list(reversed(j.get("games") or []))[:20],
+        "puzzles_count": len(j.get("puzzles") or []),
+    }
+
+
+def review_chess_game(payload):
+    import math
+    p = payload if isinstance(payload, dict) else {}
+    fens_in = p.get("fens")
+    pgn = str(p.get("pgn") or "").strip()
+    moves_meta = []
+    if isinstance(fens_in, list) and fens_in:
+        fens = [str(x).strip() for x in fens_in[:CHESS_MAX_PLIES + 1] if _chess_parse_fen_grid(x)]
+        if len(fens) < 2:
+            return {"ok": False, "error": "Need at least 2 valid FEN positions"}
+    elif pgn:
+        fens, moves_meta = _extract_fens_from_pgn(pgn)
+        if len(fens) < 2:
+            return {"ok": False, "error": "Could not parse valid chess moves from PGN"}
+    else:
+        return {"ok": False, "error": "Provide pgn or fens list"}
+
+    sf_bin = find_stockfish_binary()
+    engine_name = "python-fallback"
+    note = "Stockfish binary missing — built-in lightweight evaluator used."
+    eval_graph = []
+    best_moves = []
+    weak_tags = []
+
+    if sf_bin:
+        try:
+            sf_res = _stockfish_eval_fens(sf_bin, fens)
+            eval_graph = [e[0] for e in sf_res]
+            best_moves = [e[1] for e in sf_res]
+            weak_tags = [(_chess_eval_fen_fallback(f) or (0, ""))[1] for f in fens]
+            engine_name = "stockfish"
+            note = f"Analyzed with Stockfish ({os.path.basename(sf_bin)})."
+        except Exception as e:
+            note = f"Stockfish error ({e}) — Python fallback used."
+            sf_bin = None
+
+    if not sf_bin:
+        for f in fens:
+            ev = _chess_eval_fen_fallback(f) or (0, "")
+            eval_graph.append(ev[0])
+            best_moves.append("")
+            weak_tags.append(ev[1])
+
+    counts = {"brilliant": 0, "best": 0, "good": 0, "inaccuracy": 0, "mistake": 0, "blunder": 0}
+    losses = []
+    missed_tactics = []
+    new_puzzles = []
+    weak_delta = {}
+
+    for i in range(len(fens) - 1):
+        mover_is_w = (fens[i].split()[1] == "w")
+        before = eval_graph[i]
+        after = eval_graph[i + 1]
+        cp_loss = (before - after) if mover_is_w else (after - before)
+        cp_loss_pos = max(0, cp_loss)
+        losses.append(min(1000, cp_loss_pos))
+        san_lbl = moves_meta[i][0] if i < len(moves_meta) else f"ply {i + 1}"
+        if cp_loss <= -150 and after * (1 if mover_is_w else -1) > 120:
+            counts["brilliant"] += 1
+        elif cp_loss_pos <= 10:
+            counts["best"] += 1
+        elif cp_loss_pos <= 50:
+            counts["good"] += 1
+        elif cp_loss_pos <= 120:
+            counts["inaccuracy"] += 1
+        elif cp_loss_pos <= 250:
+            counts["mistake"] += 1
+            if i < 12:
+                weak_delta["opening_mistake"] = weak_delta.get("opening_mistake", 0) + 1
+            missed_tactics.append({"ply": i + 1, "move": san_lbl, "type": "mistake", "cp_loss": cp_loss_pos, "best": best_moves[i], "fen": fens[i]})
+        else:
+            counts["blunder"] += 1
+            wtag = weak_tags[i + 1] or ("opening_mistake" if i < 12 else "missed_tactic")
+            if wtag.startswith("hanging_piece"):
+                wkey = "hanging_piece"
+            else:
+                wkey = wtag
+            weak_delta[wkey] = weak_delta.get(wkey, 0) + 1
+            weak_delta["blunder"] = weak_delta.get("blunder", 0) + 1
+            entry = {
+                "ply": i + 1,
+                "move": san_lbl,
+                "type": "blunder",
+                "cp_loss": cp_loss_pos,
+                "best": best_moves[i],
+                "fen": fens[i],
+                "tag": wkey,
+            }
+            missed_tactics.append(entry)
+            new_puzzles.append({
+                "id": f"pz_{int(time.time())}_{i + 1}",
+                "fen": fens[i],
+                "played": san_lbl,
+                "best": best_moves[i] or "",
+                "cp_loss": cp_loss_pos,
+                "tag": wkey,
+                "prompt": f"Find better than {san_lbl} (avoid {wkey.replace('_', ' ')})",
+            })
+
+    avg_loss = sum(losses) / len(losses) if losses else 0.0
+    accuracy = round(max(0.0, min(100.0, 103.1668 * math.exp(-0.04354 * avg_loss) - 3.1669)), 1)
+    saved_at = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+    record = {
+        "saved_at": saved_at,
+        "engine": engine_name,
+        "plies": len(fens) - 1,
+        "accuracy_pct": accuracy,
+        "counts": counts,
+        "top_missed_count": len(missed_tactics),
+    }
+    with CHESS_LOCK:
+        journal = _load_chess_journal_unlocked()
+        journal.setdefault("games", []).append(record)
+        wmap = journal.setdefault("weaknesses", {})
+        for k, v in weak_delta.items():
+            wmap[k] = int(wmap.get(k, 0)) + int(v)
+        if new_puzzles:
+            journal.setdefault("puzzles", []).extend(new_puzzles[:10])
+        _save_chess_journal_unlocked(journal)
+
+    return {
+        "ok": True,
+        "engine": engine_name,
+        "note": note,
+        "saved_at": saved_at,
+        "accuracy_pct": accuracy,
+        "counts": counts,
+        "eval_graph": eval_graph,
+        "top_missed_tactics": missed_tactics[:8],
+        "puzzles_added": min(10, len(new_puzzles)),
+    }
+
+
 def open_system_mode():
     url = f"http://127.0.0.1:{PORT}/?shell=1"
     if IS_WIN:
@@ -716,13 +1252,33 @@ def get_latest_screenshot_path():
     return max(files, key=os.path.getmtime)
 
 
+BLOCKED_BEAM_EXTS = {
+    ".exe", ".bat", ".ps1", ".cmd", ".vbs", ".vbe", ".js", ".jse",
+    ".wsf", ".wsh", ".lnk", ".hta", ".scr", ".msi", ".msp", ".com",
+    ".pif", ".reg", ".dll", ".cpl", ".jar", ".apk", ".sh",
+}
+WIN_RESERVED_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+
+
 def sanitize_beam_filename(raw_name):
     base = os.path.basename(str(raw_name or "").replace("\\", "/")).strip()
     base = re.sub(r"[^a-zA-Z0-9._ -]", "_", base).strip(" .")
     if not base or base in (".", ".."):
         ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         return f"beam_{ts}.bin"
+    stem, ext = os.path.splitext(base)
+    if stem.upper() in WIN_RESERVED_NAMES:
+        base = f"beam_{stem}{ext}"
     return base[:120]
+
+
+def is_blocked_beam_filename(filename):
+    ext = os.path.splitext(str(filename or ""))[1].lower()
+    return ext in BLOCKED_BEAM_EXTS
 
 
 def save_beam_file(raw_name, data_bytes):
@@ -730,8 +1286,11 @@ def save_beam_file(raw_name, data_bytes):
         return {"ok": False, "error": "Empty file payload", "reply": "File khaali hai."}
     if len(data_bytes) > MAX_BEAM_BYTES:
         return {"ok": False, "error": "File exceeds 50 MB limit", "reply": "File 50 MB limit se badi hai."}
-    os.makedirs(BEAM_DIR, exist_ok=True)
     safe = sanitize_beam_filename(raw_name)
+    if is_blocked_beam_filename(safe):
+        ext = os.path.splitext(safe)[1].lower()
+        return {"ok": False, "error": f"Blocked file type: {ext}", "reply": f"Security: {ext} files beam karna allowed nahi hai."}
+    os.makedirs(BEAM_DIR, exist_ok=True)
     out_path = os.path.join(BEAM_DIR, safe)
     if os.path.exists(out_path):
         stem, ext = os.path.splitext(safe)
@@ -1565,11 +2124,45 @@ def answer_web_query(raw):
     return "PC par is sawal ka live jawab nahi mila — internet check karo."
 
 
+def _escape_sendkeys(text):
+    # Escape SendKeys special chars so typed text can never inject Ctrl/Alt/Shift/Enter macros
+    s = str(text or "").replace("\r", " ").replace("\n", " ")[:400]
+    out = []
+    for ch in s:
+        if ch in "+^%~(){}[]":
+            out.append("{" + ch + "}")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _type_text_win(raw_text):
+    safe_keys = _escape_sendkeys(raw_text)
+    if not IS_WIN or not safe_keys:
+        return
+    # Pass text via stdin (never string interpolation — blocks ASCII & Unicode quote breakout)
+    ps = "Add-Type -AssemblyName System.Windows.Forms;$t=[Console]::In.ReadToEnd();if($t){[System.Windows.Forms.SendKeys]::SendWait($t)}"
+    proc = subprocess.Popen(
+        ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    threading.Thread(
+        target=lambda: (proc.communicate(input=safe_keys.encode("utf-8"), timeout=8)),
+        daemon=True,
+    ).start()
+
+
 def execute_cmd(raw):
     cmd = (raw or "").strip()
     lc = cmd.lower()
     STATE["last_cmd"] = cmd
-    if lc in ("theme cyan", "cyan", "stark"):
+    if lc.startswith("type "):
+        txt_raw = cmd[5:]
+        _type_text_win(txt_raw)
+        rep = f"Typed: {txt_raw}"
+    elif re.search(r"(last\s+message|aakhri\s+message|latest\s+message|message\s+padho|read\s+last\s+message)", lc):
+        rep = get_last_notif_reply()
+    elif lc in ("theme cyan", "cyan", "stark"):
         STATE["theme"] = "cyan"; rep = "Theme -> STARK CYAN"
     elif lc in ("theme gold", "gold"):
         STATE["theme"] = "gold"; rep = "Theme -> MARK-85 GOLD"
@@ -1631,6 +2224,8 @@ def execute_cmd(raw):
         rep = close_active_app()
     elif "chrome" in lc:
         webbrowser.open("https://www.google.com"); rep = "Browser opened"
+    elif lc in ("play pause", "play/pause", "pause", "play", "media", "media toggle", "media play", "media pause", "resume"):
+        press_vk("0xB3"); rep = "Media toggled"
     elif lc.startswith("play latest ") or lc.startswith("latest "):
         q = re.sub(r"^(play\s+)?latest\s+", "", cmd, flags=re.I).strip()
         rep = open_youtube_query(q, latest=True)
@@ -1681,19 +2276,13 @@ def execute_cmd(raw):
         press_vk("0xAE", 3); rep = "Volume down"
     elif "play" in lc or "pause" in lc or "media" in lc:
         press_vk("0xB3"); rep = "Media toggled"
+    elif "scroll" in lc and ("up" in lc or "upar" in lc or "page up" in lc):
+        press_vk("0x21"); rep = "Scrolled up"
     elif "scroll" in lc:
         press_vk("0x22"); rep = "Scrolled down"
     elif "shot" in lc or "screenshot" in lc:
         shot = save_screenshot()
         rep = shot.get("reply", "Screenshot captured")
-    elif lc.startswith("type "):
-        txt = cmd[5:].replace("'", "''")
-        if IS_WIN and txt:
-            ps = f"Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.SendKeys]::SendWait('{txt}')"
-            subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps])
-        rep = f"Typed: {cmd[5:]}"
-    elif re.search(r"(last\s+message|aakhri\s+message|latest\s+message|message\s+padho|read\s+last\s+message)", lc):
-        rep = get_last_notif_reply()
     elif "status" in lc or "battery" in lc or "ram" in lc or "cpu" in lc:
         rep = f"Boss, PC CPU {STATE['cpu']} percent, RAM {STATE['ram']} percent, Disk {STATE['disk_gb']} GB free, Battery {STATE['bat']} percent."
     elif re.search(r"(\?|\b(?:kya|kaun|kahan|kaha|kab|kaise|who|what|where|when|why|how|tell me|batao|btao|define|meaning)\b)", lc):
@@ -1833,6 +2422,7 @@ HUD_HTML = r"""<!DOCTYPE html>
         <button class="btn" id="odB">⚡ Overdrive</button>
         <button class="btn" id="updB">↻ Update</button>
         <button class="btn" id="vkB" title="AI Vision Key Setup">🔑 Vision</button>
+        <button class="btn" id="chB" title="Chess Review & Blunder Puzzles">♟ Chess</button>
         <button class="btn" id="asB" title="Start with Windows">🚀 Startup</button>
         <button class="btn act" id="sysB" title="Open Fullscreen IGRIS System Mode">🖥 System</button>
       </div>
@@ -1840,8 +2430,9 @@ HUD_HTML = r"""<!DOCTYPE html>
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;border-bottom:1px solid rgba(var(--rgb),.3);padding-bottom:10px;margin-bottom:14px">
           <div style="font-size:1.15rem;font-weight:900;letter-spacing:2px;color:var(--h);text-shadow:0 0 12px var(--c)">IGRIS SYSTEM MODE <span id="ssWake" style="font-size:.66rem;font-weight:700;padding:3px 8px;border:1px solid rgba(var(--rgb),.45);border-radius:99px;margin-left:8px;color:var(--c)">🎙️ Wake</span></div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
-            <button class="btn" type="button" onclick="$('vkB').click()">🔑 AI Vision</button>
-            <button class="btn" type="button" onclick="$('asB').click()" id="ssAsB">🚀 Startup</button>
+            <button class="btn" type="button" onclick="document.getElementById('vkB').click()">🔑 AI Vision</button>
+            <button class="btn" type="button" onclick="document.getElementById('chB').click()">♟ Chess</button>
+            <button class="btn" type="button" onclick="document.getElementById('asB').click()" id="ssAsB">🚀 Startup</button>
             <button class="btn rd" type="button" id="ssExit">✕ Exit Shell (Esc)</button>
           </div>
         </div>
@@ -1894,6 +2485,19 @@ HUD_HTML = r"""<!DOCTYPE html>
           <input id="vkInp" type="password" class="inp" style="width:100%" placeholder="Paste API key (saved locally)">
           <button id="vkSave" class="btn act" type="button" style="width:100%;padding:6px">Save AI Vision Key</button>
           <div style="font-size:.6rem;color:var(--mut)">Saved to %LOCALAPPDATA%\IGRIS\config.json · never returned or logged.</div>
+        </div>
+      </div>
+      <div id="chBox" style="display:none;position:fixed;inset:0;z-index:100;background:rgba(1,9,15,.88);align-items:center;justify-content:center;padding:12px">
+        <div style="width:520px;max-width:95vw;max-height:90vh;overflow-y:auto;background:#04131c;border:1px solid #ffd54f;border-radius:12px;padding:14px;box-shadow:0 0 28px rgba(255,213,79,.18);display:flex;flex-direction:column;gap:8px;font-size:.72rem">
+          <div style="display:flex;justify-content:space-between;align-items:center;color:#ffe699;font-weight:800"><span>♟ CHESS REVIEW & BLUNDER PUZZLES (FAIR-PLAY)</span><button class="btn" id="chClose" type="button">✕</button></div>
+          <textarea id="chPgn" class="inp" rows="4" style="width:100%;font-family:monospace;font-size:.66rem;resize:vertical" placeholder="Paste PGN here (e.g. 1. e4 e5 2. Nf3 Nc6 3. Bc4 Nd4 4. Nxe5 Qg5)"></textarea>
+          <div style="display:flex;gap:6px">
+            <button id="chRun" class="btn act" type="button" style="flex:1;padding:6px">Analyze Game</button>
+            <button id="chLoadPz" class="btn" type="button" style="flex:1;padding:6px">Load My Blunder Puzzles</button>
+          </div>
+          <div id="chStat" style="color:var(--mut)">Ready — uses Stockfish if installed, else Python fallback.</div>
+          <div id="chGraph" style="height:64px;background:rgba(0,0,0,.35);border:1px solid rgba(var(--rgb),.25);border-radius:8px;display:none;padding:4px"></div>
+          <div id="chRes" style="display:flex;flex-direction:column;gap:5px"></div>
         </div>
       </div>
       <input type="file" id="mp3In" accept="audio/*" style="display:none">
@@ -2193,7 +2797,41 @@ HUD_HTML = r"""<!DOCTYPE html>
       $("vkStat").textContent=j.configured?`Configured: ${j.provider} (${j.source})`:"Not configured — paste key below";
     }catch(e){$("vkStat").textContent="Status check failed";}
   }
+  function escHtml(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
   $("vkB").onclick=()=>{$("vkBox").style.display="flex";loadVkStatus();};
+  $("chB").onclick=()=>{$("chBox").style.display="flex";};
+  $("chClose").onclick=()=>{$("chBox").style.display="none";};
+  $("chRun").onclick=async()=>{
+    const pgn=$("chPgn").value.trim();
+    if(!pgn){$("chStat").textContent="PGN paste karo pehle.";return;}
+    $("chStat").textContent="Analyzing game...";$("chRes").innerHTML="";
+    try{
+      const r=await fetch("/chess/review",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pgn})});
+      const j=await r.json();
+      if(!j.ok){$("chStat").textContent="Error: "+(j.error||"failed");return;}
+      const c=j.counts||{};
+      $("chStat").textContent=`${j.engine} · Accuracy ${j.accuracy_pct}% · ${j.note||""}`;
+      const evs=Array.isArray(j.eval_graph)?j.eval_graph:[];
+      if(evs.length>1){
+        const w=480,h=54,pts=evs.map((v,i)=>{const cl=Math.max(-800,Math.min(800,v));const x=(i/(evs.length-1))*w;const y=h/2-(cl/800)*(h/2-4);return `${x.toFixed(1)},${y.toFixed(1)}`;}).join(" ");
+        $("chGraph").style.display="block";
+        $("chGraph").innerHTML=`<svg width="100%" height="${h}" viewBox="0 0 ${w} ${h}"><line x1="0" y1="${h/2}" x2="${w}" y2="${h/2}" stroke="#334155" stroke-dasharray="4"/><polyline fill="none" stroke="#ffd54f" stroke-width="2" points="${pts}"/></svg>`;
+      }
+      const badges=`<div class="blk" style="display:flex;gap:8px;flex-wrap:wrap;justify-content:space-around"><span>💎 ${c.brilliant||0}</span><span>✅ ${c.best||0}</span><span>👍 ${c.good||0}</span><span>?! ${c.inaccuracy||0}</span><span>? ${c.mistake||0}</span><span>?? ${c.blunder||0}</span></div>`;
+      const items=(j.top_missed_tactics||[]).map(m=>`<div class="blk">${escHtml(m.type.toUpperCase())} · ${escHtml(m.move)} (-${escHtml(m.cp_loss)} cp)${m.best?` · Best: <b>${escHtml(m.best)}</b>`:""}</div>`).join("");
+      $("chRes").innerHTML=badges+(items||`<div class="blk">Clean game — koi major blunder nahi!</div>`);
+    }catch(e){$("chStat").textContent="Review error.";}
+  };
+  $("chLoadPz").onclick=async()=>{
+    $("chStat").textContent="Loading blunder puzzles...";
+    try{
+      const j=await(await fetch("/chess/puzzles")).json();
+      const ws=Object.entries(j.weaknesses||{}).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,v])=>`${escHtml(k)}: ${escHtml(v)}`).join(" · ");
+      $("chStat").textContent=`Games: ${j.games_count||0}`+(ws?` · Weaknesses: ${ws}`:"");
+      const ps=j.puzzles||[];
+      $("chRes").innerHTML=ps.length?ps.slice(0,6).map(p=>`<div class="blk"><b>${escHtml(p.prompt)}</b><div style="color:var(--mut);font-size:.6rem;word-break:break-all;margin-top:2px">FEN: ${escHtml(p.fen)}</div><button class="btn" type="button" style="margin-top:4px;font-size:.6rem" onclick="this.textContent='${p.best?("Best: "+escHtml(p.best)):"Avoid "+escHtml(p.played)}'">Show Hint</button></div>`).join(""):`<div class="blk">Abhi koi blunder puzzle saved nahi hai — pehle ek game analyze karo.</div>`;
+    }catch(e){$("chStat").textContent="Puzzle load error.";}
+  };
   $("vkClose").onclick=()=>{$("vkBox").style.display="none";$("vkInp").value="";};
   $("vkSave").onclick=async()=>{
     const api_key=$("vkInp").value.trim(),provider=$("vkProv").value;
@@ -2298,7 +2936,7 @@ HUD_HTML = r"""<!DOCTYPE html>
       nh.shift();nh.push(s.net_kb);
       ng.clearRect(0,0,220,44);const pk=Math.max(...nh,20);ng.strokeStyle=TH[cur].c;ng.lineWidth=1.6;ng.beginPath();nh.forEach((v,i)=>{const x=i/31*220,y=40-(v/pk)*34;i?ng.lineTo(x,y):ng.moveTo(x,y);});ng.stroke();
     }catch(e){}
-    try{const fl=await(await fetch("/files")).json();$("fc").textContent=fl.length;$("fl").innerHTML=fl.map(f=>`<li class="fi"><span class="fn">${f.name}</span><span style="color:var(--mut)">${f.size}</span></li>`).join("");}catch(e){}
+    try{const fl=await(await fetch("/files")).json();$("fc").textContent=fl.length;$("fl").innerHTML=fl.map(f=>`<li class="fi"><span class="fn">${escHtml(f.name)}</span><span style="color:var(--mut)">${escHtml(f.size)}</span></li>`).join("");}catch(e){}
   }
   setInterval(()=>{const d=new Date();$("clk").textContent=d.toTimeString().slice(0,8);const u=Math.floor((Date.now()-t0)/1000);$("upt").textContent=String(Math.floor(u/3600)).padStart(2,"0")+":"+String(Math.floor(u%3600/60)).padStart(2,"0")+":"+String(u%60).padStart(2,"0");},1000);
   setInterval(()=>{poll();if(shellEl.style.display==="block")loadBrainPanels();},2200);poll();
@@ -2656,6 +3294,16 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 res = load_phone_backup()
                 self._send(200 if res.get("ok") else 404, json.dumps(res))
+        elif p == "/chess/puzzles":
+            if not _is_local_or_lan(self.client_address[0]):
+                self._send(403, json.dumps({"ok": False, "error": "Local/LAN only"}))
+            else:
+                self._send(200, json.dumps(get_chess_puzzles()))
+        elif p == "/chess/journal":
+            if not _is_local_or_lan(self.client_address[0]):
+                self._send(403, json.dumps({"ok": False, "error": "Local/LAN only"}))
+            else:
+                self._send(200, json.dumps(get_chess_journal()))
         elif p == "/sfx/custom":
             if os.path.isfile(SFX_CACHE):
                 with open(SFX_CACHE, "rb") as f:
@@ -2804,6 +3452,16 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 j = json.loads(body.decode("utf-8") or "{}")
                 res = save_phone_backup(j)
+                self._send(200 if res.get("ok") else 400, json.dumps(res))
+            except Exception as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}))
+        elif p.path == "/chess/review":
+            if not _is_local_or_lan(self.client_address[0]):
+                self._send(403, json.dumps({"ok": False, "error": "Local/LAN only"}))
+                return
+            try:
+                j = json.loads(body.decode("utf-8") or "{}")
+                res = review_chess_game(j)
                 self._send(200 if res.get("ok") else 400, json.dumps(res))
             except Exception as e:
                 self._send(400, json.dumps({"ok": False, "error": str(e)}))

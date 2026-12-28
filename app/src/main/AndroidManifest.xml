@@ -88,7 +88,14 @@
             android:name=".IgrisWakeService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
-            <service android:name=".ChessOverlayService" android:exported="false" android:foregroundServiceType="mediaProjection" />
+            <service
+                android:name=".ChessOverlayService"
+                android:exported="false"
+                android:foregroundServiceType="specialUse">
+                <property
+                    android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                    android:value="Fair-play visual chess coaching overlay (no auto-click or tap automation)" />
+            </service>
             <activity
             android:name=".WakeOrbActivity"
             android:exported="false"
