@@ -23,7 +23,7 @@ except ImportError:
     psutil = None
 
 PORT = 8765
-VERSION = 'v6.4'
+VERSION = 'v6.6'
 RAW_PY_URL = 'https://raw.githubusercontent.com/lokkking1-beep/igris-android/main/pc/igris_pc.py'
 CACHE_DIR = os.path.join(os.getenv('LOCALAPPDATA') or os.path.expanduser('~'), 'IGRIS')
 HUD_CACHE = os.path.join(CACHE_DIR, 'hud_cache.html')
@@ -42,6 +42,7 @@ STATE = {
     "last_cmd": "v5.0 boot",
     "last_reply": "Stark Expo Hyper-Engine online",
     "last_seq": 0,
+    "last_ping": 0.0,
     "theme": "cyan",
     "host": platform.node(),
 }
@@ -337,10 +338,13 @@ def execute_cmd(raw):
             ps = f"Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.SendKeys]::SendWait('{txt}')"
             subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps])
         rep = f"Typed: {cmd[5:]}"
+    elif "status" in lc or "battery" in lc or "ram" in lc or "cpu" in lc:
+        rep = f"Boss, PC CPU {STATE['cpu']} percent, RAM {STATE['ram']} percent, Disk {STATE['disk_gb']} GB free, Battery {STATE['bat']} percent."
     else:
         rep = f"Executed: {cmd}"
     STATE["last_reply"] = rep
     STATE["last_seq"] = STATE.get("last_seq", 0) + 1
+    STATE["last_ping"] = time.time()
     speak_win(rep)
     return rep
 
@@ -1254,8 +1258,10 @@ def start_floating_orb():
                 sub = str(STATE.get("last_reply", "Done, boss."))[:28]
                 scol = "#fff2bf"
             else:
-                sub = f"CPU {STATE.get('cpu', 0)}%  ·  RAM {STATE.get('ram', 0)}%"
-                scol = "#d9a23b"
+                linked = (time.time() - STATE.get("last_ping", 0.0)) < 90
+                dot = "● LINKED  ·  " if linked else ""
+                sub = f"{dot}CPU {STATE.get('cpu', 0)}%  ·  RAM {STATE.get('ram', 0)}%"
+                scol = "#7dffb3" if linked else "#d9a23b"
             cv.create_text(cx, 232, text=sub, fill=scol, font=("Segoe UI", 7, "bold"))
             cv.create_text(cx, 248, text="CLICK TO OPEN HUD", fill="#8c6724", font=("Segoe UI", 6, "bold"))
             root.after(28, tick)
@@ -1265,10 +1271,40 @@ def start_floating_orb():
     except Exception as e:
         print("Orb error:", e)
 
+def udp_discovery_loop():
+    """Zero-config LAN auto-discovery so the Igris phone app ALWAYS finds PC even when DHCP IP changes."""
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("0.0.0.0", 8766))
+        while True:
+            try:
+                data, addr = sock.recvfrom(256)
+                if b"IGRIS_DISCOVER" in data:
+                    sock.sendto(f"IGRIS_PC:{PORT}:{platform.node()}:{VERSION}".encode("utf-8"), addr)
+            except Exception:
+                pass
+    except Exception as e:
+        print("UDP discovery note:", e)
+
+
+def _already_running():
+    try:
+        r = urllib.request.urlopen(f"http://127.0.0.1:{PORT}/status", timeout=0.6)
+        return r.status == 200
+    except Exception:
+        return False
+
+
 def main():
+    if _already_running():
+        print(f"IGRIS PC already running on port {PORT} — opening HUD instead of duplicate!")
+        webbrowser.open(f"http://127.0.0.1:{PORT}/hud")
+        return
     ip = local_ip()
-    print(f"IGRIS PC v6.4 (Cinema Floating Golden IGRIS Orb): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
+    print(f"IGRIS PC v6.6 (Single-Instance Lock + Live Phone Link + Auto-Discovery): http://127.0.0.1:{PORT}/hud | Network: http://{ip}:{PORT}/hud")
     threading.Thread(target=stats_loop, daemon=True).start()
+    threading.Thread(target=udp_discovery_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     threading.Thread(target=lambda: (time.sleep(0.8), webbrowser.open(f"http://127.0.0.1:{PORT}/hud")), daemon=True).start()
     if IS_WIN:
