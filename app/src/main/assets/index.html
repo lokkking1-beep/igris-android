@@ -290,11 +290,24 @@
 
     /* Modal */
     .modal-backdrop {
-      position: fixed; inset: 0; background: rgba(0,0,0,0.7);
-      backdrop-filter: blur(5px); z-index: 50; display: none;
+      position: fixed; inset: 0; background: rgba(0,0,0,0.78);
+      backdrop-filter: blur(6px); z-index: 2147483645; display: none;
       align-items: center; justify-content: center; padding: 14px;
     }
     .modal-backdrop.open { display: flex; }
+    body.igris-modal-open #igrisHubFab,
+    body.igris-modal-open #igrisKeyFab,
+    body.igris-modal-open #igrisWeatherFab,
+    body.igris-modal-open #igrisDebugFab,
+    body.igris-modal-open #igrisCoreFab,
+    body.igris-modal-open #igrisCyberFab,
+    body.igris-modal-open #igrisBugBtn,
+    body.igris-modal-open #floatingJarvis,
+    body.igris-modal-open #miniOrbCanvas {
+      opacity: 0 !important;
+      pointer-events: none !important;
+      transition: opacity 0.15s ease;
+    }
     .modal {
       width: 100%; max-width: 680px; max-height: 88vh; overflow-y: auto;
       background: var(--panel-solid); border: 1px solid var(--border-strong);
@@ -1903,16 +1916,22 @@
 
     // === Option 2: Dynamic Groq AI TTS (auto-discovery + 24h keyTail cache + 30m cooldown) ===
     window.igrisGroqTts = (() => {
-      const CACHE_KEY = "igris_groq_tts_models_v1";
-      const COOLDOWN_KEY = "igris_groq_tts_cooldown_until";
-      const TOAST_KEY = "igris_groq_tts_toast_ts";
+      const CACHE_KEY = "igris_groq_tts_models_v2";
+      const COOLDOWN_KEY = "igris_groq_tts_cooldown_until_v2";
+      const TOAST_KEY = "igris_groq_tts_toast_ts_v2";
       const TTL_MS = 24 * 60 * 60 * 1000;
       const COOLDOWN_MS = 30 * 60 * 1000;
       const INCLUDE_RE = /playai|orpheus|tts|speech/i;
-      const EXCLUDE_RE = /whisper|transcribe/i;
+      const EXCLUDE_RE = /whisper|transcribe|arabic|saudi/i;
       let activeAudio = null;
       let activeUrl = null;
       let lastStatus = "idle";
+
+      // One-time cleanup of old v1 cache that may hold Arabic TTS models
+      try {
+        localStorage.removeItem("igris_groq_tts_models_v1");
+        localStorage.removeItem("igris_groq_tts_cooldown_until");
+      } catch (_) {}
 
       function cleanKey(raw) {
         let s = String(raw || "").trim();
@@ -1940,7 +1959,7 @@
       function setCooldown(reason) {
         try { localStorage.setItem(COOLDOWN_KEY, String(Date.now() + COOLDOWN_MS)); } catch (_) {}
         logInfo("Groq TTS cooldown 30m: " + reason);
-        notifyOnce("Groq TTS unavailable (" + reason + ") — using Android TTS.");
+        notifyOnce(reason + " — using Android TTS.");
       }
       function isInCooldown() {
         try { return Date.now() < Number(localStorage.getItem(COOLDOWN_KEY) || 0); } catch (_) { return false; }
@@ -1991,11 +2010,11 @@
             if (INCLUDE_RE.test(id) && !EXCLUDE_RE.test(id) && !ids.includes(id)) ids.push(id);
           }
           ids.sort((a, b) => {
-            const rank = (x) => /orpheus/i.test(x) ? 0 : (/playai/i.test(x) ? 1 : 2);
+            const rank = (x) => /orpheus-v1-english/i.test(x) ? 0 : (/playai-tts/i.test(x) ? 1 : (/english/i.test(x) ? 2 : 3));
             return rank(a) - rank(b);
           });
           saveCache(key, ids, cached && cached.workingModel);
-          logInfo("Groq TTS discovered " + ids.length + " models" + (ids.length ? (": " + ids.join(", ")) : " (none active)"));
+          logInfo("Groq TTS discovered " + ids.length + " English models" + (ids.length ? (": " + ids.join(", ")) : " (none active)"));
           return ids;
         } catch (e) {
           logInfo("Groq TTS /models err: " + (e && e.message ? e.message : e));
@@ -2015,8 +2034,9 @@
         if (!clean) return { ok: false, reason: "empty text" };
         const models = await discoverModels(!!opts.force);
         if (!models.length) {
-          setCooldown("no active TTS model on Groq key");
-          return { ok: false, reason: "no active TTS model on Groq key" };
+          const msg = "Groq key par koi English TTS model active nahi hai";
+          setCooldown(msg);
+          return { ok: false, reason: msg };
         }
         const preferredVoice = opts.voice || (state && state.groqTtsVoice) || "auto";
         let lastErr = "unknown";
@@ -2048,10 +2068,13 @@
                 break;
               }
               const errTxt = await r.text().catch(() => "");
-              lastErr = "HTTP " + r.status + " (" + mdl + "): " + errTxt.slice(0, 80);
+              const needsTerms = /requires terms|terms/i.test(errTxt);
+              lastErr = needsTerms
+                ? ("Groq console me " + mdl + " ke terms accept karo")
+                : ("HTTP " + r.status + " (" + mdl + "): " + errTxt.slice(0, 80));
               if (r.status === 400 && /format|response_format/i.test(errTxt) && fmt === "wav") continue;
               if (r.status === 400 || r.status === 401 || r.status === 403 || r.status === 404 || r.status === 429) {
-                setCooldown(/terms/i.test(errTxt) ? ("terms not accepted " + r.status) : ("HTTP " + r.status));
+                setCooldown(needsTerms ? ("Groq TTS terms accept karo (" + mdl + ")") : ("Groq TTS HTTP " + r.status));
                 return { ok: false, reason: lastErr };
               }
               break;
@@ -2075,6 +2098,30 @@
         COOLDOWN_KEY
       };
     })();
+
+    function stopAllIgrisAudio() {
+      try { if (window.igrisGroqTts && typeof window.igrisGroqTts.stop === "function") window.igrisGroqTts.stop(); } catch (_) {}
+      try {
+        if (typeof activeIntroAudio !== "undefined" && activeIntroAudio) {
+          activeIntroAudio.pause();
+          activeIntroAudio.currentTime = 0;
+          activeIntroAudio = null;
+        }
+      } catch (_) {}
+      try {
+        document.querySelectorAll("audio").forEach((a) => {
+          try { a.pause(); a.currentTime = 0; } catch (_) {}
+        });
+      } catch (_) {}
+      try { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); } catch (_) {}
+      try {
+        if (window.IgrisNative) {
+          if (typeof window.IgrisNative.stopSpeak === "function") window.IgrisNative.stopSpeak();
+          if (typeof window.IgrisNative.stopSpeaking === "function") window.IgrisNative.stopSpeaking();
+        }
+      } catch (_) {}
+    }
+    window.stopAllIgrisAudio = stopAllIgrisAudio;
 
         function speakFallbackAndroid(clean) {
       // 1) Prefer native Android Google TTS when inside APK (much clearer & human-like)
@@ -4735,6 +4782,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       body.querySelector("#backArtBtn").addEventListener("click", () => openCenter("artifacts"));
       body.querySelector("#copyArtBtn").addEventListener("click", () => copyText(art.content));
       $("modalBackdrop").classList.add("open");
+      document.body.classList.add("igris-modal-open");
     }
 
     // Command Center Modal (5 Tabs)
@@ -4935,6 +4983,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           }
         });
         body.querySelector("#sTestCallAnnBtn").addEventListener("click", () => {
+          stopAllIgrisAudio();
           if (window.IgrisNative && typeof window.IgrisNative.testCallAnnouncer === "function") {
             window.IgrisNative.testCallAnnouncer();
             showToast("Testing Call Announcer on Alarm channel...");
@@ -4956,6 +5005,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         body.querySelector("#sRate").addEventListener("input", (e) => { body.querySelector("#vrVal").textContent = e.target.value; });
         body.querySelector("#sPitch").addEventListener("input", (e) => { body.querySelector("#vpVal").textContent = e.target.value; });
         body.querySelector("#testVoiceBtn").addEventListener("click", async () => {
+          stopAllIgrisAudio();
           state.voiceEngine = body.querySelector("#sVoiceEngine").value;
           state.groqTtsVoice = body.querySelector("#sGroqVoice").value;
           state.voiceLang = body.querySelector("#sLang").value;
@@ -4963,7 +5013,6 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           state.voicePitch = parseFloat(body.querySelector("#sPitch").value);
           state.sfxEnabled = body.querySelector("#sSfx").checked;
           storage.set("igris_sfx", state.sfxEnabled);
-          playSfx("core");
           const sample = "Namaste! Main Igris hoon. Ab main aapki halki aawaz bhi aasani se sun sakta hoon aur insaan ki tarah baat kar sakta hoon.";
           const stEl = body.querySelector("#sTtsStatus");
           if (state.voiceEngine === "auto" && window.igrisGroqTts) {
@@ -5024,9 +5073,15 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         });
       }
       $("modalBackdrop").classList.add("open");
+      document.body.classList.add("igris-modal-open");
     }
 
-    function closeModal() { $("modalBackdrop").classList.remove("open"); setStatus("idle", "Ready."); }
+    function closeModal() {
+      $("modalBackdrop").classList.remove("open");
+      const dg = document.getElementById("igrisDebugModal");
+      if (!dg || !dg.classList.contains("open")) document.body.classList.remove("igris-modal-open");
+      setStatus("idle", "Ready.");
+    }
 
     // Wire Listeners
     $("introBtn").addEventListener("click", () => { playSfx("core"); });
@@ -8162,9 +8217,17 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
   const closeBtn = document.getElementById('dgCloseBtn');
   const status = document.getElementById('dgStatus');
 
-  fab.addEventListener('click', () => { render(); modal.classList.add('open'); });
-  closeBtn.addEventListener('click', () => modal.classList.remove('open'));
-  modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
+  const syncBodyModal = () => {
+    const mb = document.getElementById('modalBackdrop');
+    if (modal.classList.contains('open') || (mb && mb.classList.contains('open'))) {
+      document.body.classList.add('igris-modal-open');
+    } else {
+      document.body.classList.remove('igris-modal-open');
+    }
+  };
+  fab.addEventListener('click', () => { render(); modal.classList.add('open'); syncBodyModal(); });
+  closeBtn.addEventListener('click', () => { modal.classList.remove('open'); syncBodyModal(); });
+  modal.addEventListener('click', (e) => { if (e.target === modal) { modal.classList.remove('open'); syncBodyModal(); } });
 
   modal.querySelectorAll('.dg-tab').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -9001,54 +9064,57 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         return;
       }
       var built = getInstalledBuild();
-      var uiRes = await fetch("https://api.github.com/repos/lokkking1-beep/igris-android/commits?path=app/src/main/assets/index.html&per_page=15", { cache: "no-store" });
-      if (uiRes.status === 403 || uiRes.status === 429) {
+      var latestBuild = built;
+      var apkAhead = 0;
+      var relRes = await fetch("https://api.github.com/repos/lokkking1-beep/igris-android/releases/latest", { cache: "no-store" });
+      if (relRes.status === 403 || relRes.status === 429) {
         el.textContent = "GitHub API limit — tap Update button";
         return;
       }
-      var newUiCount = 0;
-      var maxUiVer = CURRENT_UI_VER;
-      if (uiRes.ok) {
-        var commits = await uiRes.json();
-        if (Array.isArray(commits)) {
-          for (var i = 0; i < commits.length; i++) {
-            var msg = String((commits[i] && commits[i].commit && commits[i].commit.message) || "");
-            var m = msg.match(/\bv(\d+)\b/i);
-            if (m) {
-              var v = Number(m[1]) || 0;
-              if (v > CURRENT_UI_VER) {
-                newUiCount++;
-                if (v > maxUiVer) maxUiVer = v;
-              }
+      var rel = null;
+      if (relRes.ok) {
+        rel = await relRes.json();
+        var txt = String((rel && rel.name) || "") + " " + String((rel && rel.tag_name) || "");
+        var nums = txt.match(/\d+/g);
+        if (nums && nums.length) {
+          latestBuild = Number(nums[nums.length - 1]) || built;
+          if (built > 0 && latestBuild > built) apkAhead = latestBuild - built;
+        }
+      }
+
+      if (built > 0 && relRes.ok && built >= latestBuild) {
+        el.style.borderColor = "rgba(74,222,128,0.45)";
+        el.style.background = "rgba(22,163,74,0.16)";
+        el.style.color = "#bbf7d0";
+        el.textContent = "🟢 Up to date (Build #" + built + ")";
+        return;
+      }
+
+      var total = apkAhead;
+      if (total === 0 && built === 0) {
+        var uiRes = await fetch("https://api.github.com/repos/lokkking1-beep/igris-android/commits?path=app/src/main/assets/index.html&per_page=15", { cache: "no-store" });
+        if (uiRes.ok) {
+          var commits = await uiRes.json();
+          if (Array.isArray(commits)) {
+            for (var i = 0; i < commits.length; i++) {
+              var msg = String((commits[i] && commits[i].commit && commits[i].commit.message) || "");
+              var m = msg.match(/\bv(\d+)\b/i);
+              if (m && (Number(m[1]) || 0) > CURRENT_UI_VER) total++;
             }
           }
         }
       }
 
-      var apkAhead = 0;
-      var latestBuild = built;
-      var relRes = await fetch("https://api.github.com/repos/lokkking1-beep/igris-android/releases/latest", { cache: "no-store" });
-      if (relRes.ok) {
-        var rel = await relRes.json();
-        var txt = String((rel && rel.name) || "") + " " + String((rel && rel.tag_name) || "");
-        var nums = txt.match(/\d+/g);
-        if (nums && nums.length) {
-          latestBuild = Number(nums[nums.length - 1]) || built;
-          if (latestBuild > built && built > 0) apkAhead = latestBuild - built;
-        }
-      }
-
-      var total = Math.max(newUiCount, apkAhead);
       if (total > 0) {
         el.style.borderColor = "rgba(251,146,60,0.65)";
         el.style.background = "rgba(234,88,12,0.18)";
         el.style.color = "#fed7aa";
-        el.textContent = "🟠 " + total + (total === 1 ? " update" : " updates") + " available (v" + maxUiVer + " • Build #" + latestBuild + ")";
+        el.textContent = "🟠 " + total + (total === 1 ? " update" : " updates") + " available (Build #" + latestBuild + ")";
       } else {
         el.style.borderColor = "rgba(74,222,128,0.45)";
         el.style.background = "rgba(22,163,74,0.16)";
         el.style.color = "#bbf7d0";
-        el.textContent = "🟢 Up to date (no new updates)";
+        el.textContent = built > 0 ? ("🟢 Up to date (Build #" + built + ")") : "🟢 Up to date (no new updates)";
       }
     } catch (e) {
       el.textContent = "Check updates (tap button below)";

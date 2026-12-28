@@ -778,7 +778,7 @@ class WakeOrbActivity : Activity() {
     @Volatile private var orbTtsReady = false
     private var orbMediaPlayer: android.media.MediaPlayer? = null
 
-    private fun getGroqTtsPrefs() = getSharedPreferences("igris_groq_tts_prefs", android.content.Context.MODE_PRIVATE)
+    private fun getGroqTtsPrefs() = getSharedPreferences("igris_groq_tts_prefs_v2", android.content.Context.MODE_PRIVATE)
 
     private fun readOrbGroqKey(): String {
         return try {
@@ -798,7 +798,7 @@ class WakeOrbActivity : Activity() {
             return cached
         }
         val includeRe = Regex("playai|orpheus|tts|speech", RegexOption.IGNORE_CASE)
-        val excludeRe = Regex("whisper|transcribe", RegexOption.IGNORE_CASE)
+        val excludeRe = Regex("whisper|transcribe|arabic|saudi", RegexOption.IGNORE_CASE)
         return try {
             val conn = (java.net.URL("https://api.groq.com/openai/v1/models").openConnection() as java.net.HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -821,9 +821,10 @@ class WakeOrbActivity : Activity() {
             }
             val ordered = list.distinct().sortedBy {
                 when {
-                    it.contains("orpheus", true) -> 0
-                    it.contains("playai", true) -> 1
-                    else -> 2
+                    it.contains("orpheus-v1-english", true) -> 0
+                    it.contains("playai-tts", true) -> 1
+                    it.contains("english", true) -> 2
+                    else -> 3
                 }
             }
             prefs.edit()

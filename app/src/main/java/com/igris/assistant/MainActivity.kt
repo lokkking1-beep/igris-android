@@ -352,7 +352,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     fun stopNativeSpeech() {
-        tts?.stop()
+        try { tts?.stop() } catch (_: Exception) {}
+        runOnUiThread {
+            try {
+                introPlayer?.let {
+                    if (it.isPlaying) it.stop()
+                    it.release()
+                }
+            } catch (_: Exception) {}
+            introPlayer = null
+        }
     }
 
     private fun getCachedAudioFile(safeName: String): File {

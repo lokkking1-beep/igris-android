@@ -981,11 +981,11 @@ def _igris_chime():
         pass
 
 
-GROQ_TTS_CACHE_FILE = os.path.join(CACHE_DIR, "groq_tts_cache.json")
+GROQ_TTS_CACHE_FILE = os.path.join(CACHE_DIR, "groq_tts_cache_v2.json")
 GROQ_TTS_TTL_SEC = 24 * 60 * 60
 GROQ_TTS_COOLDOWN_SEC = 30 * 60
 GROQ_TTS_INCLUDE_RE = re.compile(r"playai|orpheus|tts|speech", re.I)
-GROQ_TTS_EXCLUDE_RE = re.compile(r"whisper|transcribe", re.I)
+GROQ_TTS_EXCLUDE_RE = re.compile(r"whisper|transcribe|arabic|saudi", re.I)
 
 
 def _load_groq_tts_key():
@@ -1059,7 +1059,7 @@ def discover_groq_tts_models(groq_key, force_refresh=False):
             if mid and GROQ_TTS_INCLUDE_RE.search(mid) and not GROQ_TTS_EXCLUDE_RE.search(mid):
                 if mid not in found:
                     found.append(mid)
-        found.sort(key=lambda x: (0 if "orpheus" in x.lower() else (1 if "playai" in x.lower() else 2), x))
+        found.sort(key=lambda x: (0 if "orpheus-v1-english" in x.lower() else (1 if "playai-tts" in x.lower() else (2 if "english" in x.lower() else 3)), x))
         cache["key_tail"] = tail
         cache["ts"] = now
         cache["models"] = found
