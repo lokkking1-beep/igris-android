@@ -1035,6 +1035,69 @@ class WakeOrbActivity : Activity() {
             }
         }
 
+        // 00j. Phone Contact Lookup ("rohit ka number kya hai", "number of papa")
+        val contactLookupMatch =
+            Regex("^(.+?)\\s+(?:ka|ki|ke|का|की|के)?\\s*(?:phone|mobile|contact|फोन|मोबाइल|कांटेक्ट)?\\s*(?:number|no\\.?|नंबर)\\s*(?:kya\\s+hai|batao|btao|dikhao|de|do|please|pls|क्या\\s+है|बताओ|दिखाओ)?[?!.,।]*$").find(normCmd)
+                ?: Regex("^(?:what\\s+is\\s+|tell\\s+me\\s+|find\\s+|get\\s+|show\\s+)?(?:the\\s+)?(?:phone|mobile|contact)?\\s*(?:number|no\\.?)\\s+(?:of|for)\\s+(.+?)[?!.,।]*$").find(normCmd)
+        val rawContactName = contactLookupMatch?.groupValues?.get(1)
+            ?.replace(Regex("^(?:mujhe|muje|igris|arise|mera|meri|mere|my|please|pls)\\s+"), "")
+            ?.replace(Regex("\\s+(?:ka|ki|ke|का|की|के)$"), "")
+            ?.trim()
+            .orEmpty()
+        if (rawContactName.length >= 2 && !normCmd.contains("call ") && !normCmd.contains("dial ") && !normCmd.contains("whatsapp")) {
+            val hasPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+                this, Manifest.permission.READ_CONTACTS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasPerm) {
+                val msg = "Contacts permission ON karo, tabhi number dhoondh paunga."
+                statusTv.text = msg
+                try { speakOrb(msg) } catch (_: Exception) {}
+                handler.postDelayed({ finish() }, 2500L)
+                return
+            }
+            val nPrefs = getSharedPreferences("igris_nicknames", android.content.Context.MODE_PRIVATE)
+            val resolved = (nPrefs.getString(rawContactName, null) ?: nPrefs.getString(rawContactName.lowercase(Locale.ROOT), null) ?: rawContactName).trim()
+            val aliases = (contactAliases(resolved) + contactAliases(rawContactName) + setOf(resolved.lowercase(Locale.ROOT), rawContactName.lowercase(Locale.ROOT))).filter { it.isNotBlank() }.toSet()
+            var bestScore = 0
+            var bestName = ""
+            var bestNum = ""
+            try {
+                contentResolver.query(
+                    android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER),
+                    null, null, null
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        val dn = (c.getString(0) ?: "").trim()
+                        val num = (c.getString(1) ?: "").trim()
+                        if (dn.isEmpty() || num.isEmpty()) continue
+                        val dl = dn.lowercase(Locale.ROOT)
+                        val sc = when {
+                            aliases.any { dl == it } -> 100
+                            aliases.any { Regex("\\b" + Regex.escape(it) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(dl) } -> 80
+                            aliases.any { dl.contains(it) } -> 50
+                            else -> 0
+                        }
+                        if (sc > bestScore) { bestScore = sc; bestName = dn; bestNum = num; if (bestScore == 100) break }
+                    }
+                }
+            } catch (e: Exception) {
+                try { logVoiceToBug("ORB_CONTACT_ERR", e.message ?: "err") } catch (_: Exception) {}
+            }
+            val reply = if (bestNum.isNotBlank()) "$bestName: $bestNum" else "'$resolved' contacts me nahi mila."
+            val spokenReply = if (bestNum.isNotBlank()) {
+                val digitsSpoken = bestNum.replace(Regex("[^0-9+]"), "").chunked(1).joinToString(" ")
+                "$bestName ka number hai $digitsSpoken"
+            } else {
+                "$resolved contacts me nahi mila."
+            }
+            statusTv.text = reply
+            try { speakOrb(spokenReply) } catch (_: Exception) {}
+            try { logVoiceToBug("ORB_CONTACT", reply) } catch (_: Exception) {}
+            handler.postDelayed({ finish() }, 4500L)
+            return
+        }
+
         // 00e. Notification Reader ("koi naya message aaya hai kya?")
         if (normCmd.contains("notification") || normCmd.contains("naya message") || normCmd.contains("message aaya") || normCmd.contains("unread") || normCmd.contains("message check") || normCmd.contains("नवीन मेसेज") || normCmd.contains("नया मैसेज")) {
             if (!IgrisNotifListener.hasAccess(this)) {

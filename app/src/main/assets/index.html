@@ -5414,7 +5414,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         const btn = document.createElement("button");
         btn.id = "igrisBugBtn";
         btn.title = "Igris Bug Doctor";
-        btn.style.cssText = "position:fixed;top:10px;left:10px;z-index:99998;padding:4px 8px;border-radius:999px;border:1px solid rgba(212,175,55,0.55);background:rgba(20,20,28,0.78);color:#fff;font-size:12px;font-weight:700;";
+        btn.style.cssText = "position:fixed;bottom:264px;right:12px;z-index:2147483641;padding:5px 9px;border-radius:999px;border:1px solid rgba(212,175,55,0.55);background:rgba(20,20,28,0.85);color:#fff;font-size:12px;font-weight:700;";
         btn.textContent = "🐛";
         btn.onclick = function () { showBugReportInChat(); };
         document.body.appendChild(btn);
@@ -6549,6 +6549,21 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       };
     }
   }
+  function parseContactLookupQuery(raw) {
+    const s = String(raw || "").trim().replace(/[?!.,।]+$/g, "").trim();
+    const sl = s.toLowerCase();
+    if (!s || /\b(?:call|dial|whatsapp)\b/.test(sl)) return "";
+    let m = s.match(/^(.+?)\s+(?:ka|ki|ke|का|की|के)?\s*(?:phone|mobile|contact|फोन|मोबाइल|कांटेक्ट)?\s*(?:number|no\.?|नंबर)\s*(?:kya\s+hai|batao|btao|dikhao|de|do|please|pls|क्या\s+है|बताओ|दिखाओ)?$/i);
+    if (!m) m = s.match(/^(?:what\s+is\s+|tell\s+me\s+|find\s+|get\s+|show\s+)?(?:the\s+)?(?:phone|mobile|contact)?\s*(?:number|no\.?)\s+(?:of|for)\s+(.+)$/i);
+    if (!m) return "";
+    const name = String(m[1] || "")
+      .replace(/^(?:mujhe|muje|igris|arise|mera|meri|mere|my|please|pls)\s+/i, "")
+      .replace(/\s+(?:ka|ki|ke|का|की|के)$/i, "")
+      .trim();
+    return name.length >= 2 ? name : "";
+  }
+  window.igrisParseContactLookup = parseContactLookupQuery;
+
   // Intercept top-level general questions with askGroqAuto cleanly
   function wrap() {
     patchV104();
@@ -6557,6 +6572,34 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     const wrapped = async function (rawInput) {
       const raw = String(rawInput || "").trim();
       const l = raw.toLowerCase();
+      const contactName = parseContactLookupQuery(raw);
+      if (contactName) {
+        let reply = "Contacts bridge available nahi hai.";
+        let spoken = reply;
+        try {
+          if (window.IgrisNative && typeof window.IgrisNative.lookupContactNumber === "function") {
+            const res = JSON.parse(String(window.IgrisNative.lookupContactNumber(contactName) || "{}"));
+            if (res && res.found && res.number) {
+              reply = res.name + ": " + res.number;
+              const digitsSpoken = String(res.number).replace(/[^0-9+]/g, "").split("").join(" ");
+              spoken = res.name + " ka number hai " + digitsSpoken;
+              logBD("CONTACT", reply, "info");
+            } else {
+              reply = (res && res.error) ? res.error : ("'" + contactName + "' contacts me nahi mila.");
+              spoken = reply;
+              logBD("CONTACT", reply, "warn");
+            }
+          }
+        } catch (ce) {
+          reply = "Contact lookup error: " + (ce && ce.message ? ce.message : ce);
+          spoken = "Contact dhoondhne me error aaya.";
+          logBD("CONTACT", reply, "error");
+        }
+        try { if (typeof window.addMessage === "function") window.addMessage("assistant", reply, { agent: "phone" }); } catch (_) {}
+        try { if (window.IgrisDebug && typeof window.IgrisDebug.logReply === "function") window.IgrisDebug.logReply(reply, "contact-lookup"); } catch (_) {}
+        try { if (window.IgrisNative && window.IgrisNative.speak) window.IgrisNative.speak(spoken.slice(0, 420)); } catch (_) {}
+        return reply;
+      }
       if (!raw || /(?:news|khabar|samachar|weather|mausam|temperature|forecast|मौसम|न्यूज़|न्यूज|खबर|समाचार)/.test(l) || /^(?:stop|ruk|ruko|bas|chup|band|स्टॉप|रुक|रुको|बस|चुप|बंद|chess|github|update check|build status|post issue|backup memory|restore memory|bug report|bugs?|debug|clear bugs|open |call |alarm |whatsapp |instagram |telegram |sms |send |youtube )/.test(l)) {
         return await orig.apply(this, arguments);
       }

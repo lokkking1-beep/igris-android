@@ -1784,6 +1784,86 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             return null
         }
 
+        @JavascriptInterface
+        fun lookupContactNumber(query: String): String {
+            return try {
+                val raw = query.trim().replace(Regex("[.!?,।]+$"), "").trim()
+                if (raw.isBlank()) {
+                    return JSONObject().put("found", false).put("error", "Naam clear nahi tha, phir bolo.").toString()
+                }
+                val hasPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+                    ctx, Manifest.permission.READ_CONTACTS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!hasPerm) {
+                    return JSONObject().put("found", false).put("error", "Contacts permission allow nahi hai — app settings me Contacts ON karo.").toString()
+                }
+                val nickPrefs = ctx.getSharedPreferences("igris_nicknames", Context.MODE_PRIVATE)
+                val rl = raw.lowercase(Locale.ROOT)
+                val alias = (nickPrefs.getString(rl, null) ?: nickPrefs.getString(raw, null) ?: "").trim()
+                val baseList = listOfNotNull(
+                    alias.takeIf { it.isNotBlank() },
+                    raw
+                )
+                val searchTerms = linkedSetOf<String>()
+                for (item in baseList) {
+                    val il = item.lowercase(Locale.ROOT)
+                    searchTerms.add(il)
+                    when {
+                        il in listOf("mummy", "mom", "maa", "mother", "ammi", "aai", "मम्मी", "माँ", "मां", "आई") ->
+                            searchTerms.addAll(listOf("mummy", "mom", "maa", "mother", "aai", "ammi"))
+                        il in listOf("papa", "pappa", "dad", "father", "baba", "abbu", "पापा", "पप्पा", "डैड", "बाबा") ->
+                            searchTerms.addAll(listOf("papa", "pappa", "dad", "father", "baba", "abbu"))
+                        il in listOf("bhai", "brother", "bhaiya", "भाई", "भैया") ->
+                            searchTerms.addAll(listOf("bhai", "brother", "bhaiya"))
+                    }
+                }
+                val cr = ctx.contentResolver
+                val uri = android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+                val proj = arrayOf(
+                    android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
+                )
+                var bestScore = 0
+                var bestName = ""
+                var bestNum = ""
+                cr.query(uri, proj, null, null, null)?.use { c ->
+                    while (c.moveToNext()) {
+                        val dn = (c.getString(0) ?: "").trim()
+                        val num = (c.getString(1) ?: "").trim()
+                        if (dn.isEmpty() || num.isEmpty()) continue
+                        val dl = dn.lowercase(Locale.ROOT)
+                        val sc = when {
+                            searchTerms.any { dl == it } -> 100
+                            searchTerms.any { Regex("\\b" + Regex.escape(it) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(dl) } -> 80
+                            searchTerms.any { dl.contains(it) } -> 50
+                            else -> 0
+                        }
+                        if (sc > bestScore) {
+                            bestScore = sc
+                            bestName = dn
+                            bestNum = num
+                            if (bestScore == 100) break
+                        }
+                    }
+                }
+                if (bestNum.isNotBlank()) {
+                    JSONObject()
+                        .put("found", true)
+                        .put("name", bestName)
+                        .put("number", bestNum)
+                        .toString()
+                } else {
+                    val label = if (alias.isNotBlank()) "$raw ($alias)" else raw
+                    JSONObject()
+                        .put("found", false)
+                        .put("error", "'$label' contacts me nahi mila.")
+                        .toString()
+                }
+            } catch (e: Exception) {
+                JSONObject().put("found", false).put("error", "Contact lookup fail: ${e.message ?: "err"}").toString()
+            }
+        }
+
         private fun normalizeIndianPhone(num: String): String {
             var d = num.replace(Regex("[^0-9]"), "")
             if (d.length == 10) d = "91$d"
