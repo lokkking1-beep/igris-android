@@ -776,6 +776,66 @@ class WakeOrbActivity : Activity() {
 
     private var orbTts: android.speech.tts.TextToSpeech? = null
     @Volatile private var orbTtsReady = false
+    private var orbMediaPlayer: android.media.MediaPlayer? = null
+
+    private fun getGroqTtsPrefs() = getSharedPreferences("igris_groq_tts_prefs", android.content.Context.MODE_PRIVATE)
+
+    private fun readOrbGroqKey(): String {
+        return try {
+            val raw = getSharedPreferences(IgrisReplyOverlayService.PREFS_KEY, android.content.Context.MODE_PRIVATE)
+                .getString(IgrisReplyOverlayService.KEY_GROQ, "")?.trim().orEmpty()
+            if (raw.startsWith("\"") && raw.endsWith("\"")) raw.trim('"') else raw.replace("\"", "").trim()
+        } catch (_: Exception) { "" }
+    }
+
+    private fun discoverGroqTtsModels(groqKey: String): List<String> {
+        val prefs = getGroqTtsPrefs()
+        val tail = groqKey.takeLast(6)
+        val now = System.currentTimeMillis()
+        val ttl = 24L * 60L * 60L * 1000L
+        if (prefs.getString("key_tail", "") == tail && (now - prefs.getLong("ts", 0L)) < ttl) {
+            val cached = (prefs.getString("models", "") ?: "").split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            return cached
+        }
+        val includeRe = Regex("playai|orpheus|tts|speech", RegexOption.IGNORE_CASE)
+        val excludeRe = Regex("whisper|transcribe", RegexOption.IGNORE_CASE)
+        return try {
+            val conn = (java.net.URL("https://api.groq.com/openai/v1/models").openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5000
+                readTimeout = 7000
+                setRequestProperty("Authorization", "Bearer $groqKey")
+            }
+            val code = conn.responseCode
+            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            conn.disconnect()
+            if (code !in 200..299) return emptyList()
+            val data = org.json.JSONObject(body).optJSONArray("data") ?: return emptyList()
+            val list = mutableListOf<String>()
+            for (i in 0 until data.length()) {
+                val m = data.optJSONObject(i) ?: continue
+                if (m.has("active") && !m.optBoolean("active", true)) continue
+                val id = m.optString("id", "").trim()
+                if (id.isNotEmpty() && includeRe.containsMatchIn(id) && !excludeRe.containsMatchIn(id)) list.add(id)
+            }
+            val ordered = list.distinct().sortedBy {
+                when {
+                    it.contains("orpheus", true) -> 0
+                    it.contains("playai", true) -> 1
+                    else -> 2
+                }
+            }
+            prefs.edit()
+                .putString("key_tail", tail)
+                .putLong("ts", now)
+                .putString("models", ordered.joinToString(","))
+                .apply()
+            ordered
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
 
     private fun initOrbTts() {
         try {
@@ -784,7 +844,7 @@ class WakeOrbActivity : Activity() {
                     try {
                         orbTts?.language = Locale("en", "IN")
                         orbTts?.setSpeechRate(0.98f)
-                        orbTts?.setPitch(0.90f)
+                        orbTts?.setPitch(0.85f)
                         orbTtsReady = true
                     } catch (_: Exception) {}
                 }
@@ -792,12 +852,92 @@ class WakeOrbActivity : Activity() {
         } catch (_: Exception) {}
     }
 
-    private fun speakOrb(text: String) {
+    private fun speakOrbFallback(text: String) {
         try {
             if (orbTtsReady) {
                 orbTts?.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "orb_${System.currentTimeMillis()}")
             }
         } catch (_: Exception) {}
+    }
+
+    private fun speakOrb(text: String) {
+        val clean = text.replace(Regex("[*_`#•▸]+"), "").replace(Regex("\\s+"), " ").trim().take(400)
+        if (clean.isEmpty()) return
+        val groqKey = readOrbGroqKey()
+        val prefs = getGroqTtsPrefs()
+        val now = System.currentTimeMillis()
+        val inCooldown = groqKey.isNotEmpty() && prefs.getString("key_tail", "") == groqKey.takeLast(6) && now < prefs.getLong("cooldown_until", 0L)
+        if (!groqKey.startsWith("gsk_") || inCooldown) {
+            speakOrbFallback(clean)
+            return
+        }
+        Thread {
+            var played = false
+            try {
+                val models = discoverGroqTtsModels(groqKey)
+                val mdl = models.firstOrNull()
+                if (mdl == null) {
+                    prefs.edit()
+                        .putString("key_tail", groqKey.takeLast(6))
+                        .putLong("cooldown_until", now + 30L * 60L * 1000L)
+                        .apply()
+                    try { logVoiceToBug("ORB_TTS_INFO", "No active Groq TTS model — fallback Android TTS") } catch (_: Exception) {}
+                } else {
+                    val voiceName = if (mdl.contains("playai", true)) "Fritz-PlayAI" else "troy"
+                    val payload = org.json.JSONObject().apply {
+                        put("model", mdl)
+                        put("input", clean)
+                        put("voice", voiceName)
+                        put("response_format", "wav")
+                    }.toString()
+                    val conn = (java.net.URL("https://api.groq.com/openai/v1/audio/speech").openConnection() as java.net.HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        doOutput = true
+                        connectTimeout = 6000
+                        readTimeout = 12000
+                        setRequestProperty("Authorization", "Bearer $groqKey")
+                        setRequestProperty("Content-Type", "application/json")
+                    }
+                    conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                    val code = conn.responseCode
+                    if (code in 200..299) {
+                        val bytes = conn.inputStream.use { it.readBytes() }
+                        conn.disconnect()
+                        if (bytes.size > 256) {
+                            val out = java.io.File(cacheDir, "orb_groq_tts.wav")
+                            out.writeBytes(bytes)
+                            runOnUiThread {
+                                try {
+                                    orbMediaPlayer?.release()
+                                    orbMediaPlayer = android.media.MediaPlayer().apply {
+                                        setDataSource(out.absolutePath)
+                                        setOnCompletionListener { it.release() }
+                                        prepare()
+                                        start()
+                                    }
+                                } catch (_: Exception) {
+                                    speakOrbFallback(clean)
+                                }
+                            }
+                            played = true
+                        }
+                    } else {
+                        val err = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                        conn.disconnect()
+                        if (code in listOf(400, 401, 403, 404, 429)) {
+                            prefs.edit()
+                                .putString("key_tail", groqKey.takeLast(6))
+                                .putLong("cooldown_until", now + 30L * 60L * 1000L)
+                                .apply()
+                        }
+                        try { logVoiceToBug("ORB_TTS_INFO", "Groq TTS HTTP $code ($mdl) — fallback Android TTS: ${err.take(80)}") } catch (_: Exception) {}
+                    }
+                }
+            } catch (e: Exception) {
+                try { logVoiceToBug("ORB_TTS_INFO", "Groq TTS err: ${e.message ?: "err"}") } catch (_: Exception) {}
+            }
+            if (!played) runOnUiThread { speakOrbFallback(clean) }
+        }.start()
     }
 
     private fun handleSpokenCommand(cmd: String) {

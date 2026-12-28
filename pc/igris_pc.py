@@ -15,6 +15,7 @@ import sys
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -955,12 +956,189 @@ def _igris_chime():
         pass
 
 
+GROQ_TTS_CACHE_FILE = os.path.join(CACHE_DIR, "groq_tts_cache.json")
+GROQ_TTS_TTL_SEC = 24 * 60 * 60
+GROQ_TTS_COOLDOWN_SEC = 30 * 60
+GROQ_TTS_INCLUDE_RE = re.compile(r"playai|orpheus|tts|speech", re.I)
+GROQ_TTS_EXCLUDE_RE = re.compile(r"whisper|transcribe", re.I)
+
+
+def _load_groq_tts_key():
+    env_k = (os.getenv("GROQ_API_KEY") or os.getenv("IGRIS_GROQ_KEY") or "").strip()
+    if env_k:
+        return env_k
+    cfg_path = os.path.join(CACHE_DIR, "config.json")
+    try:
+        if os.path.isfile(cfg_path):
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                cfg = json.load(f) or {}
+            return str(cfg.get("groq_api_key") or cfg.get("groq_key") or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _read_groq_tts_cache():
+    try:
+        if os.path.isfile(GROQ_TTS_CACHE_FILE):
+            with open(GROQ_TTS_CACHE_FILE, "r", encoding="utf-8") as f:
+                return json.load(f) or {}
+    except Exception:
+        pass
+    return {}
+
+
+def _write_groq_tts_cache(data):
+    try:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(GROQ_TTS_CACHE_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+    except Exception:
+        pass
+
+
+def _pick_groq_tts_voice(model_id, preferred="auto"):
+    pref = str(preferred or "auto").strip()
+    if pref and pref.lower() != "auto":
+        return pref
+    ml = str(model_id or "").lower()
+    if "playai" in ml:
+        return "Fritz-PlayAI"
+    return "troy"
+
+
+def discover_groq_tts_models(groq_key, force_refresh=False):
+    key = str(groq_key or "").strip()
+    if not key:
+        return []
+    tail = key[-6:]
+    now = time.time()
+    cache = _read_groq_tts_cache()
+    if not force_refresh and cache.get("key_tail") == tail:
+        if (now - float(cache.get("ts") or 0)) < GROQ_TTS_TTL_SEC and isinstance(cache.get("models"), list):
+            return list(cache["models"])
+    try:
+        req = urllib.request.Request(
+            "https://api.groq.com/openai/v1/models",
+            headers={"Authorization": f"Bearer {key}", "User-Agent": "IGRIS-PC/6.7"},
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            d = json.loads(resp.read().decode("utf-8", "ignore"))
+        found = []
+        for m in (d.get("data") or []):
+            if not isinstance(m, dict):
+                continue
+            if m.get("active") is False:
+                continue
+            mid = str(m.get("id") or "").strip()
+            if mid and GROQ_TTS_INCLUDE_RE.search(mid) and not GROQ_TTS_EXCLUDE_RE.search(mid):
+                if mid not in found:
+                    found.append(mid)
+        found.sort(key=lambda x: (0 if "orpheus" in x.lower() else (1 if "playai" in x.lower() else 2), x))
+        cache["key_tail"] = tail
+        cache["ts"] = now
+        cache["models"] = found
+        _write_groq_tts_cache(cache)
+        return found
+    except Exception:
+        if cache.get("key_tail") == tail and isinstance(cache.get("models"), list):
+            return list(cache["models"])
+        return []
+
+
+def synthesize_groq_tts_wav(text, groq_key, voice="auto"):
+    key = str(groq_key or "").strip()
+    clean = re.sub(r"[*_`#•▸]+", "", str(text or "")).strip()
+    clean = re.sub(r"\s+", " ", clean)[:400].strip()
+    if not key or not clean:
+        return None, "missing key or text"
+    tail = key[-6:]
+    now = time.time()
+    cache = _read_groq_tts_cache()
+    if cache.get("key_tail") == tail and now < float(cache.get("cooldown_until") or 0):
+        return None, "cooldown active"
+    models = discover_groq_tts_models(key, force_refresh=False)
+    if not models:
+        cache = _read_groq_tts_cache()
+        cache["key_tail"] = tail
+        cache["cooldown_until"] = now + GROQ_TTS_COOLDOWN_SEC
+        cache["last_error"] = "no active TTS model on Groq key"
+        _write_groq_tts_cache(cache)
+        return None, "no active TTS model on Groq key"
+    last_err = "unknown"
+    for mdl in models[:2]:
+        vname = _pick_groq_tts_voice(mdl, voice)
+        payload = json.dumps({
+            "model": mdl,
+            "input": clean,
+            "voice": vname,
+            "response_format": "wav",
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            "https://api.groq.com/openai/v1/audio/speech",
+            data=payload,
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+                "User-Agent": "IGRIS-PC/6.7",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                audio = resp.read()
+                ctype = str(resp.headers.get("Content-Type") or "").lower()
+            if audio and len(audio) > 256 and ("wav" in ctype or "audio" in ctype or audio[:4] == b"RIFF"):
+                cache = _read_groq_tts_cache()
+                cache["key_tail"] = tail
+                cache["working_model"] = mdl
+                cache["cooldown_until"] = 0
+                cache["last_error"] = ""
+                _write_groq_tts_cache(cache)
+                return audio, ""
+            last_err = f"unexpected audio ({ctype or 'empty'})"
+        except urllib.error.HTTPError as he:
+            last_err = f"HTTP {he.code} ({mdl})"
+            if he.code in (400, 401, 403, 404, 429):
+                cache = _read_groq_tts_cache()
+                cache["key_tail"] = tail
+                cache["cooldown_until"] = now + GROQ_TTS_COOLDOWN_SEC
+                cache["last_error"] = last_err
+                _write_groq_tts_cache(cache)
+                return None, last_err
+        except Exception as e:
+            last_err = str(e)
+    return None, last_err
+
+
 def speak_win(text):
     if not IS_WIN or not text:
         return
-    clean = re.sub(r"[^a-zA-Z0-9 .,:!?'-]", " ", str(text))[:180].replace("'", " ")
+    raw_clean = re.sub(r"[*_`#•▸]+", "", str(text or "")).strip()
+    raw_clean = re.sub(r"\s+", " ", raw_clean)[:400].strip()
+    sapi_clean = re.sub(r"[^a-zA-Z0-9 .,:!?'-]", " ", str(text))[:180].replace("'", " ")
     def _run():
         _igris_chime()
+        groq_key = _load_groq_tts_key()
+        if groq_key:
+            wav_bytes, _err = synthesize_groq_tts_wav(raw_clean, groq_key)
+            if wav_bytes:
+                tmp_wav = os.path.join(CACHE_DIR, f"tts_{os.getpid()}.wav")
+                try:
+                    os.makedirs(CACHE_DIR, exist_ok=True)
+                    with open(tmp_wav, "wb") as f:
+                        f.write(wav_bytes)
+                    import winsound
+                    winsound.PlaySound(tmp_wav, winsound.SND_FILENAME)
+                    return
+                except Exception:
+                    pass
+                finally:
+                    try:
+                        if os.path.exists(tmp_wav):
+                            os.remove(tmp_wav)
+                    except Exception:
+                        pass
         try:
             ps = (
                 "Add-Type -AssemblyName System.Speech;"
@@ -968,7 +1146,7 @@ def speak_win(text):
                 "$v=$s.GetInstalledVoices()|Where-Object{$_.VoiceInfo.Gender -eq 'Male' -or $_.VoiceInfo.Name -match 'David|Mark|Ravi|George'}|Select-Object -First 1;"
                 "if($v){$s.SelectVoice($v.VoiceInfo.Name)};"
                 "$s.Rate=-1;$s.Volume=100;"
-                f"$s.Speak('{clean}')"
+                f"$s.Speak('{sapi_clean}')"
             )
             subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=14)

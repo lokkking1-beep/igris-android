@@ -1154,8 +1154,10 @@
       vfxTheme: storage.get("igris_vfx_theme", "gold"),
       knowledgeBase: storage.get("igris_kb", []),
       orbVisible: storage.get("igris_orb_vis", true),
-      voicePitch: storage.get("igris_voice_pitch", 0.88),
-      voiceRate: storage.get("igris_voice_rate", 0.96),
+      voicePitch: storage.get("igris_voice_pitch", 0.85),
+      voiceRate: storage.get("igris_voice_rate", 0.98),
+      voiceEngine: storage.get("igris_voice_engine", "auto"),
+      groqTtsVoice: storage.get("igris_groq_tts_voice", "auto"),
       micBoost: storage.get("igris_mic_boost", 2.6),
       nativeLevel: 0,
       wakeEnabled: false,
@@ -1899,16 +1901,182 @@
       }
     }, true);
 
-        function speak(text) {
-      /* v58: always speak back like JARVIS */ state.ttsEnabled = true;
-      const clean = String(text)
-        .replace(/[*_`#•▸]/g, "")
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, 420);
-      if (!clean) return;
-      playSfx("reply");
+    // === Option 2: Dynamic Groq AI TTS (auto-discovery + 24h keyTail cache + 30m cooldown) ===
+    window.igrisGroqTts = (() => {
+      const CACHE_KEY = "igris_groq_tts_models_v1";
+      const COOLDOWN_KEY = "igris_groq_tts_cooldown_until";
+      const TOAST_KEY = "igris_groq_tts_toast_ts";
+      const TTL_MS = 24 * 60 * 60 * 1000;
+      const COOLDOWN_MS = 30 * 60 * 1000;
+      const INCLUDE_RE = /playai|orpheus|tts|speech/i;
+      const EXCLUDE_RE = /whisper|transcribe/i;
+      let activeAudio = null;
+      let activeUrl = null;
+      let lastStatus = "idle";
 
+      function cleanKey(raw) {
+        let s = String(raw || "").trim();
+        if (s.startsWith('"') && s.endsWith('"')) { try { s = JSON.parse(s); } catch (_) {} }
+        return String(s || "").replace(/["']/g, "").trim();
+      }
+      function getKey() {
+        let k = cleanKey(state && state.groqKey);
+        if (!k) { try { k = cleanKey(localStorage.getItem("igris_groq_key")); } catch (_) {} }
+        return k;
+      }
+      function logInfo(msg) {
+        lastStatus = msg;
+        try { if (typeof window.igrisLog === "function") window.igrisLog("TTS", msg, "info"); } catch (_) {}
+      }
+      function notifyOnce(msg) {
+        const now = Date.now();
+        let lastT = 0;
+        try { lastT = Number(localStorage.getItem(TOAST_KEY) || 0); } catch (_) {}
+        if ((now - lastT) >= COOLDOWN_MS) {
+          try { localStorage.setItem(TOAST_KEY, String(now)); } catch (_) {}
+          try { if (typeof showToast === "function") showToast(msg); } catch (_) {}
+        }
+      }
+      function setCooldown(reason) {
+        try { localStorage.setItem(COOLDOWN_KEY, String(Date.now() + COOLDOWN_MS)); } catch (_) {}
+        logInfo("Groq TTS cooldown 30m: " + reason);
+        notifyOnce("Groq TTS unavailable (" + reason + ") — using Android TTS.");
+      }
+      function isInCooldown() {
+        try { return Date.now() < Number(localStorage.getItem(COOLDOWN_KEY) || 0); } catch (_) { return false; }
+      }
+      function readCache(key) {
+        const tail = key.slice(-6);
+        try {
+          const parsed = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
+          if (parsed && parsed.tail === tail && (Date.now() - Number(parsed.ts || 0)) < TTL_MS && Array.isArray(parsed.models)) {
+            return parsed;
+          }
+        } catch (_) {}
+        return null;
+      }
+      function saveCache(key, models, workingModel) {
+        try {
+          localStorage.setItem(CACHE_KEY, JSON.stringify({
+            tail: key.slice(-6),
+            ts: Date.now(),
+            models: Array.isArray(models) ? models : [],
+            workingModel: workingModel || ""
+          }));
+        } catch (_) {}
+      }
+      function pickVoice(modelId, preferred) {
+        const p = String(preferred || (state && state.groqTtsVoice) || "auto").trim();
+        if (p && p.toLowerCase() !== "auto") return p;
+        return /playai/i.test(String(modelId || "")) ? "Fritz-PlayAI" : "troy";
+      }
+      async function discoverModels(forceRefresh) {
+        const key = getKey();
+        if (!key.startsWith("gsk_") || key.length < 20) return [];
+        const cached = readCache(key);
+        if (!forceRefresh && cached) return cached.models.slice();
+        try {
+          const r = await fetch("https://api.groq.com/openai/v1/models", {
+            headers: { "Authorization": "Bearer " + key }
+          });
+          if (!r.ok) {
+            logInfo("Groq TTS /models HTTP " + r.status);
+            return cached ? cached.models.slice() : [];
+          }
+          const d = await r.json();
+          const ids = [];
+          for (const m of (Array.isArray(d && d.data) ? d.data : [])) {
+            if (!m || !m.id || m.active === false) continue;
+            const id = String(m.id).trim();
+            if (INCLUDE_RE.test(id) && !EXCLUDE_RE.test(id) && !ids.includes(id)) ids.push(id);
+          }
+          ids.sort((a, b) => {
+            const rank = (x) => /orpheus/i.test(x) ? 0 : (/playai/i.test(x) ? 1 : 2);
+            return rank(a) - rank(b);
+          });
+          saveCache(key, ids, cached && cached.workingModel);
+          logInfo("Groq TTS discovered " + ids.length + " models" + (ids.length ? (": " + ids.join(", ")) : " (none active)"));
+          return ids;
+        } catch (e) {
+          logInfo("Groq TTS /models err: " + (e && e.message ? e.message : e));
+          return cached ? cached.models.slice() : [];
+        }
+      }
+      function stop() {
+        try { if (activeAudio) { activeAudio.pause(); activeAudio.src = ""; activeAudio = null; } } catch (_) {}
+        try { if (activeUrl) { URL.revokeObjectURL(activeUrl); activeUrl = null; } } catch (_) {}
+      }
+      async function trySpeak(text, opts) {
+        opts = opts || {};
+        const key = getKey();
+        if (!key.startsWith("gsk_") || key.length < 20) return { ok: false, reason: "no groq key" };
+        if (!opts.force && isInCooldown()) return { ok: false, reason: "cooldown active" };
+        const clean = String(text || "").replace(/[*_`#•▸]/g, "").replace(/\s+/g, " ").trim().slice(0, 400);
+        if (!clean) return { ok: false, reason: "empty text" };
+        const models = await discoverModels(!!opts.force);
+        if (!models.length) {
+          setCooldown("no active TTS model on Groq key");
+          return { ok: false, reason: "no active TTS model on Groq key" };
+        }
+        const preferredVoice = opts.voice || (state && state.groqTtsVoice) || "auto";
+        let lastErr = "unknown";
+        for (const mdl of models.slice(0, 2)) {
+          const voice = pickVoice(mdl, preferredVoice);
+          for (const fmt of ["wav", "mp3"]) {
+            try {
+              const r = await fetch("https://api.groq.com/openai/v1/audio/speech", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+                body: JSON.stringify({ model: mdl, input: clean, voice, response_format: fmt })
+              });
+              if (r.ok) {
+                const blob = await r.blob();
+                if (blob && blob.size > 256) {
+                  stop();
+                  activeUrl = URL.createObjectURL(blob);
+                  activeAudio = new Audio(activeUrl);
+                  if (opts.rate && activeAudio.playbackRate !== undefined) {
+                    activeAudio.playbackRate = Math.max(0.75, Math.min(1.25, Number(opts.rate) || 1));
+                  }
+                  await activeAudio.play();
+                  try { localStorage.removeItem(COOLDOWN_KEY); } catch (_) {}
+                  saveCache(key, models, mdl);
+                  logInfo("Groq TTS OK: " + mdl + " / " + voice + " (" + fmt + ")");
+                  return { ok: true, model: mdl, voice, format: fmt };
+                }
+                lastErr = "empty audio (" + mdl + ")";
+                break;
+              }
+              const errTxt = await r.text().catch(() => "");
+              lastErr = "HTTP " + r.status + " (" + mdl + "): " + errTxt.slice(0, 80);
+              if (r.status === 400 && /format|response_format/i.test(errTxt) && fmt === "wav") continue;
+              if (r.status === 400 || r.status === 401 || r.status === 403 || r.status === 404 || r.status === 429) {
+                setCooldown(/terms/i.test(errTxt) ? ("terms not accepted " + r.status) : ("HTTP " + r.status));
+                return { ok: false, reason: lastErr };
+              }
+              break;
+            } catch (e) {
+              lastErr = (e && e.message) ? e.message : String(e);
+              break;
+            }
+          }
+        }
+        setCooldown(lastErr);
+        return { ok: false, reason: lastErr };
+      }
+      return {
+        discoverModels,
+        trySpeak,
+        stop,
+        pickVoice,
+        isInCooldown,
+        getStatus: () => ({ status: lastStatus, cooldown: isInCooldown() }),
+        CACHE_KEY,
+        COOLDOWN_KEY
+      };
+    })();
+
+        function speakFallbackAndroid(clean) {
       // 1) Prefer native Android Google TTS when inside APK (much clearer & human-like)
       if (window.IgrisNative && typeof window.IgrisNative.speakHuman === "function") {
         try {
@@ -1932,6 +2100,26 @@
           window.speechSynthesis.speak(u);
         });
       } catch {}
+    }
+
+        function speak(text) {
+      /* v58: always speak back like JARVIS */ state.ttsEnabled = true;
+      const clean = String(text)
+        .replace(/[*_`#•▸]/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 400);
+      if (!clean) return;
+      playSfx("reply");
+
+      const engine = String(state.voiceEngine || "auto").toLowerCase();
+      if (engine === "auto" && window.igrisGroqTts && !window.igrisGroqTts.isInCooldown()) {
+        window.igrisGroqTts.trySpeak(clean, { voice: state.groqTtsVoice, rate: state.voiceRate })
+          .then((res) => { if (!res || !res.ok) speakFallbackAndroid(clean); })
+          .catch(() => speakFallbackAndroid(clean));
+        return;
+      }
+      speakFallbackAndroid(clean);
     }
 
     function stripWakeWord(text) {
@@ -4649,6 +4837,25 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           <div class="field"><label>Gemini API Key (Primary, free tier)</label><input id="sGem" type="password" value="${state.geminiKey}" placeholder="AIza..."></div>
           <div class="field"><label>Groq API Key (Auto Fallback)</label><input id="sGroq" type="password" value="${state.groqKey}" placeholder="gsk_..."></div>
           <label style="display:flex;gap:8px;align-items:center;font-size:13px;"><input type="checkbox" id="sTts" ${state.ttsEnabled ? "checked" : ""}> Human Spoken Replies (TTS)</label>
+          <div class="field"><label>Voice Engine</label>
+            <select id="sVoiceEngine">
+              <option value="auto" ${state.voiceEngine !== "android" ? "selected" : ""}>Auto: Groq TTS → Android TTS</option>
+              <option value="android" ${state.voiceEngine === "android" ? "selected" : ""}>Android TTS Only</option>
+            </select>
+          </div>
+          <div class="field"><label>Groq TTS Voice</label>
+            <select id="sGroqVoice">
+              <option value="auto" ${state.groqTtsVoice === "auto" ? "selected" : ""}>Auto (best male for active model)</option>
+              <option value="troy" ${state.groqTtsVoice === "troy" ? "selected" : ""}>troy (Orpheus Deep Male)</option>
+              <option value="daniel" ${state.groqTtsVoice === "daniel" ? "selected" : ""}>daniel (Orpheus Warm Male)</option>
+              <option value="austin" ${state.groqTtsVoice === "austin" ? "selected" : ""}>austin (Orpheus Crisp Male)</option>
+              <option value="hannah" ${state.groqTtsVoice === "hannah" ? "selected" : ""}>hannah (Orpheus Female)</option>
+              <option value="Fritz-PlayAI" ${state.groqTtsVoice === "Fritz-PlayAI" ? "selected" : ""}>Fritz-PlayAI (PlayAI Male)</option>
+              <option value="Atlas-PlayAI" ${state.groqTtsVoice === "Atlas-PlayAI" ? "selected" : ""}>Atlas-PlayAI (PlayAI Male)</option>
+              <option value="Celeste-PlayAI" ${state.groqTtsVoice === "Celeste-PlayAI" ? "selected" : ""}>Celeste-PlayAI (PlayAI Female)</option>
+            </select>
+            <div id="sTtsStatus" style="margin-top:4px;font-size:11px;color:#94a3b8;">${window.igrisGroqTts ? window.igrisGroqTts.getStatus().status : "Ready"}</div>
+          </div>
           <div class="field"><label>Voice Language</label>
             <select id="sLang">
               <option value="en-IN" ${state.voiceLang === "en-IN" ? "selected" : ""}>Hinglish / Indian English (en-IN)</option>
@@ -4666,7 +4873,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
             </div>
           </div>
           <label style="display:flex;gap:8px;align-items:center;font-size:13px;"><input type="checkbox" id="sSfx" ${state.sfxEnabled ? "checked" : ""}> Futuristic Touch Sounds (SFX)</label>
-          <button id="testVoiceBtn" type="button">Test IGRIS Voice & Sound</button>
+          <button id="testVoiceBtn" type="button">Test Voice</button>
           <button class="primary" id="sSave">Save Configuration</button>
           <div style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.12);width:100%;">
             <div id="sUpdateCountBadge" style="margin:0 0 8px;padding:6px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.3);background:rgba(15,23,42,0.55);color:#cbd5e1;font-size:11px;font-weight:700;text-align:center;">Checking available updates...</div>
@@ -4692,14 +4899,30 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         body.querySelector("#sBoost").addEventListener("input", (e) => { body.querySelector("#mbVal").textContent = e.target.value + "x"; });
         body.querySelector("#sRate").addEventListener("input", (e) => { body.querySelector("#vrVal").textContent = e.target.value; });
         body.querySelector("#sPitch").addEventListener("input", (e) => { body.querySelector("#vpVal").textContent = e.target.value; });
-        body.querySelector("#testVoiceBtn").addEventListener("click", () => {
+        body.querySelector("#testVoiceBtn").addEventListener("click", async () => {
+          state.voiceEngine = body.querySelector("#sVoiceEngine").value;
+          state.groqTtsVoice = body.querySelector("#sGroqVoice").value;
           state.voiceLang = body.querySelector("#sLang").value;
           state.voiceRate = parseFloat(body.querySelector("#sRate").value);
           state.voicePitch = parseFloat(body.querySelector("#sPitch").value);
           state.sfxEnabled = body.querySelector("#sSfx").checked;
           storage.set("igris_sfx", state.sfxEnabled);
           playSfx("core");
-          speak("Namaste! Main Igris hoon. Ab main aapki halki aawaz bhi aasani se sun sakta hoon aur insaan ki tarah baat kar sakta hoon.");
+          const sample = "Namaste! Main Igris hoon. Ab main aapki halki aawaz bhi aasani se sun sakta hoon aur insaan ki tarah baat kar sakta hoon.";
+          const stEl = body.querySelector("#sTtsStatus");
+          if (state.voiceEngine === "auto" && window.igrisGroqTts) {
+            if (stEl) stEl.textContent = "Checking Groq TTS models...";
+            const res = await window.igrisGroqTts.trySpeak(sample, { force: true, voice: state.groqTtsVoice, rate: state.voiceRate });
+            if (res && res.ok) {
+              if (stEl) stEl.textContent = "Active: " + res.model + " / " + res.voice + " (" + res.format + ")";
+              return;
+            }
+            if (stEl) stEl.textContent = "Fallback Android TTS: " + ((res && res.reason) || "unavailable");
+            speakFallbackAndroid(sample);
+            return;
+          }
+          if (stEl) stEl.textContent = "Using Android TTS (pitch " + state.voicePitch + ", rate " + state.voiceRate + ")";
+          speakFallbackAndroid(sample);
         });
         body.querySelector("#sSave").addEventListener("click", () => {
           state.assistantName = body.querySelector("#sName").value.trim() || "IGRIS";
@@ -4707,10 +4930,14 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           state.geminiKey = body.querySelector("#sGem").value.trim();
           state.groqKey = body.querySelector("#sGroq").value.trim();
           state.ttsEnabled = body.querySelector("#sTts").checked;
+          state.voiceEngine = body.querySelector("#sVoiceEngine").value;
+          state.groqTtsVoice = body.querySelector("#sGroqVoice").value;
           state.voiceLang = body.querySelector("#sLang").value;
           state.micBoost = parseFloat(body.querySelector("#sBoost").value);
           state.voiceRate = parseFloat(body.querySelector("#sRate").value);
           state.voicePitch = parseFloat(body.querySelector("#sPitch").value);
+          storage.set("igris_voice_engine", state.voiceEngine);
+          storage.set("igris_groq_tts_voice", state.groqTtsVoice);
           storage.set("igris_voice_lang", state.voiceLang);
           storage.set("igris_mic_boost", state.micBoost);
           storage.set("igris_voice_rate", state.voiceRate);
@@ -6313,7 +6540,10 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
   function speak(text) {
     const clean = String(text || "").replace(/\s+/g, " ").trim();
     if (!clean) return;
-    try { if (window.IgrisNative && typeof window.IgrisNative.speak === "function") window.IgrisNative.speak(clean.slice(0, 420)); } catch (_) {}
+    try {
+      if (typeof window.speak === "function") { window.speak(clean.slice(0, 400)); return; }
+      if (window.IgrisNative && typeof window.IgrisNative.speak === "function") window.IgrisNative.speak(clean.slice(0, 400));
+    } catch (_) {}
   }
   function showMsg(title, text) {
     try { if (typeof window.addMessage === "function") { window.addMessage("assistant", text, { agent: "live" }); return; } } catch (_) {}
@@ -6597,7 +6827,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         }
         try { if (typeof window.addMessage === "function") window.addMessage("assistant", reply, { agent: "phone" }); } catch (_) {}
         try { if (window.IgrisDebug && typeof window.IgrisDebug.logReply === "function") window.IgrisDebug.logReply(reply, "contact-lookup"); } catch (_) {}
-        try { if (window.IgrisNative && window.IgrisNative.speak) window.IgrisNative.speak(spoken.slice(0, 420)); } catch (_) {}
+        try { if (typeof window.speak === "function") window.speak(spoken.slice(0, 400)); else if (window.IgrisNative && window.IgrisNative.speak) window.IgrisNative.speak(spoken.slice(0, 400)); } catch (_) {}
         return reply;
       }
       if (!raw || /(?:news|khabar|samachar|weather|mausam|temperature|forecast|मौसम|न्यूज़|न्यूज|खबर|समाचार)/.test(l) || /^(?:stop|ruk|ruko|bas|chup|band|स्टॉप|रुक|रुको|बस|चुप|बंद|chess|github|update check|build status|post issue|backup memory|restore memory|bug report|bugs?|debug|clear bugs|open |call |alarm |whatsapp |instagram |telegram |sms |send |youtube )/.test(l)) {
@@ -6620,14 +6850,14 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           logBD("GROQ", "answered ok (" + cachedModel + (webInfo ? "+web" : "") + ")", "info");
           try { if (typeof window.addMessage === "function") window.addMessage("assistant", ans, { agent: "groq" }); } catch (_) {}
           try { if (window.IgrisDebug && typeof window.IgrisDebug.logReply === "function") window.IgrisDebug.logReply(ans, webInfo ? "groq+web" : "groq"); } catch (_) {}
-          try { if (window.IgrisNative && window.IgrisNative.speak) window.IgrisNative.speak(ans.slice(0, 420)); } catch (_) {}
+          try { if (typeof window.speak === "function") window.speak(ans.slice(0, 400)); else if (window.IgrisNative && window.IgrisNative.speak) window.IgrisNative.speak(ans.slice(0, 400)); } catch (_) {}
           return ans;
         }
         if (webInfo) {
           logBD("GROQ", "groq failed — served live web fallback", "warn");
           try { if (typeof window.addMessage === "function") window.addMessage("assistant", webInfo, { agent: "web" }); } catch (_) {}
           try { if (window.IgrisDebug && typeof window.IgrisDebug.logReply === "function") window.IgrisDebug.logReply(webInfo, "web-fallback"); } catch (_) {}
-          try { if (window.IgrisNative && window.IgrisNative.speak) window.IgrisNative.speak(webInfo.slice(0, 420)); } catch (_) {}
+          try { if (typeof window.speak === "function") window.speak(webInfo.slice(0, 400)); else if (window.IgrisNative && window.IgrisNative.speak) window.IgrisNative.speak(webInfo.slice(0, 400)); } catch (_) {}
           return webInfo;
         }
       }
