@@ -1170,6 +1170,7 @@
       voicePitch: storage.get("igris_voice_pitch", 0.85),
       voiceRate: storage.get("igris_voice_rate", 0.98),
       voiceEngine: storage.get("igris_voice_engine", "auto"),
+      edgeTtsVoice: storage.get("igris_edge_tts_voice", "en-IN-PrabhatNeural"),
       groqTtsVoice: storage.get("igris_groq_tts_voice", "auto"),
       micBoost: storage.get("igris_mic_boost", 2.6),
       nativeLevel: 0,
@@ -2123,6 +2124,42 @@
     }
     window.stopAllIgrisAudio = stopAllIgrisAudio;
 
+    window.igrisEdgeTts = (function () {
+      const pending = {};
+      let seq = 0;
+      window.onEdgeTtsResult = function (reqId, ok, info) {
+        const fn = pending[reqId];
+        if (!fn) return;
+        delete pending[reqId];
+        try { fn({ ok: !!ok, info: String(info || "") }); } catch (_) {}
+      };
+      function trySpeak(text, voice, timeoutMs) {
+        const ms = Number(timeoutMs) || 3200;
+        const v = String(voice || state.edgeTtsVoice || "en-IN-PrabhatNeural");
+        if (!window.IgrisNative || typeof window.IgrisNative.playEdgeTtsViaPcAsync !== "function") {
+          return Promise.resolve({ ok: false, info: "PC bridge unavailable" });
+        }
+        const rid = "etts_" + (++seq) + "_" + Date.now();
+        return new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            if (pending[rid]) {
+              delete pending[rid];
+              resolve({ ok: false, info: "PC timeout (2.5s)" });
+            }
+          }, ms);
+          pending[rid] = (res) => { clearTimeout(timer); resolve(res); };
+          try {
+            window.IgrisNative.playEdgeTtsViaPcAsync(String(text || "").slice(0, 400), v, rid);
+          } catch (e) {
+            clearTimeout(timer);
+            delete pending[rid];
+            resolve({ ok: false, info: (e && e.message) ? e.message : "bridge error" });
+          }
+        });
+      }
+      return { trySpeak };
+    })();
+
         function speakFallbackAndroid(clean) {
       // 1) Prefer native Android Google TTS when inside APK (much clearer & human-like)
       if (window.IgrisNative && typeof window.IgrisNative.speakHuman === "function") {
@@ -2160,6 +2197,12 @@
       playSfx("reply");
 
       const engine = String(state.voiceEngine || "auto").toLowerCase();
+      if (engine === "edge" && window.igrisEdgeTts) {
+        window.igrisEdgeTts.trySpeak(clean, state.edgeTtsVoice, 3200)
+          .then((res) => { if (!res || !res.ok) speakFallbackAndroid(clean); })
+          .catch(() => speakFallbackAndroid(clean));
+        return;
+      }
       if (engine === "auto" && window.igrisGroqTts && !window.igrisGroqTts.isInCooldown()) {
         window.igrisGroqTts.trySpeak(clean, { voice: state.groqTtsVoice, rate: state.voiceRate })
           .then((res) => { if (!res || !res.ok) speakFallbackAndroid(clean); })
@@ -2447,10 +2490,179 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
         if (typeof updateChrome === "function") updateChrome();
       } catch (_) {}
     };
+
+    const BACKUP_SECRET_KEY_RE = /(api[_-]?key|secret|token|password|passwd|auth|groq[_-]?key|gemini[_-]?key|openai[_-]?key|bearer|cookie|credential|geminikey|groqkey)/i;
+    const BACKUP_SECRET_VAL_RE = /\b(?:gsk_[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{16,})\b/;
+    window.stripBackupSecretsJs = function (val) {
+      if (Array.isArray(val)) return val.map((x) => window.stripBackupSecretsJs(x));
+      if (val && typeof val === "object") {
+        const out = {};
+        Object.keys(val).forEach((k) => {
+          if (BACKUP_SECRET_KEY_RE.test(k)) return;
+          out[k] = window.stripBackupSecretsJs(val[k]);
+        });
+        return out;
+      }
+      if (typeof val === "string" && BACKUP_SECRET_VAL_RE.test(val)) return "";
+      return val;
+    };
+    window.buildSafeBackupPayload = function () {
+      let nicknames = {};
+      try {
+        if (window.IgrisNative && typeof window.IgrisNative.getNicknamesJson === "function") {
+          nicknames = JSON.parse(String(window.IgrisNative.getNicknamesJson() || "{}"));
+        }
+      } catch (_) {}
+      let callPrefs = null;
+      try {
+        if (window.IgrisNative && typeof window.IgrisNative.getCallAnnouncerPrefs === "function") {
+          const raw = JSON.parse(String(window.IgrisNative.getCallAnnouncerPrefs() || "{}"));
+          callPrefs = {
+            enabled: raw.enabled !== false,
+            includeVibrate: !!raw.includeVibrate,
+            voiceActions: raw.voiceActions !== false,
+            autoSpeaker: raw.autoSpeaker !== false,
+            busySms: !!raw.busySms,
+            quietHours: !!raw.quietHours,
+            quietStart: Number(raw.quietStart ?? 23),
+            quietEnd: Number(raw.quietEnd ?? 7)
+          };
+        }
+      } catch (_) {}
+      let notifMirror = null;
+      try {
+        if (window.IgrisNative && typeof window.IgrisNative.getNotifMirrorPrefs === "function") {
+          const nm = JSON.parse(String(window.IgrisNative.getNotifMirrorPrefs() || "{}"));
+          notifMirror = {
+            mirrorWhatsapp: nm.mirrorWhatsapp !== false,
+            ignoreGroups: nm.ignoreGroups !== false
+          };
+        }
+      } catch (_) {}
+      const rawPayload = {
+        tasks: state.tasks || [],
+        memory: state.memory || [],
+        routines: state.routines || [],
+        learned: state.learned || [],
+        nicknames: nicknames || {},
+        ui: {
+          assistantName: state.assistantName,
+          wakeWord: state.wakeWord,
+          theme: state.theme,
+          vfxTheme: state.vfxTheme,
+          ttsEnabled: !!state.ttsEnabled,
+          voiceEngine: state.voiceEngine,
+          edgeTtsVoice: state.edgeTtsVoice,
+          groqTtsVoice: state.groqTtsVoice,
+          voiceLang: state.voiceLang,
+          voiceRate: Number(state.voiceRate),
+          voicePitch: Number(state.voicePitch),
+          micBoost: Number(state.micBoost),
+          sfxEnabled: !!state.sfxEnabled,
+          sfxVolume: Number(state.sfxVolume),
+          orbVisible: !!state.orbVisible
+        },
+        call_prefs: callPrefs,
+        notif_mirror: notifMirror
+      };
+      return window.stripBackupSecretsJs(rawPayload);
+    };
+    window.applySafeBackupPayload = function (dataObj) {
+      const d = window.stripBackupSecretsJs(dataObj || {});
+      if (!d || typeof d !== "object") return false;
+      if (Array.isArray(d.tasks)) { state.tasks = d.tasks; storage.set("igris_tasks", state.tasks); }
+      if (Array.isArray(d.memory)) { state.memory = d.memory; storage.set("igris_memory", state.memory); }
+      if (Array.isArray(d.routines)) { state.routines = d.routines; storage.set("igris_routines", state.routines); }
+      if (Array.isArray(d.learned)) { state.learned = d.learned; storage.set("igris_learned", state.learned); }
+      if (d.ui && typeof d.ui === "object") {
+        const u = d.ui;
+        if (typeof u.assistantName === "string" && u.assistantName.trim()) { state.assistantName = u.assistantName.trim(); storage.set("igris_name", state.assistantName); }
+        if (typeof u.wakeWord === "string" && u.wakeWord.trim()) { state.wakeWord = u.wakeWord.trim().toLowerCase(); storage.set("igris_wake", state.wakeWord); }
+        if (typeof u.theme === "string") { state.theme = u.theme; storage.set("igris_theme", state.theme); }
+        if (typeof u.vfxTheme === "string") { state.vfxTheme = u.vfxTheme; storage.set("igris_vfx_theme", state.vfxTheme); }
+        if (typeof u.ttsEnabled === "boolean") { state.ttsEnabled = u.ttsEnabled; storage.set("igris_tts", state.ttsEnabled); }
+        if (typeof u.voiceEngine === "string") { state.voiceEngine = u.voiceEngine; storage.set("igris_voice_engine", state.voiceEngine); }
+        if (typeof u.edgeTtsVoice === "string") { state.edgeTtsVoice = u.edgeTtsVoice; storage.set("igris_edge_tts_voice", state.edgeTtsVoice); }
+        if (typeof u.groqTtsVoice === "string") { state.groqTtsVoice = u.groqTtsVoice; storage.set("igris_groq_tts_voice", state.groqTtsVoice); }
+        if (typeof u.voiceLang === "string") { state.voiceLang = u.voiceLang; storage.set("igris_voice_lang", state.voiceLang); }
+        if (isFinite(Number(u.voiceRate))) { state.voiceRate = Number(u.voiceRate); storage.set("igris_voice_rate", state.voiceRate); }
+        if (isFinite(Number(u.voicePitch))) { state.voicePitch = Number(u.voicePitch); storage.set("igris_voice_pitch", state.voicePitch); }
+        if (isFinite(Number(u.micBoost))) { state.micBoost = Number(u.micBoost); storage.set("igris_mic_boost", state.micBoost); }
+        if (typeof u.sfxEnabled === "boolean") { state.sfxEnabled = u.sfxEnabled; storage.set("igris_sfx", state.sfxEnabled); }
+        if (isFinite(Number(u.sfxVolume))) { state.sfxVolume = Number(u.sfxVolume); storage.set("igris_sfx_vol", state.sfxVolume); }
+        if (typeof u.orbVisible === "boolean") { state.orbVisible = u.orbVisible; storage.set("igris_orb_vis", state.orbVisible); }
+        try {
+          if (window.IgrisNative && typeof window.IgrisNative.setVoiceTtsConfig === "function") {
+            window.IgrisNative.setVoiceTtsConfig(state.voiceEngine, state.edgeTtsVoice);
+          }
+        } catch (_) {}
+      }
+      if (d.nicknames && typeof d.nicknames === "object") {
+        try {
+          if (window.IgrisNative && typeof window.IgrisNative.restoreNicknamesJson === "function") {
+            window.IgrisNative.restoreNicknamesJson(JSON.stringify(d.nicknames));
+          }
+        } catch (_) {}
+      }
+      if (d.call_prefs && typeof d.call_prefs === "object") {
+        try {
+          if (window.IgrisNative && typeof window.IgrisNative.setCallAnnouncerConfig === "function") {
+            window.IgrisNative.setCallAnnouncerConfig(JSON.stringify(d.call_prefs));
+          }
+        } catch (_) {}
+      }
+      if (d.notif_mirror && typeof d.notif_mirror === "object") {
+        try {
+          if (window.IgrisNative && typeof window.IgrisNative.setNotifMirrorPrefs === "function") {
+            window.IgrisNative.setNotifMirrorPrefs(d.notif_mirror.mirrorWhatsapp !== false, d.notif_mirror.ignoreGroups !== false);
+          }
+        } catch (_) {}
+      }
+      if (typeof updateChrome === "function") updateChrome();
+      return true;
+    };
+    window.onPcBackupResult = function (ok, msg, auto, ts) {
+      if (ok && ts > 0) {
+        storage.set("igris_last_pc_backup_ts", ts);
+        const lbl = document.getElementById("sLastBackupLbl");
+        if (lbl) {
+          try {
+            const info = window.IgrisNative && window.IgrisNative.getLastBackupInfo ? JSON.parse(String(window.IgrisNative.getLastBackupInfo())) : null;
+            lbl.textContent = "Last backup: " + ((info && info.iso) || new Date(ts).toLocaleString());
+          } catch (_) {
+            lbl.textContent = "Last backup: " + new Date(ts).toLocaleString();
+          }
+        }
+      }
+      if (!auto) showToast(ok ? ("☁️ " + msg) : ("Backup fail: " + msg));
+    };
+    window.onPcRestoreResult = function (ok, msg, dataJson) {
+      if (!ok || !dataJson) {
+        showToast("Restore fail: " + (msg || "No backup"));
+        return;
+      }
+      try {
+        const parsed = JSON.parse(dataJson);
+        window.applySafeBackupPayload(parsed);
+        showToast("♻️ PC backup restored (API keys untouched)!");
+      } catch (e) {
+        showToast("Restore parse error");
+      }
+    };
     setTimeout(function () {
       try {
+        if (window.IgrisNative && typeof window.IgrisNative.setVoiceTtsConfig === "function") {
+          window.IgrisNative.setVoiceTtsConfig(state.voiceEngine, state.edgeTtsVoice);
+        }
         if (window.IgrisNative && typeof window.IgrisNative.pushPhoneStatusToPc === "function") window.IgrisNative.pushPhoneStatusToPc();
         window.igrisSyncPcBrain();
+        // Silent daily auto-backup (max 1x per 24h when PC is reachable)
+        if (window.IgrisNative && typeof window.IgrisNative.getLastBackupInfo === "function" && typeof window.IgrisNative.backupToPcAsync === "function") {
+          const binfo = JSON.parse(String(window.IgrisNative.getLastBackupInfo() || "{}"));
+          if (binfo && binfo.dueDaily) {
+            window.IgrisNative.backupToPcAsync(JSON.stringify(window.buildSafeBackupPayload()), true);
+          }
+        }
       } catch (_) {}
     }, 2500);
 
@@ -4887,8 +5099,16 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           <label style="display:flex;gap:8px;align-items:center;font-size:13px;"><input type="checkbox" id="sTts" ${state.ttsEnabled ? "checked" : ""}> Human Spoken Replies (TTS)</label>
           <div class="field"><label>Voice Engine</label>
             <select id="sVoiceEngine">
-              <option value="auto" ${state.voiceEngine !== "android" ? "selected" : ""}>Auto: Groq TTS → Android TTS</option>
+              <option value="edge" ${state.voiceEngine === "edge" ? "selected" : ""}>Edge Neural (via PC) → Android TTS</option>
+              <option value="auto" ${(state.voiceEngine !== "android" && state.voiceEngine !== "edge") ? "selected" : ""}>Auto: Groq TTS → Android TTS</option>
               <option value="android" ${state.voiceEngine === "android" ? "selected" : ""}>Android TTS Only</option>
+            </select>
+          </div>
+          <div class="field"><label>Edge Neural Voice (Studio PC Cache)</label>
+            <select id="sEdgeVoice">
+              <option value="en-IN-PrabhatNeural" ${(state.edgeTtsVoice === "en-IN-PrabhatNeural" || !state.edgeTtsVoice) ? "selected" : ""}>Prabhat (Indian English Male — default)</option>
+              <option value="hi-IN-MadhurNeural" ${state.edgeTtsVoice === "hi-IN-MadhurNeural" ? "selected" : ""}>Madhur (Hindi Male)</option>
+              <option value="en-GB-RyanNeural" ${state.edgeTtsVoice === "en-GB-RyanNeural" ? "selected" : ""}>Ryan (British English Male)</option>
             </select>
           </div>
           <div class="field"><label>Groq TTS Voice</label>
@@ -4944,6 +5164,20 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
               <button id="sTestCallAnnBtn" type="button" style="flex:1;justify-content:center;">Test Call Announcer</button>
             </div>
           </div>
+          <div id="sNotifMirrorBox" style="margin-top:8px;padding:10px;border-radius:10px;border:1px solid rgba(52,211,153,0.28);background:rgba(15,23,42,0.45);display:flex;flex-direction:column;gap:6px;">
+            <div style="font-size:12px;font-weight:700;color:#6ee7b7;">WhatsApp Mirror to PC</div>
+            <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;"><input type="checkbox" id="sMirrorWa" checked> Mirror WhatsApp Alerts to PC</label>
+            <label style="display:flex;gap:8px;align-items:center;font-size:12px;color:#cbd5e1;"><input type="checkbox" id="sIgnoreGroups" checked> Ignore Group Chats</label>
+            <div style="font-size:11px;color:#94a3b8;">OTP / bank / password alerts & other apps are always skipped. Say "last message padho" to listen.</div>
+          </div>
+          <div id="sPcBackupBox" style="margin-top:8px;padding:10px;border-radius:10px;border:1px solid rgba(250,204,21,0.28);background:rgba(15,23,42,0.45);display:flex;flex-direction:column;gap:7px;">
+            <div style="font-size:12px;font-weight:700;color:#fde68a;">PC Backup & Sync (Zero Secrets)</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="sBackupPcBtn" type="button" style="flex:1;justify-content:center;">☁️ Backup to PC</button>
+              <button id="sRestorePcBtn" type="button" style="flex:1;justify-content:center;">♻️ Restore from PC</button>
+            </div>
+            <div id="sLastBackupLbl" style="font-size:11px;color:#94a3b8;">Last backup: Never</div>
+          </div>
           <button id="testVoiceBtn" type="button">Test Voice</button>
           <button class="primary" id="sSave">Save Configuration</button>
           <div style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.12);width:100%;">
@@ -4975,6 +5209,37 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
               " · VIP & 2x/3m repeat bypass Quiet Hours.";
           }
         } catch (_) {}
+        try {
+          if (window.IgrisNative && typeof window.IgrisNative.getNotifMirrorPrefs === "function") {
+            const nmp = JSON.parse(String(window.IgrisNative.getNotifMirrorPrefs() || "{}"));
+            body.querySelector("#sMirrorWa").checked = nmp.mirrorWhatsapp !== false;
+            body.querySelector("#sIgnoreGroups").checked = nmp.ignoreGroups !== false;
+          }
+        } catch (_) {}
+        try {
+          if (window.IgrisNative && typeof window.IgrisNative.getLastBackupInfo === "function") {
+            const binfo = JSON.parse(String(window.IgrisNative.getLastBackupInfo() || "{}"));
+            body.querySelector("#sLastBackupLbl").textContent = "Last backup: " + ((binfo && binfo.iso) || "Never");
+          }
+        } catch (_) {}
+        body.querySelector("#sBackupPcBtn").addEventListener("click", () => {
+          if (window.IgrisNative && typeof window.IgrisNative.backupToPcAsync === "function") {
+            const payload = JSON.stringify(window.buildSafeBackupPayload());
+            showToast("PC par backup bhej raha hoon (no API keys)...");
+            window.IgrisNative.backupToPcAsync(payload, false);
+          } else {
+            showToast("PC backup sirf Android APK me available hai.");
+          }
+        });
+        body.querySelector("#sRestorePcBtn").addEventListener("click", () => {
+          if (!confirm("PC backup se tasks, memory, routines, nicknames aur settings restore karein? (API keys safe rahengi)")) return;
+          if (window.IgrisNative && typeof window.IgrisNative.restoreFromPcAsync === "function") {
+            showToast("PC se backup fetch ho raha hai...");
+            window.IgrisNative.restoreFromPcAsync();
+          } else {
+            showToast("PC restore sirf Android APK me available hai.");
+          }
+        });
         body.querySelector("#sNotifAccessBtn").addEventListener("click", () => {
           if (window.IgrisNative && typeof window.IgrisNative.openNotificationAccessSettings === "function") {
             window.IgrisNative.openNotificationAccessSettings();
@@ -4992,9 +5257,9 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           }
         });
         body.querySelector("#expBtn").addEventListener("click", () => {
-          const payload = JSON.stringify({ memory: state.memory, tasks: state.tasks, routines: state.routines, artifacts: state.artifacts }, null, 2);
+          const payload = JSON.stringify(window.buildSafeBackupPayload(), null, 2);
           copyText(payload);
-          showToast("Backup JSON clipboard mein copy ho gaya!");
+          showToast("Safe Backup JSON (no API keys) clipboard mein copy ho gaya!");
         });
         body.querySelector("#clrChatBtn").addEventListener("click", () => {
           $("messages").innerHTML = "";
@@ -5007,6 +5272,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         body.querySelector("#testVoiceBtn").addEventListener("click", async () => {
           stopAllIgrisAudio();
           state.voiceEngine = body.querySelector("#sVoiceEngine").value;
+          state.edgeTtsVoice = body.querySelector("#sEdgeVoice").value;
           state.groqTtsVoice = body.querySelector("#sGroqVoice").value;
           state.voiceLang = body.querySelector("#sLang").value;
           state.voiceRate = parseFloat(body.querySelector("#sRate").value);
@@ -5015,6 +5281,17 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           storage.set("igris_sfx", state.sfxEnabled);
           const sample = "Namaste! Main Igris hoon. Ab main aapki halki aawaz bhi aasani se sun sakta hoon aur insaan ki tarah baat kar sakta hoon.";
           const stEl = body.querySelector("#sTtsStatus");
+          if (state.voiceEngine === "edge" && window.igrisEdgeTts) {
+            if (stEl) stEl.textContent = "Contacting PC Edge Neural TTS (" + state.edgeTtsVoice + ")...";
+            const res = await window.igrisEdgeTts.trySpeak(sample, state.edgeTtsVoice, 3200);
+            if (res && res.ok) {
+              if (stEl) stEl.textContent = "Active: Edge Neural (" + state.edgeTtsVoice + (res.info ? ", " + res.info : "") + ")";
+              return;
+            }
+            if (stEl) stEl.textContent = "PC Edge TTS fallback → Android TTS (" + ((res && res.info) || "offline") + ")";
+            speakFallbackAndroid(sample);
+            return;
+          }
           if (state.voiceEngine === "auto" && window.igrisGroqTts) {
             if (stEl) stEl.textContent = "Checking Groq TTS models...";
             const res = await window.igrisGroqTts.trySpeak(sample, { force: true, voice: state.groqTtsVoice, rate: state.voiceRate });
@@ -5036,11 +5313,23 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           state.groqKey = body.querySelector("#sGroq").value.trim();
           state.ttsEnabled = body.querySelector("#sTts").checked;
           state.voiceEngine = body.querySelector("#sVoiceEngine").value;
+          state.edgeTtsVoice = body.querySelector("#sEdgeVoice").value;
           state.groqTtsVoice = body.querySelector("#sGroqVoice").value;
           state.voiceLang = body.querySelector("#sLang").value;
           state.micBoost = parseFloat(body.querySelector("#sBoost").value);
           state.voiceRate = parseFloat(body.querySelector("#sRate").value);
           state.voicePitch = parseFloat(body.querySelector("#sPitch").value);
+          try {
+            if (window.IgrisNative && typeof window.IgrisNative.setVoiceTtsConfig === "function") {
+              window.IgrisNative.setVoiceTtsConfig(state.voiceEngine, state.edgeTtsVoice);
+            }
+            if (window.IgrisNative && typeof window.IgrisNative.setNotifMirrorPrefs === "function") {
+              window.IgrisNative.setNotifMirrorPrefs(
+                body.querySelector("#sMirrorWa").checked,
+                body.querySelector("#sIgnoreGroups").checked
+              );
+            }
+          } catch (_) {}
           try {
             const cfgObj = {
               enabled: body.querySelector("#sCallAnnounce").checked,
@@ -5059,6 +5348,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
             }
           } catch (_) {}
           storage.set("igris_voice_engine", state.voiceEngine);
+          storage.set("igris_edge_tts_voice", state.edgeTtsVoice);
           storage.set("igris_groq_tts_voice", state.groqTtsVoice);
           storage.set("igris_voice_lang", state.voiceLang);
           storage.set("igris_mic_boost", state.micBoost);
@@ -6992,6 +7282,26 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         try { if (typeof window.addMessage === "function") window.addMessage("assistant", reply, { agent: "phone" }); } catch (_) {}
         try { if (window.IgrisDebug && typeof window.IgrisDebug.logReply === "function") window.IgrisDebug.logReply(reply, "missed-calls"); } catch (_) {}
         try { if (typeof window.speak === "function") window.speak(reply.replace(/\n/g, ". ").slice(0, 400)); } catch (_) {}
+        return reply;
+      }
+      if (/last\s+message\s+padho|aakhri\s+message\s+padho|last\s+whatsapp\s+message|read\s+last\s+message|aakhri\s+message\s+kya/i.test(l)) {
+        let reply = "PC bridge available nahi hai.";
+        if (window.IgrisNative && typeof window.IgrisNative.readLastPcMessageAsync === "function") {
+          reply = await new Promise((resolve) => {
+            const rid = "lm_" + Date.now();
+            const timer = setTimeout(() => { delete window._lmCbs[rid]; resolve("PC timeout ho gaya."); }, 4000);
+            window._lmCbs = window._lmCbs || {};
+            window.onLastPcMessage = window.onLastPcMessage || function (id, txt) {
+              const fn = window._lmCbs && window._lmCbs[id];
+              if (fn) { delete window._lmCbs[id]; fn(txt); }
+            };
+            window._lmCbs[rid] = (txt) => { clearTimeout(timer); resolve(String(txt || "Koi mirrored message nahi mila.")); };
+            try { window.IgrisNative.readLastPcMessageAsync(rid); } catch (_) { clearTimeout(timer); delete window._lmCbs[rid]; resolve("PC bridge error."); }
+          });
+        }
+        try { if (typeof window.addMessage === "function") window.addMessage("assistant", reply, { agent: "pc" }); } catch (_) {}
+        try { if (window.IgrisDebug && typeof window.IgrisDebug.logReply === "function") window.IgrisDebug.logReply(reply, "last-pc-msg"); } catch (_) {}
+        try { if (typeof window.speak === "function") window.speak(reply.slice(0, 400)); } catch (_) {}
         return reply;
       }
       if (!raw || /(?:news|khabar|samachar|weather|mausam|temperature|forecast|मौसम|न्यूज़|न्यूज|खबर|समाचार)/.test(l) || /^(?:stop|ruk|ruko|bas|chup|band|स्टॉप|रुक|रुको|बस|चुप|बंद|chess|github|update check|build status|post issue|backup memory|restore memory|bug report|bugs?|debug|clear bugs|open |call |alarm |whatsapp |instagram |telegram |sms |send |youtube )/.test(l)) {

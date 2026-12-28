@@ -35,6 +35,15 @@ class IgrisNotifListener : NotificationListenerService() {
         if (sbn.isOngoing) return
         if (pkg == packageName || pkg == "android" || pkg == "com.android.systemui") return
         if (title.isBlank() && text.isBlank()) return
+        if (pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b") {
+            val isGroup = IgrisPcBridge.isGroupWhatsAppNotification(
+                title,
+                extras.getBoolean("android.isGroupConversation", false),
+                extras.getCharSequence("android.conversationTitle")?.toString()
+            )
+            val tsNow = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+            IgrisPcBridge.mirrorPhoneNotifAsync(applicationContext, pkg, title, text, isGroup, tsNow)
+        }
         val appName = try {
             val ai = packageManager.getApplicationInfo(pkg, 0)
             packageManager.getApplicationLabel(ai).toString()

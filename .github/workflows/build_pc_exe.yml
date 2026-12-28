@@ -12,8 +12,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install pyinstaller psutil pillow mss SpeechRecognition sounddevice
-      - run: pyinstaller --onefile --noconfirm --collect-all sounddevice --name igris_pc pc/igris_pc.py
+      - run: pip install pyinstaller psutil pillow mss SpeechRecognition sounddevice edge-tts
+      - run: pyinstaller --onefile --noconfirm --collect-all sounddevice --collect-all edge_tts --name igris_pc pc/igris_pc.py
       - uses: actions/upload-artifact@v4
         with:
           name: igris_pc_windows_exe

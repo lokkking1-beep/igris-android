@@ -41,11 +41,14 @@ IS_WIN = platform.system() == "Windows"
 START_TS = time.time()
 
 MEMORY_FILE = os.path.join(CACHE_DIR, "memory.json")
+BACKUP_FILE = os.path.join(CACHE_DIR, "phone_backup.json")
 MEM_LOCK = threading.Lock()
+BACKUP_LOCK = threading.Lock()
 AUTOSTART_NAME = "IGRIS_PC"
 RUN_KEY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 PHONE_STATE = {"battery": -1, "charging": False, "device": "Phone", "last_seen": 0.0}
 PHONE_CALL_STATE = {"active": False, "name": "", "is_spam": False, "state": "IDLE", "label": "", "ts": 0.0}
+LAST_NOTIF = {"app": "", "sender": "", "text": "", "time": "", "is_group": False, "label": "", "ts": 0.0, "seq": 0}
 
 STATE = {
     "cpu": 0,
@@ -63,6 +66,7 @@ STATE = {
     "host": platform.node(),
     "phone": PHONE_STATE,
     "phone_call": PHONE_CALL_STATE,
+    "phone_notif": LAST_NOTIF,
 }
 
 
@@ -278,6 +282,130 @@ def update_phone_call(payload):
         PHONE_CALL_STATE["active"] = False
         PHONE_CALL_STATE["label"] = ""
     return {"ok": True, "phone_call": PHONE_CALL_STATE}
+
+
+SENSITIVE_NOTIF_RE = re.compile(
+    r"(\botp\b|one[\s-]?time|verification\s+code|passcode|\bpassword\b|\bcvv\b|"
+    r"\bpin\b\s*[:#-]?\s*\d{4,8}|debited|credited|debit\s+card|credit\s+card|"
+    r"upi\s+ref|bank\s+txn|net\s*banking|account\s+balance|txn\s+alert)",
+    re.I,
+)
+ALLOWED_MIRROR_APPS = {"com.whatsapp", "com.whatsapp.w4b", "whatsapp", "whatsapp business"}
+BACKUP_SECRET_KEY_RE = re.compile(
+    r"(api[_-]?key|secret|token|password|passwd|auth|groq[_-]?key|gemini[_-]?key|openai[_-]?key|bearer|cookie|credential)",
+    re.I,
+)
+BACKUP_SECRET_VAL_RE = re.compile(r"\b(?:gsk_[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{16,})\b")
+
+
+def is_sensitive_notif(sender, text):
+    combined = f"{sender or ''} {text or ''}".strip()
+    if not combined:
+        return True
+    if SENSITIVE_NOTIF_RE.search(combined):
+        return True
+    if re.search(r"\b(?:pin|otp|code)\b[^\d]{0,12}\d{4,8}", combined, re.I):
+        return True
+    return False
+
+
+def update_phone_notif(payload):
+    p = payload if isinstance(payload, dict) else {}
+    app = str(p.get("app") or "").strip()[:60]
+    sender = re.sub(r"\s+", " ", str(p.get("sender") or "")).strip()[:48]
+    text = re.sub(r"\s+", " ", str(p.get("text") or "")).strip()[:160]
+    ts_str = str(p.get("time") or "").strip()[:24] or datetime.datetime.now().strftime("%H:%M")
+    is_group = bool(p.get("is_group", False))
+    if app.lower() not in ALLOWED_MIRROR_APPS:
+        return {"ok": False, "ignored": True, "reason": "app_not_allowed"}
+    if not sender and not text:
+        return {"ok": False, "ignored": True, "reason": "empty"}
+    if is_sensitive_notif(sender, text):
+        return {"ok": False, "ignored": True, "reason": "sensitive_filtered"}
+    display_sender = sender or "WhatsApp"
+    snippet = (text[:26] + "…") if len(text) > 27 else text
+    label = f"💬 {display_sender}: {snippet}" if snippet else f"💬 {display_sender}"
+    LAST_NOTIF.update({
+        "app": app,
+        "sender": display_sender,
+        "text": text,
+        "time": ts_str,
+        "is_group": is_group,
+        "label": label,
+        "ts": time.time(),
+        "seq": int(LAST_NOTIF.get("seq", 0)) + 1,
+    })
+    STATE["last_cmd"] = "WhatsApp"
+    STATE["last_reply"] = label
+    STATE["last_seq"] = STATE.get("last_seq", 0) + 1
+    return {"ok": True, "notif": dict(LAST_NOTIF)}
+
+
+def get_last_notif_reply():
+    if not LAST_NOTIF.get("sender") and not LAST_NOTIF.get("text"):
+        return "Abhi koi mirrored WhatsApp message nahi hai."
+    sender = LAST_NOTIF.get("sender") or "WhatsApp"
+    text = LAST_NOTIF.get("text") or ""
+    tstr = LAST_NOTIF.get("time") or ""
+    if text:
+        return f"{sender} ka message ({tstr}): {text}" if tstr else f"{sender} ka message: {text}"
+    return f"{sender} ka naya message aaya tha."
+
+
+def strip_secrets(obj):
+    if isinstance(obj, dict):
+        clean = {}
+        for k, v in obj.items():
+            ks = str(k)
+            if BACKUP_SECRET_KEY_RE.search(ks):
+                continue
+            clean[ks] = strip_secrets(v)
+        return clean
+    if isinstance(obj, list):
+        return [strip_secrets(x) for x in obj]
+    if isinstance(obj, str):
+        if BACKUP_SECRET_VAL_RE.search(obj):
+            return ""
+        return obj
+    return obj
+
+
+def save_phone_backup(payload):
+    if not isinstance(payload, dict):
+        return {"ok": False, "error": "Backup payload must be a JSON object"}
+    sanitized = strip_secrets(payload)
+    saved_at = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    envelope = {
+        "schema": "igris-phone-backup-v1",
+        "saved_at": saved_at,
+        "data": sanitized,
+    }
+    with BACKUP_LOCK:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        tmp_path = BACKUP_FILE + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(envelope, f, indent=2, ensure_ascii=False)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except Exception:
+                pass
+        os.replace(tmp_path, BACKUP_FILE)
+    return {"ok": True, "saved_at": saved_at, "path": os.path.basename(BACKUP_FILE)}
+
+
+def load_phone_backup():
+    with BACKUP_LOCK:
+        if not os.path.isfile(BACKUP_FILE):
+            return {"ok": False, "error": "No backup found on PC", "reply": "PC par abhi koi backup saved nahi hai."}
+        try:
+            with open(BACKUP_FILE, "r", encoding="utf-8") as f:
+                env = json.load(f) or {}
+            if isinstance(env.get("data"), dict):
+                env["data"] = strip_secrets(env["data"])
+            return {"ok": True, "backup": env}
+        except Exception as e:
+            return {"ok": False, "error": str(e), "reply": f"Backup read error: {e}"}
 
 
 def open_system_mode():
@@ -1136,14 +1264,153 @@ def synthesize_groq_tts_wav(text, groq_key, voice="auto"):
     return None, last_err
 
 
-def speak_win(text):
+EDGE_TTS_CACHE_DIR = os.path.join(CACHE_DIR, "tts_cache")
+EDGE_TTS_MAX_FILES = 50
+EDGE_TTS_DEFAULT_VOICE = "en-IN-PrabhatNeural"
+EDGE_TTS_VOICES = ("en-IN-PrabhatNeural", "hi-IN-MadhurNeural", "en-GB-RyanNeural")
+EDGE_TTS_VOICE_ALIASES = {
+    "prabhat": "en-IN-PrabhatNeural",
+    "madhur": "hi-IN-MadhurNeural",
+    "ryan": "en-GB-RyanNeural",
+    "en-in-prabhatneural": "en-IN-PrabhatNeural",
+    "hi-in-madhurneural": "hi-IN-MadhurNeural",
+    "en-gb-ryanneural": "en-GB-RyanNeural",
+}
+EDGE_TTS_LOCK = threading.Lock()
+
+
+def _clean_tts_text(text, max_len=400):
+    clean = re.sub(r"[*_`#•▸]+", "", str(text or "")).strip()
+    return re.sub(r"\s+", " ", clean)[:max_len].strip()
+
+
+def validate_edge_tts_voice(voice):
+    raw = str(voice or "").strip()
+    low = raw.lower()
+    if low in EDGE_TTS_VOICE_ALIASES:
+        return EDGE_TTS_VOICE_ALIASES[low]
+    if raw in EDGE_TTS_VOICES:
+        return raw
+    return EDGE_TTS_DEFAULT_VOICE
+
+
+def _edge_tts_cache_path(voice, clean_text):
+    digest = hashlib.sha256(f"{voice}\n{clean_text}".encode("utf-8")).hexdigest()[:24]
+    return os.path.join(EDGE_TTS_CACHE_DIR, f"{digest}.mp3")
+
+
+def _prune_edge_tts_cache(cache_dir=None, max_files=EDGE_TTS_MAX_FILES):
+    cdir = cache_dir or EDGE_TTS_CACHE_DIR
+    try:
+        if not os.path.isdir(cdir):
+            return 0
+        files = []
+        for fn in os.listdir(cdir):
+            if not fn.endswith(".mp3"):
+                continue
+            fp = os.path.join(cdir, fn)
+            try:
+                if os.path.isfile(fp):
+                    files.append((os.path.getmtime(fp), fp))
+            except OSError:
+                pass
+        if len(files) <= max_files:
+            return 0
+        files.sort(key=lambda x: x[0])
+        removed = 0
+        for _mt, fp in files[: len(files) - max_files]:
+            try:
+                os.remove(fp)
+                removed += 1
+            except OSError:
+                pass
+        return removed
+    except Exception:
+        return 0
+
+
+def synthesize_edge_tts_mp3(text, voice=EDGE_TTS_DEFAULT_VOICE, cache_dir=None):
+    clean = _clean_tts_text(text, 400)
+    if not clean:
+        return None, "empty text", False
+    v = validate_edge_tts_voice(voice)
+    cdir = cache_dir or EDGE_TTS_CACHE_DIR
+    digest = hashlib.sha256(f"{v}\n{clean}".encode("utf-8")).hexdigest()[:24]
+    cpath = os.path.join(cdir, f"{digest}.mp3")
+    with EDGE_TTS_LOCK:
+        try:
+            if os.path.isfile(cpath) and os.path.getsize(cpath) > 256:
+                try:
+                    os.utime(cpath, None)
+                except OSError:
+                    pass
+                with open(cpath, "rb") as f:
+                    return f.read(), "", True
+        except Exception:
+            pass
+    try:
+        import asyncio
+        import edge_tts
+    except Exception:
+        return None, "edge-tts not installed", False
+    tmp_path = cpath + f".{os.getpid()}.{int(time.time() * 1000)}.tmp"
+    try:
+        os.makedirs(cdir, exist_ok=True)
+        async def _gen():
+            comm = edge_tts.Communicate(clean, v)
+            await comm.save(tmp_path)
+        asyncio.run(_gen())
+        if not os.path.isfile(tmp_path) or os.path.getsize(tmp_path) <= 256:
+            raise RuntimeError("empty edge-tts audio")
+        with EDGE_TTS_LOCK:
+            os.replace(tmp_path, cpath)
+            _prune_edge_tts_cache(cdir, EDGE_TTS_MAX_FILES)
+            with open(cpath, "rb") as f:
+                return f.read(), "", False
+    except Exception as e:
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except OSError:
+            pass
+        return None, str(e), False
+
+
+def _play_mp3_win(mp3_path):
+    if not IS_WIN or not mp3_path or not os.path.isfile(mp3_path):
+        return False
+    try:
+        import ctypes
+        mci = ctypes.windll.winmm.mciSendStringW
+        alias = f"igris_tts_{os.getpid()}_{int(time.time() * 1000) % 1000000}"
+        p_escaped = os.path.abspath(mp3_path).replace('"', "")
+        rc = mci(f'open "{p_escaped}" type mpegvideo alias {alias}', None, 0, None)
+        if rc != 0:
+            return False
+        try:
+            mci(f"play {alias} wait", None, 0, None)
+        finally:
+            mci(f"close {alias}", None, 0, None)
+        return True
+    except Exception:
+        return False
+
+
+def speak_win(text, voice=EDGE_TTS_DEFAULT_VOICE):
     if not IS_WIN or not text:
         return
-    raw_clean = re.sub(r"[*_`#•▸]+", "", str(text or "")).strip()
-    raw_clean = re.sub(r"\s+", " ", raw_clean)[:400].strip()
+    raw_clean = _clean_tts_text(text, 400)
     sapi_clean = re.sub(r"[^a-zA-Z0-9 .,:!?'-]", " ", str(text))[:180].replace("'", " ")
     def _run():
         _igris_chime()
+        # Priority 1: Free Microsoft Neural TTS (edge-tts) with instant MP3 disk cache
+        v = validate_edge_tts_voice(voice)
+        mp3_bytes, _eerr, _hit = synthesize_edge_tts_mp3(raw_clean, v)
+        if mp3_bytes:
+            cpath = _edge_tts_cache_path(v, raw_clean)
+            if _play_mp3_win(cpath):
+                return
+        # Priority 2: Groq TTS (if active key configured)
         groq_key = _load_groq_tts_key()
         if groq_key:
             wav_bytes, _err = synthesize_groq_tts_wav(raw_clean, groq_key)
@@ -1164,6 +1431,7 @@ def speak_win(text):
                             os.remove(tmp_wav)
                     except Exception:
                         pass
+        # Priority 3: Windows SAPI5 fallback
         try:
             ps = (
                 "Add-Type -AssemblyName System.Speech;"
@@ -1424,6 +1692,8 @@ def execute_cmd(raw):
             ps = f"Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.SendKeys]::SendWait('{txt}')"
             subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps])
         rep = f"Typed: {cmd[5:]}"
+    elif re.search(r"(last\s+message|aakhri\s+message|latest\s+message|message\s+padho|read\s+last\s+message)", lc):
+        rep = get_last_notif_reply()
     elif "status" in lc or "battery" in lc or "ram" in lc or "cpu" in lc:
         rep = f"Boss, PC CPU {STATE['cpu']} percent, RAM {STATE['ram']} percent, Disk {STATE['disk_gb']} GB free, Battery {STATE['bat']} percent."
     elif re.search(r"(\?|\b(?:kya|kaun|kahan|kaha|kab|kaise|who|what|where|when|why|how|tell me|batao|btao|define|meaning)\b)", lc):
@@ -2005,9 +2275,9 @@ HUD_HTML = r"""<!DOCTYPE html>
         const first=(seenSeq===0); seenSeq=s.last_seq;
         if(!first){
           $("rep").textContent="» "+s.last_cmd+" → "+s.last_reply;
-          toast("⚔️ "+s.last_reply);
+          toast((s.last_cmd==="WhatsApp"?"":"⚔️ ")+s.last_reply);
           fire(1.75);
-          if(sfx){playConnChime();dataTicks(4);speakHUD(s.last_reply);}
+          if(sfx&&s.last_cmd!=="WhatsApp"){playConnChime();dataTicks(4);speakHUD(s.last_reply);}
         }
       }
       $("cpuV").textContent=s.cpu+"%";$("cpuR").setAttribute("stroke-dashoffset",String(194.8*(1-s.cpu/100)));
@@ -2375,6 +2645,17 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps({"ok": True, "tasks": load_brain()["tasks"]}))
         elif p == "/memory":
             self._send(200, json.dumps({"ok": True, "memory": load_brain()["memory"]}))
+        elif p == "/phone_notif/last":
+            if not _is_local_or_lan(self.client_address[0]):
+                self._send(403, json.dumps({"ok": False, "error": "Local/LAN only"}))
+            else:
+                self._send(200, json.dumps({"ok": True, "notif": dict(LAST_NOTIF), "reply": get_last_notif_reply()}))
+        elif p == "/backup":
+            if not _is_local_or_lan(self.client_address[0]):
+                self._send(403, json.dumps({"ok": False, "error": "Local/LAN only"}))
+            else:
+                res = load_phone_backup()
+                self._send(200 if res.get("ok") else 404, json.dumps(res))
         elif p == "/sfx/custom":
             if os.path.isfile(SFX_CACHE):
                 with open(SFX_CACHE, "rb") as f:
@@ -2482,6 +2763,48 @@ class Handler(BaseHTTPRequestHandler):
                 j = json.loads(body.decode("utf-8") or "{}")
                 res = update_phone_call(j)
                 self._send(200, json.dumps(res))
+            except Exception as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}))
+        elif p.path == "/phone_notif":
+            if not _is_local_or_lan(self.client_address[0]):
+                self._send(403, json.dumps({"ok": False, "error": "Local/LAN only"}))
+                return
+            try:
+                j = json.loads(body.decode("utf-8") or "{}")
+                res = update_phone_notif(j)
+                self._send(200, json.dumps(res))
+            except Exception as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}))
+        elif p.path == "/tts":
+            if not _is_local_or_lan(self.client_address[0]):
+                self._send(403, json.dumps({"ok": False, "error": "Local/LAN only"}))
+                return
+            try:
+                j = json.loads(body.decode("utf-8") or "{}")
+                text = j.get("text", "")
+                voice = validate_edge_tts_voice(j.get("voice", EDGE_TTS_DEFAULT_VOICE))
+                mp3_bytes, err, hit = synthesize_edge_tts_mp3(text, voice)
+                if mp3_bytes:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "audio/mpeg")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header("X-TTS-Cache", "HIT" if hit else "MISS")
+                    self.send_header("X-TTS-Voice", voice)
+                    self.send_header("Content-Length", str(len(mp3_bytes)))
+                    self.end_headers()
+                    self.wfile.write(mp3_bytes)
+                else:
+                    self._send(503, json.dumps({"ok": False, "error": err or "edge-tts unavailable"}))
+            except Exception as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}))
+        elif p.path == "/backup":
+            if not _is_local_or_lan(self.client_address[0]):
+                self._send(403, json.dumps({"ok": False, "error": "Local/LAN only"}))
+                return
+            try:
+                j = json.loads(body.decode("utf-8") or "{}")
+                res = save_phone_backup(j)
+                self._send(200 if res.get("ok") else 400, json.dumps(res))
             except Exception as e:
                 self._send(400, json.dumps({"ok": False, "error": str(e)}))
         elif p.path == "/clipboard":
@@ -2837,10 +3160,17 @@ def start_floating_orb():
             # 8. Sleek bottom pill: live reply on command OR live CPU/RAM mini telemetry
             cv.create_text(cx, 214, text="IGRIS · ARISE", fill="#ffe699", font=("Segoe UI", 9, "bold"))
             call_active = bool(PHONE_CALL_STATE.get("active", False)) and (time.time() - float(PHONE_CALL_STATE.get("ts") or 0)) < 90
+            notif_recent = bool(LAST_NOTIF.get("label")) and (time.time() - float(LAST_NOTIF.get("ts") or 0)) < 12
             if call_active:
                 sub = str(PHONE_CALL_STATE.get("label") or "📞 Incoming call")[:30]
                 scol = "#ff6b6b" if PHONE_CALL_STATE.get("is_spam") else "#7dffb3"
                 st["pulse"] = max(st["pulse"], 0.65)
+                st["idle"] = 0
+                st["last_active"] = now
+            elif notif_recent:
+                sub = str(LAST_NOTIF.get("label") or "💬 WhatsApp")[:30]
+                scol = "#7dd3fc"
+                st["pulse"] = max(st["pulse"], 0.38)
                 st["idle"] = 0
                 st["last_active"] = now
             elif st["msg_t"] > 0:

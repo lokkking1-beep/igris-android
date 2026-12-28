@@ -60,6 +60,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var wakeRestartRunnable: Runnable? = null
     private val sfxPlayers = mutableListOf<MediaPlayer>()
     private var introPlayer: MediaPlayer? = null
+    private var edgeTtsPlayer: MediaPlayer? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -361,6 +362,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
             } catch (_: Exception) {}
             introPlayer = null
+            try {
+                edgeTtsPlayer?.let {
+                    if (it.isPlaying) it.stop()
+                    it.release()
+                }
+            } catch (_: Exception) {}
+            edgeTtsPlayer = null
         }
     }
 
@@ -2149,6 +2157,152 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         val tq = JSONObject.quote(mergedTasks)
                         val mq = JSONObject.quote(mergedMem)
                         act.sendJs("window.onPcBrainSynced && window.onPcBrainSynced($tq, $mq);")
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun setVoiceTtsConfig(engine: String, edgeVoice: String) {
+            try {
+                IgrisPcBridge.setVoiceEngine(ctx, engine)
+                IgrisPcBridge.setEdgeTtsVoice(ctx, edgeVoice)
+            } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
+        fun playEdgeTtsViaPcAsync(text: String, voice: String, reqId: String) {
+            Thread {
+                val (mp3Bytes, info) = try {
+                    IgrisPcBridge.fetchEdgeTtsMp3(ctx, text, voice, 2500)
+                } catch (e: Exception) {
+                    null to (e.message ?: "error")
+                }
+                if (mp3Bytes != null && mp3Bytes.size > 256) {
+                    try {
+                        val out = File(act.cacheDir, "edge_tts_play.mp3")
+                        out.writeBytes(mp3Bytes)
+                        act.runOnUiThread {
+                            try {
+                                act.edgeTtsPlayer?.let {
+                                    if (it.isPlaying) it.stop()
+                                    it.release()
+                                }
+                                act.edgeTtsPlayer = MediaPlayer().apply {
+                                    setDataSource(out.absolutePath)
+                                    setOnCompletionListener { mp ->
+                                        try { mp.release() } catch (_: Exception) {}
+                                        if (act.edgeTtsPlayer === mp) act.edgeTtsPlayer = null
+                                    }
+                                    prepare()
+                                    start()
+                                }
+                                val rid = JSONObject.quote(reqId)
+                                val inf = JSONObject.quote(info)
+                                act.sendJs("window.onEdgeTtsResult && window.onEdgeTtsResult($rid, true, $inf);")
+                            } catch (e: Exception) {
+                                val rid = JSONObject.quote(reqId)
+                                val inf = JSONObject.quote(e.message ?: "player error")
+                                act.sendJs("window.onEdgeTtsResult && window.onEdgeTtsResult($rid, false, $inf);")
+                            }
+                        }
+                        return@Thread
+                    } catch (e: Exception) {
+                        val rid = JSONObject.quote(reqId)
+                        val inf = JSONObject.quote(e.message ?: "cache write error")
+                        act.runOnUiThread { act.sendJs("window.onEdgeTtsResult && window.onEdgeTtsResult($rid, false, $inf);") }
+                        return@Thread
+                    }
+                }
+                val rid = JSONObject.quote(reqId)
+                val inf = JSONObject.quote(info)
+                act.runOnUiThread { act.sendJs("window.onEdgeTtsResult && window.onEdgeTtsResult($rid, false, $inf);") }
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun getNotifMirrorPrefs(): String {
+            return try {
+                IgrisPcBridge.getNotifMirrorPrefsJson(ctx)
+            } catch (_: Exception) {
+                """{"mirrorWhatsapp":true,"ignoreGroups":true}"""
+            }
+        }
+
+        @JavascriptInterface
+        fun setNotifMirrorPrefs(mirrorWhatsapp: Boolean, ignoreGroups: Boolean) {
+            try { IgrisPcBridge.setNotifMirrorPrefs(ctx, mirrorWhatsapp, ignoreGroups) } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
+        fun readLastPcMessageAsync(reqId: String) {
+            IgrisPcBridge.readLastMirroredMessage(ctx) { reply ->
+                act.runOnUiThread {
+                    try {
+                        val rid = JSONObject.quote(reqId)
+                        val rq = JSONObject.quote(reply)
+                        act.sendJs("window.onLastPcMessage && window.onLastPcMessage($rid, $rq);")
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun getNicknamesJson(): String {
+            return try {
+                val sp = ctx.getSharedPreferences("igris_nicknames", Context.MODE_PRIVATE)
+                val obj = JSONObject()
+                sp.all.forEach { (k, v) ->
+                    if (v is String && k.isNotBlank() && v.isNotBlank()) obj.put(k, v)
+                }
+                obj.toString()
+            } catch (_: Exception) { "{}" }
+        }
+
+        @JavascriptInterface
+        fun restoreNicknamesJson(json: String) {
+            try {
+                val obj = JSONObject(json)
+                val ed = ctx.getSharedPreferences("igris_nicknames", Context.MODE_PRIVATE).edit()
+                val it = obj.keys()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    val v = obj.optString(k, "").trim()
+                    if (k.isNotBlank() && v.isNotBlank()) ed.putString(k, v)
+                }
+                ed.apply()
+            } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
+        fun getLastBackupInfo(): String {
+            return try {
+                IgrisPcBridge.getLastBackupInfoJson(ctx)
+            } catch (_: Exception) {
+                """{"ts":0,"iso":"Never","dueDaily":true}"""
+            }
+        }
+
+        @JavascriptInterface
+        fun backupToPcAsync(payloadJson: String, auto: Boolean) {
+            IgrisPcBridge.uploadBackupToPcAsync(ctx, payloadJson, auto) { ok, msg, ts ->
+                act.runOnUiThread {
+                    try {
+                        val mq = JSONObject.quote(msg)
+                        act.sendJs("window.onPcBackupResult && window.onPcBackupResult($ok, $mq, $auto, $ts);")
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun restoreFromPcAsync() {
+            IgrisPcBridge.fetchBackupFromPcAsync(ctx) { ok, msg, dataJson ->
+                act.runOnUiThread {
+                    try {
+                        val mq = JSONObject.quote(msg)
+                        val dq = JSONObject.quote(dataJson)
+                        act.sendJs("window.onPcRestoreResult && window.onPcRestoreResult($ok, $mq, $dq);")
                     } catch (_: Exception) {}
                 }
             }

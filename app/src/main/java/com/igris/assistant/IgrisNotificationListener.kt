@@ -42,8 +42,17 @@ class IgrisNotificationListener : NotificationListenerService() {
             return
         }
 
+        val tsNow = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        if (pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b") {
+            val isGroup = IgrisPcBridge.isGroupWhatsAppNotification(
+                title,
+                extras.getBoolean("android.isGroupConversation", false),
+                extras.getCharSequence("android.conversationTitle")?.toString()
+            )
+            IgrisPcBridge.mirrorPhoneNotifAsync(applicationContext, pkg, title, text, isGroup, tsNow)
+        }
         val entry = JSONObject().apply {
-            put("ts", SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()))
+            put("ts", tsNow)
             put("pkg", pkg)
             put("title", title.take(50))
             put("text", text.take(120))

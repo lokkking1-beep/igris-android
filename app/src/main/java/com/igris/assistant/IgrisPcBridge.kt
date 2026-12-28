@@ -40,9 +40,32 @@ import java.util.concurrent.atomic.AtomicReference
 object IgrisPcBridge {
     private const val PREF = "igris_pc_bridge"
     private const val KEY_IP = "pc_ip"
+    private const val KEY_MIRROR_WA = "mirror_whatsapp"
+    private const val KEY_IGNORE_GROUPS = "ignore_group_chats"
+    private const val KEY_LAST_BACKUP_TS = "last_backup_ts"
+    private const val TTS_PREF = "igris_tts_settings"
+    private const val KEY_TTS_ENGINE = "voice_engine"
+    private const val KEY_EDGE_VOICE = "edge_tts_voice"
+    private const val DEFAULT_EDGE_VOICE = "en-IN-PrabhatNeural"
     private const val DEFAULT_IP = "192.168.1.9"
     private const val PORT = 8765
     private const val DISCOVER_PORT = 8766
+    private const val DAILY_BACKUP_MS = 24L * 60L * 60L * 1000L
+
+    private val WA_PACKAGES = setOf("com.whatsapp", "com.whatsapp.w4b")
+    private val SENSITIVE_NOTIF_WORDS = listOf(
+        "otp", "one time", "one-time", "verification code", "passcode",
+        "password", "cvv", "pin:", "pin ", "debited", "credited",
+        "debit card", "credit card", "upi ref", "bank txn", "net banking",
+        "account balance", "txn alert"
+    )
+    private val SENSITIVE_NOTIF_RE = Regex("\\b(pin|otp|code)\\b[^\\d]{0,12}\\d{4,8}", RegexOption.IGNORE_CASE)
+    private val GENERIC_WA_RE = Regex("^(checking for new messages|whatsapp web is currently active|\\d+\\s+new\\s+messages?|\\d+\\s+messages?\\s+from\\s+\\d+\\s+chats?)$", RegexOption.IGNORE_CASE)
+    private val BACKUP_SECRET_KEY_RE = Regex("(api[_-]?key|secret|token|password|passwd|auth|groq[_-]?key|gemini[_-]?key|openai[_-]?key|bearer|cookie|credential)", RegexOption.IGNORE_CASE)
+    private val BACKUP_SECRET_VAL_RE = Regex("\\b(?:gsk_[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{16,})\\b")
+
+    @Volatile private var lastNotifSig = ""
+    @Volatile private var lastNotifAt = 0L
 
     private fun playAckChirp(ok: Boolean) {
         try {
@@ -234,6 +257,247 @@ object IgrisPcBridge {
                 }
                 httpJson(host, "POST", "/phone_call", payload, 1500)
             } catch (_: Exception) {}
+        }.start()
+    }
+
+    fun getVoiceEngine(ctx: Context): String {
+        val sp = ctx.getSharedPreferences(TTS_PREF, Context.MODE_PRIVATE)
+        return sp.getString(KEY_TTS_ENGINE, "auto")?.ifBlank { "auto" } ?: "auto"
+    }
+
+    fun setVoiceEngine(ctx: Context, engine: String) {
+        val clean = when (engine.lowercase()) {
+            "edge", "android", "auto" -> engine.lowercase()
+            else -> "auto"
+        }
+        ctx.getSharedPreferences(TTS_PREF, Context.MODE_PRIVATE).edit().putString(KEY_TTS_ENGINE, clean).apply()
+    }
+
+    fun getEdgeTtsVoice(ctx: Context): String {
+        val sp = ctx.getSharedPreferences(TTS_PREF, Context.MODE_PRIVATE)
+        return sp.getString(KEY_EDGE_VOICE, DEFAULT_EDGE_VOICE)?.ifBlank { DEFAULT_EDGE_VOICE } ?: DEFAULT_EDGE_VOICE
+    }
+
+    fun setEdgeTtsVoice(ctx: Context, voice: String) {
+        val clean = when (voice.lowercase()) {
+            "hi-in-madhurneural", "madhur" -> "hi-IN-MadhurNeural"
+            "en-gb-ryanneural", "ryan" -> "en-GB-RyanNeural"
+            else -> DEFAULT_EDGE_VOICE
+        }
+        ctx.getSharedPreferences(TTS_PREF, Context.MODE_PRIVATE).edit().putString(KEY_EDGE_VOICE, clean).apply()
+    }
+
+    fun fetchEdgeTtsMp3(ctx: Context, text: String, voice: String = DEFAULT_EDGE_VOICE, timeoutMs: Int = 2500): Pair<ByteArray?, String> {
+        val clean = text.replace(Regex("[*_`#•▸]+"), "").replace(Regex("\\s+"), " ").trim().take(400)
+        if (clean.isEmpty()) return null to "empty text"
+        val host = resolveFastHost(ctx) ?: return null to "PC offline"
+        var conn: HttpURLConnection? = null
+        return try {
+            val payload = JSONObject().put("text", clean).put("voice", voice.ifBlank { DEFAULT_EDGE_VOICE }).toString()
+            conn = (URL("http://$host:$PORT/tts").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                setRequestProperty("Content-Type", "application/json")
+            }
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload) }
+            val code = conn.responseCode
+            if (code in 200..299) {
+                val bytes = conn.inputStream.use { it.readBytes() }
+                val cacheTag = conn.getHeaderField("X-TTS-Cache") ?: ""
+                if (bytes.size > 256) bytes to (if (cacheTag.isNotBlank()) "cache:$cacheTag" else "ok")
+                else null to "empty audio"
+            } else {
+                null to "HTTP $code"
+            }
+        } catch (e: Exception) {
+            null to (e.message ?: "timeout")
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    fun getNotifMirrorPrefsJson(ctx: Context): String {
+        val sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        return JSONObject()
+            .put("mirrorWhatsapp", sp.getBoolean(KEY_MIRROR_WA, true))
+            .put("ignoreGroups", sp.getBoolean(KEY_IGNORE_GROUPS, true))
+            .toString()
+    }
+
+    fun setNotifMirrorPrefs(ctx: Context, mirrorWhatsapp: Boolean, ignoreGroups: Boolean) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_MIRROR_WA, mirrorWhatsapp)
+            .putBoolean(KEY_IGNORE_GROUPS, ignoreGroups)
+            .apply()
+    }
+
+    fun shouldMirrorNotification(
+        pkg: String,
+        title: String,
+        text: String,
+        isGroup: Boolean,
+        mirrorWhatsapp: Boolean,
+        ignoreGroups: Boolean
+    ): Boolean {
+        if (!mirrorWhatsapp) return false
+        if (pkg !in WA_PACKAGES) return false
+        val t = title.trim()
+        val m = text.trim()
+        if (t.isEmpty() && m.isEmpty()) return false
+        if (ignoreGroups && isGroup) return false
+        if (GENERIC_WA_RE.matches(m) || GENERIC_WA_RE.matches(t)) return false
+        val low = "$t $m".lowercase()
+        if (SENSITIVE_NOTIF_WORDS.any { low.contains(it) }) return false
+        if (SENSITIVE_NOTIF_RE.containsMatchIn(low)) return false
+        return true
+    }
+
+    fun isGroupWhatsAppNotification(title: String, isGroupExtra: Boolean, convTitle: String?): Boolean {
+        if (isGroupExtra) return true
+        val ct = convTitle?.trim().orEmpty()
+        if (ct.isNotEmpty() && ct != title.trim()) return true
+        if (title.contains(":") && Regex("\\(\\d+\\s+messages?\\)", RegexOption.IGNORE_CASE).containsMatchIn(title)) return true
+        return false
+    }
+
+    fun mirrorPhoneNotifAsync(
+        ctx: Context,
+        pkg: String,
+        sender: String,
+        text: String,
+        isGroup: Boolean,
+        timeStr: String
+    ) {
+        val sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val mirrorWa = sp.getBoolean(KEY_MIRROR_WA, true)
+        val ignoreGroups = sp.getBoolean(KEY_IGNORE_GROUPS, true)
+        if (!shouldMirrorNotification(pkg, sender, text, isGroup, mirrorWa, ignoreGroups)) return
+        val cleanSender = sender.replace(Regex("\\s+"), " ").trim().take(48)
+        val cleanText = text.replace(Regex("\\s+"), " ").trim().take(160)
+        val sig = "$pkg|$cleanSender|$cleanText"
+        val now = System.currentTimeMillis()
+        synchronized(this) {
+            if (sig == lastNotifSig && (now - lastNotifAt) < 10_000L) return
+            lastNotifSig = sig
+            lastNotifAt = now
+        }
+        val appCtx = ctx.applicationContext
+        Thread {
+            try {
+                val host = resolveFastHost(appCtx) ?: return@Thread
+                val payload = JSONObject().apply {
+                    put("app", pkg)
+                    put("sender", cleanSender)
+                    put("text", cleanText)
+                    put("time", timeStr.take(24))
+                    put("is_group", isGroup)
+                }
+                httpJson(host, "POST", "/phone_notif", payload, 1500)
+            } catch (_: Exception) {}
+        }.start()
+    }
+
+    fun readLastMirroredMessage(ctx: Context, onReply: (String) -> Unit) {
+        Thread {
+            val res = runWithAutoDiscovery(ctx) { host -> httpJson(host, "GET", "/phone_notif/last", null, 3000) }
+            if (!res.first) {
+                onReply("PC connect nahi hua, isliye last mirrored message nahi mil paya.")
+                return@Thread
+            }
+            val reply = res.second?.optString("reply")?.ifBlank { "PC par abhi koi mirrored WhatsApp message nahi hai." }
+                ?: "PC par abhi koi mirrored WhatsApp message nahi hai."
+            onReply(reply)
+        }.start()
+    }
+
+    fun stripBackupSecrets(value: Any?): Any? {
+        return when (value) {
+            is JSONObject -> {
+                val clean = JSONObject()
+                val it = value.keys()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    if (BACKUP_SECRET_KEY_RE.containsMatchIn(k)) continue
+                    val v = value.opt(k)
+                    val sv = stripBackupSecrets(v)
+                    if (sv != null) clean.put(k, sv)
+                }
+                clean
+            }
+            is JSONArray -> {
+                val arr = JSONArray()
+                for (i in 0 until value.length()) {
+                    arr.put(stripBackupSecrets(value.opt(i)))
+                }
+                arr
+            }
+            is String -> if (BACKUP_SECRET_VAL_RE.containsMatchIn(value)) "" else value
+            else -> value
+        }
+    }
+
+    fun getLastBackupInfoJson(ctx: Context): String {
+        val ts = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getLong(KEY_LAST_BACKUP_TS, 0L)
+        val due = (System.currentTimeMillis() - ts) >= DAILY_BACKUP_MS
+        val iso = if (ts > 0L) {
+            java.text.SimpleDateFormat("dd MMM, hh:mm a", java.util.Locale("en", "IN")).format(java.util.Date(ts))
+        } else "Never"
+        return JSONObject().put("ts", ts).put("iso", iso).put("dueDaily", due).toString()
+    }
+
+    fun uploadBackupToPcAsync(ctx: Context, rawJson: String, auto: Boolean, onDone: (Boolean, String, Long) -> Unit) {
+        val appCtx = ctx.applicationContext
+        Thread {
+            try {
+                val parsed = JSONObject(rawJson)
+                val sanitized = stripBackupSecrets(parsed) as? JSONObject ?: JSONObject()
+                val host = if (auto) resolveFastHost(appCtx) else null
+                val res = if (host != null) {
+                    httpJson(host, "POST", "/backup", sanitized, 4500)
+                } else if (!auto) {
+                    runWithAutoDiscovery(appCtx) { h -> httpJson(h, "POST", "/backup", sanitized, 4500) }
+                } else {
+                    false to null
+                }
+                if (res.first && res.second?.optBoolean("ok", false) == true) {
+                    val now = System.currentTimeMillis()
+                    appCtx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putLong(KEY_LAST_BACKUP_TS, now).apply()
+                    val label = java.text.SimpleDateFormat("dd MMM, hh:mm a", java.util.Locale("en", "IN")).format(java.util.Date(now))
+                    onDone(true, "Backup saved on PC ($label)", now)
+                } else {
+                    val err = res.second?.optString("error")?.ifBlank { "PC offline ya backup fail." } ?: "PC offline — backup skip."
+                    onDone(false, err, 0L)
+                }
+            } catch (e: Exception) {
+                onDone(false, e.message ?: "Backup error", 0L)
+            }
+        }.start()
+    }
+
+    fun fetchBackupFromPcAsync(ctx: Context, onDone: (Boolean, String, String) -> Unit) {
+        val appCtx = ctx.applicationContext
+        Thread {
+            try {
+                val res = runWithAutoDiscovery(appCtx) { h -> httpJson(h, "GET", "/backup", null, 4500) }
+                if (!res.first) {
+                    onDone(false, "PC connect nahi hua. Same Wi-Fi check karo.", "")
+                    return@Thread
+                }
+                val ok = res.second?.optBoolean("ok", false) == true
+                val backupObj = res.second?.optJSONObject("backup")
+                val dataObj = backupObj?.optJSONObject("data")
+                if (ok && dataObj != null) {
+                    val sanitized = stripBackupSecrets(dataObj) as? JSONObject ?: JSONObject()
+                    onDone(true, "Backup fetched from PC", sanitized.toString())
+                } else {
+                    val err = res.second?.optString("reply")?.ifBlank { res.second?.optString("error", "No backup found") } ?: "No backup found"
+                    onDone(false, err, "")
+                }
+            } catch (e: Exception) {
+                onDone(false, e.message ?: "Restore error", "")
+            }
         }.start()
     }
 
@@ -615,6 +879,16 @@ object IgrisPcBridge {
                 }
                 onReply("$phoneNote | $pcNote")
             }.start()
+            return true
+        }
+
+        // Fetch & read last mirrored WhatsApp message from PC ("last message padho")
+        val wantsLastMsg = Regex("(last\\s+message\\s+padho|aakhri\\s+message\\s+padho|last\\s+whatsapp\\s+message|read\\s+last\\s+message|aakhri\\s+message\\s+kya)").containsMatchIn(lc)
+        if (wantsLastMsg) {
+            readLastMirroredMessage(ctx) { reply ->
+                playAckChirp(!reply.startsWith("PC connect nahi"))
+                onReply(reply)
+            }
             return true
         }
 

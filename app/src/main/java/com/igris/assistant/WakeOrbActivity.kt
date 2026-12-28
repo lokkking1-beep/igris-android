@@ -864,12 +864,53 @@ class WakeOrbActivity : Activity() {
     private fun speakOrb(text: String) {
         val clean = text.replace(Regex("[*_`#•▸]+"), "").replace(Regex("\\s+"), " ").trim().take(400)
         if (clean.isEmpty()) return
+        val engine = try { IgrisPcBridge.getVoiceEngine(this) } catch (_: Exception) { "auto" }
+        if (engine == "android") {
+            speakOrbFallback(clean)
+            return
+        }
+        if (engine == "edge") {
+            val edgeVoice = try { IgrisPcBridge.getEdgeTtsVoice(this) } catch (_: Exception) { "en-IN-PrabhatNeural" }
+            Thread {
+                val (mp3Bytes, _info) = try {
+                    IgrisPcBridge.fetchEdgeTtsMp3(this, clean, edgeVoice, 2500)
+                } catch (_: Exception) {
+                    null to "error"
+                }
+                if (mp3Bytes != null && mp3Bytes.size > 256) {
+                    try {
+                        val out = java.io.File(cacheDir, "orb_edge_tts.mp3")
+                        out.writeBytes(mp3Bytes)
+                        runOnUiThread {
+                            try {
+                                orbMediaPlayer?.release()
+                                orbMediaPlayer = android.media.MediaPlayer().apply {
+                                    setDataSource(out.absolutePath)
+                                    setOnCompletionListener { it.release() }
+                                    prepare()
+                                    start()
+                                }
+                            } catch (_: Exception) {
+                                speakOrbFallback(clean)
+                            }
+                        }
+                        return@Thread
+                    } catch (_: Exception) {}
+                }
+                speakOrbGroqOrFallback(clean)
+            }.start()
+            return
+        }
+        speakOrbGroqOrFallback(clean)
+    }
+
+    private fun speakOrbGroqOrFallback(clean: String) {
         val groqKey = readOrbGroqKey()
         val prefs = getGroqTtsPrefs()
         val now = System.currentTimeMillis()
         val inCooldown = groqKey.isNotEmpty() && prefs.getString("key_tail", "") == groqKey.takeLast(6) && now < prefs.getLong("cooldown_until", 0L)
         if (!groqKey.startsWith("gsk_") || inCooldown) {
-            speakOrbFallback(clean)
+            runOnUiThread { speakOrbFallback(clean) }
             return
         }
         Thread {
