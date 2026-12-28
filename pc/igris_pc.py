@@ -39,6 +39,12 @@ MAX_BEAM_BYTES = 50 * 1024 * 1024
 IS_WIN = platform.system() == "Windows"
 START_TS = time.time()
 
+MEMORY_FILE = os.path.join(CACHE_DIR, "memory.json")
+MEM_LOCK = threading.Lock()
+AUTOSTART_NAME = "IGRIS_PC"
+RUN_KEY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
+PHONE_STATE = {"battery": -1, "charging": False, "device": "Phone", "last_seen": 0.0}
+
 STATE = {
     "cpu": 0,
     "ram": 0,
@@ -53,7 +59,239 @@ STATE = {
     "last_ping": 0.0,
     "theme": "cyan",
     "host": platform.node(),
+    "phone": PHONE_STATE,
 }
+
+
+def _autostart_cmd():
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}"'
+    return f'"{sys.executable}" "{os.path.abspath(__file__)}"'
+
+
+def is_autostart_enabled():
+    if not IS_WIN:
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY_PATH, 0, winreg.KEY_READ) as k:
+            val, _t = winreg.QueryValueEx(k, AUTOSTART_NAME)
+            return bool(str(val or "").strip())
+    except Exception:
+        return False
+
+
+def set_autostart(enabled):
+    if not IS_WIN:
+        return {"ok": False, "enabled": False, "error": "Windows only", "reply": "Start with Windows sirf Windows PC par supported hai."}
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY_PATH, 0, winreg.KEY_SET_VALUE) as k:
+            if enabled:
+                winreg.SetValueEx(k, AUTOSTART_NAME, 0, winreg.REG_SZ, _autostart_cmd())
+            else:
+                try:
+                    winreg.DeleteValue(k, AUTOSTART_NAME)
+                except FileNotFoundError:
+                    pass
+        state = bool(enabled)
+        return {"ok": True, "enabled": state, "reply": f"Start with Windows {'ON' if state else 'OFF'} kar diya."}
+    except Exception as e:
+        return {"ok": False, "enabled": is_autostart_enabled(), "error": str(e), "reply": f"Startup toggle error: {e}"}
+
+
+def _load_brain_unlocked():
+    try:
+        if os.path.isfile(MEMORY_FILE):
+            with open(MEMORY_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f) or {}
+            tasks = data.get("tasks") if isinstance(data.get("tasks"), list) else []
+            mem = data.get("memory") if isinstance(data.get("memory"), list) else []
+            return {"tasks": tasks, "memory": mem}
+    except Exception:
+        pass
+    return {"tasks": [], "memory": []}
+
+
+def _save_brain_unlocked(data):
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    tmp = MEMORY_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, MEMORY_FILE)
+
+
+def load_brain():
+    with MEM_LOCK:
+        return _load_brain_unlocked()
+
+
+def handle_tasks_action(payload):
+    p = payload if isinstance(payload, dict) else {}
+    action = str(p.get("action") or "add").strip().lower()
+    with MEM_LOCK:
+        data = _load_brain_unlocked()
+        tasks = data["tasks"]
+        if action == "add":
+            txt = str(p.get("text") or "").strip()
+            if not txt:
+                return {"ok": False, "error": "Empty task", "tasks": tasks, "reply": "Task text khaali hai."}
+            tid = str(p.get("id") or f"pc_{int(time.time() * 1000)}")
+            tasks.insert(0, {"id": tid, "text": txt[:200], "done": bool(p.get("done", False)), "ts": time.time()})
+            rep = f"Task added: {txt[:80]}"
+        elif action in ("done", "toggle", "complete"):
+            tid = str(p.get("id") or "").strip()
+            idx = p.get("index")
+            target = None
+            if tid:
+                target = next((t for t in tasks if str(t.get("id")) == tid), None)
+            elif idx is not None:
+                try:
+                    n = int(idx)
+                    pending = [t for t in tasks if not t.get("done")]
+                    if 1 <= n <= len(pending):
+                        target = pending[n - 1]
+                    elif 1 <= n <= len(tasks):
+                        target = tasks[n - 1]
+                except Exception:
+                    target = None
+            if not target:
+                return {"ok": False, "error": "Task not found", "tasks": tasks, "reply": "Task nahi mila."}
+            target["done"] = (not bool(target.get("done"))) if action == "toggle" else True
+            target["ts"] = time.time()
+            rep = f"Task {'done' if target['done'] else 'pending'}: {str(target.get('text', ''))[:60]}"
+        elif action in ("delete", "remove"):
+            tid = str(p.get("id") or "").strip()
+            before = len(tasks)
+            tasks[:] = [t for t in tasks if str(t.get("id")) != tid]
+            if len(tasks) == before:
+                return {"ok": False, "error": "Task not found", "tasks": tasks, "reply": "Task nahi mila."}
+            rep = "Task delete ho gaya."
+        elif action == "sync":
+            incoming = p.get("items") or p.get("tasks") or []
+            by_id = {str(t.get("id")): t for t in tasks if t.get("id")}
+            for item in incoming if isinstance(incoming, list) else []:
+                if not isinstance(item, dict):
+                    continue
+                txt = str(item.get("text") or "").strip()
+                if not txt:
+                    continue
+                iid = str(item.get("id") or f"ph_{abs(hash(txt))}")
+                if iid in by_id:
+                    by_id[iid]["text"] = txt[:200]
+                    by_id[iid]["done"] = bool(item.get("done", by_id[iid].get("done", False)))
+                elif not any(str(t.get("text", "")).strip().lower() == txt.lower() for t in tasks):
+                    rec = {"id": iid, "text": txt[:200], "done": bool(item.get("done", False)), "ts": time.time()}
+                    tasks.append(rec)
+                    by_id[iid] = rec
+            data["tasks"] = tasks[:150]
+            rep = f"Tasks synced ({len(data['tasks'])})"
+        else:
+            return {"ok": False, "error": f"Unknown action: {action}", "tasks": tasks}
+        data["tasks"] = tasks[:150]
+        _save_brain_unlocked(data)
+        return {"ok": True, "tasks": data["tasks"], "reply": rep}
+
+
+def handle_memory_action(payload):
+    p = payload if isinstance(payload, dict) else {}
+    action = str(p.get("action") or "add").strip().lower()
+    with MEM_LOCK:
+        data = _load_brain_unlocked()
+        mem = data["memory"]
+        if action in ("add", "save"):
+            txt = str(p.get("text") or "").strip()
+            if not txt:
+                return {"ok": False, "error": "Empty fact", "memory": mem, "reply": "Fact khaali hai."}
+            if not any(str(m.get("text", "")).strip().lower() == txt.lower() for m in mem):
+                mid = str(p.get("id") or f"m_{int(time.time() * 1000)}")
+                mem.insert(0, {"id": mid, "text": txt[:300], "ts": time.time()})
+            rep = f"Yaad rakh liya: {txt[:80]}"
+        elif action in ("delete", "forget", "remove"):
+            mid = str(p.get("id") or "").strip()
+            mtxt = str(p.get("text") or "").strip().lower()
+            before = len(mem)
+            mem[:] = [m for m in mem if (mid and str(m.get("id")) != mid) or (not mid and mtxt and mtxt not in str(m.get("text", "")).lower())]
+            if not mid and not mtxt:
+                return {"ok": False, "error": "Missing id/text", "memory": mem}
+            if len(mem) == before:
+                return {"ok": False, "error": "Fact not found", "memory": mem, "reply": "Memory fact nahi mila."}
+            rep = "Memory fact hata diya."
+        elif action == "sync":
+            incoming = p.get("items") or p.get("memory") or []
+            seen_ids = {str(m.get("id")) for m in mem if m.get("id")}
+            seen_txt = {str(m.get("text", "")).strip().lower() for m in mem}
+            for item in incoming if isinstance(incoming, list) else []:
+                if not isinstance(item, dict):
+                    continue
+                txt = str(item.get("text") or "").strip()
+                if not txt:
+                    continue
+                iid = str(item.get("id") or f"pm_{abs(hash(txt))}")
+                if iid not in seen_ids and txt.lower() not in seen_txt:
+                    mem.append({"id": iid, "text": txt[:300], "ts": time.time()})
+                    seen_ids.add(iid)
+                    seen_txt.add(txt.lower())
+            rep = f"Memory synced ({len(mem)})"
+        else:
+            return {"ok": False, "error": f"Unknown action: {action}", "memory": mem}
+        data["memory"] = mem[:200]
+        _save_brain_unlocked(data)
+        return {"ok": True, "memory": data["memory"], "reply": rep}
+
+
+def update_phone_status(payload):
+    p = payload if isinstance(payload, dict) else {}
+    try:
+        bat = int(p.get("battery", PHONE_STATE["battery"]))
+    except Exception:
+        bat = PHONE_STATE["battery"]
+    PHONE_STATE["battery"] = max(-1, min(100, bat))
+    PHONE_STATE["charging"] = bool(p.get("charging", False))
+    dev = str(p.get("device") or PHONE_STATE["device"] or "Phone").strip()[:60]
+    PHONE_STATE["device"] = dev
+    PHONE_STATE["last_seen"] = time.time()
+    return {"ok": True, "phone": PHONE_STATE}
+
+
+def open_system_mode():
+    url = f"http://127.0.0.1:{PORT}/?shell=1"
+    if IS_WIN:
+        candidates = [
+            shutil.which("msedge"),
+            shutil.which("chrome"),
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        ]
+        for exe in candidates:
+            if exe and os.path.isfile(exe):
+                try:
+                    subprocess.Popen([exe, f"--app={url}", "--start-fullscreen"])
+                    return "IGRIS System Mode launched!"
+                except Exception:
+                    pass
+    try:
+        webbrowser.open(url)
+    except Exception:
+        pass
+    return "IGRIS System Mode opened in browser!"
+
+
+def launch_antigravity_safe():
+    if IS_WIN:
+        for path in (
+            shutil.which("antigravity"),
+            os.path.join(os.getenv("LOCALAPPDATA") or "", "Programs", "Antigravity", "Antigravity.exe"),
+        ):
+            if path and os.path.isfile(path):
+                try:
+                    subprocess.Popen([path])
+                    return "Antigravity launched!"
+                except Exception:
+                    pass
+    return "Antigravity installed nahi mila."
 
 
 def local_ip():
@@ -813,6 +1051,25 @@ def execute_cmd(raw):
         STATE["theme"] = "green"; rep = "Theme -> STEALTH GREEN"
     elif "clean" in lc:
         rep = clean_downloads()
+    elif lc.startswith("add task ") or lc.startswith("task add "):
+        txt = re.sub(r"^(?:add\s+task|task\s+add)\s+", "", cmd, flags=re.I).strip()
+        rep = handle_tasks_action({"action": "add", "text": txt})["reply"]
+    elif "tasks dikhao" in lc or "show tasks" in lc or "pending tasks" in lc or lc == "tasks":
+        ts = [t for t in load_brain()["tasks"] if not t.get("done")]
+        rep = ("Pending tasks: " + ", ".join(f"{i+1}) {t.get('text','')}" for i, t in enumerate(ts[:6]))) if ts else "Koi pending task nahi hai."
+    elif re.match(r"^(?:task\s+done|done\s+task|complete\s+task)\s+(\d+)", lc):
+        n = int(re.match(r"^(?:task\s+done|done\s+task|complete\s+task)\s+(\d+)", lc).group(1))
+        rep = handle_tasks_action({"action": "done", "index": n})["reply"]
+    elif lc.startswith("yaad rakhna ") or lc.startswith("yaad rakho ") or lc.startswith("remember "):
+        txt = re.sub(r"^(?:yaad\s+rakhna|yaad\s+rakho|remember)\s+", "", cmd, flags=re.I).strip()
+        rep = handle_memory_action({"action": "add", "text": txt})["reply"]
+    elif "memory dikhao" in lc or "show memory" in lc or lc == "memory":
+        ms = load_brain()["memory"]
+        rep = ("Saved memory: " + " | ".join(str(m.get("text", "")) for m in ms[:6])) if ms else "Abhi memory khaali hai."
+    elif "system mode" in lc or "igris dashboard" in lc or "open shell" in lc:
+        rep = open_system_mode()
+    elif lc == "antigravity" or lc == "open antigravity":
+        rep = launch_antigravity_safe()
     elif "coding" in lc:
         rep = run_macro("coding")["reply"]
     elif "movie" in lc:
@@ -1044,6 +1301,58 @@ HUD_HTML = r"""<!DOCTYPE html>
         <button class="btn" id="odB">⚡ Overdrive</button>
         <button class="btn" id="updB">↻ Update</button>
         <button class="btn" id="vkB" title="AI Vision Key Setup">🔑 Vision</button>
+        <button class="btn" id="asB" title="Start with Windows">🚀 Startup</button>
+        <button class="btn act" id="sysB" title="Open Fullscreen IGRIS System Mode">🖥 System</button>
+      </div>
+      <div id="sysShell" style="display:none;position:fixed;inset:0;z-index:80;background:radial-gradient(circle at 50% 20%,rgba(var(--rgb),.14),#01090f 70%);padding:18px;overflow-y:auto;font-size:.76rem">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;border-bottom:1px solid rgba(var(--rgb),.3);padding-bottom:10px;margin-bottom:14px">
+          <div style="font-size:1.15rem;font-weight:900;letter-spacing:2px;color:var(--h);text-shadow:0 0 12px var(--c)">IGRIS SYSTEM MODE <span id="ssWake" style="font-size:.66rem;font-weight:700;padding:3px 8px;border:1px solid rgba(var(--rgb),.45);border-radius:99px;margin-left:8px;color:var(--c)">🎙️ Wake</span></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn" type="button" onclick="$('vkB').click()">🔑 AI Vision</button>
+            <button class="btn" type="button" onclick="$('asB').click()" id="ssAsB">🚀 Startup</button>
+            <button class="btn rd" type="button" id="ssExit">✕ Exit Shell (Esc)</button>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px">
+          <div style="background:rgba(4,19,28,.88);border:1px solid rgba(var(--rgb),.35);border-radius:12px;padding:12px">
+            <div style="color:var(--c);font-weight:800;margin-bottom:8px;letter-spacing:1px">⚡ PC TELEMETRY</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <div class="blk">CPU<br><b id="ssCpu" style="font-size:1.2rem;color:var(--h)">--%</b></div>
+              <div class="blk">RAM<br><b id="ssRam" style="font-size:1.2rem;color:var(--h)">--%</b></div>
+              <div class="blk">DISK FREE<br><b id="ssDsk" style="font-size:1rem;color:var(--h)">-- GB</b></div>
+              <div class="blk">NET<br><b id="ssNet" style="font-size:1rem;color:var(--h)">-- KB/s</b></div>
+            </div>
+            <div class="blk" style="margin-top:8px">PC BATTERY: <b id="ssPcBat" style="color:var(--h)">--%</b></div>
+          </div>
+          <div style="background:rgba(4,19,28,.88);border:1px solid rgba(var(--rgb),.35);border-radius:12px;padding:12px">
+            <div style="color:var(--c);font-weight:800;margin-bottom:8px;letter-spacing:1px">📱 LIVE PHONE CARD</div>
+            <div id="ssPhStat" style="font-size:.95rem;font-weight:800;color:#fca5a5;margin-bottom:6px">● Offline</div>
+            <div class="blk">DEVICE: <b id="ssPhDev" style="color:var(--h)">--</b></div>
+            <div class="blk">BATTERY: <b id="ssPhBat" style="color:var(--h)">--%</b> <span id="ssPhChg" style="color:#7dffb3"></span></div>
+            <div class="blk">LAST SEEN: <b id="ssPhSeen" style="color:var(--mut)">Never</b></div>
+          </div>
+          <div style="background:rgba(4,19,28,.88);border:1px solid rgba(var(--rgb),.35);border-radius:12px;padding:12px">
+            <div style="color:var(--c);font-weight:800;margin-bottom:8px;letter-spacing:1px">🚀 QUICK LAUNCH</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <button class="btn" style="padding:12px" type="button" onclick="cmd('chrome')">🌐 Chrome</button>
+              <button class="btn" style="padding:12px" type="button" onclick="cmd('coding mode')">💻 VS Code</button>
+              <button class="btn" style="padding:12px" type="button" onclick="cmd('antigravity')">🛸 Antigravity</button>
+              <button class="btn" style="padding:12px" type="button" onclick="cmd('downloads')">📂 Files</button>
+              <button class="btn" style="padding:10px" type="button" onclick="cmd('gaming mode')">🎮 Gaming</button>
+              <button class="btn" style="padding:10px" type="button" onclick="cmd('night chill')">🌙 Night Chill</button>
+            </div>
+          </div>
+          <div style="background:rgba(4,19,28,.88);border:1px solid rgba(var(--rgb),.35);border-radius:12px;padding:12px">
+            <div style="color:var(--c);font-weight:800;margin-bottom:8px;letter-spacing:1px">✅ UNIFIED TASKS</div>
+            <div style="display:flex;gap:6px;margin-bottom:8px"><input id="ssTkIn" class="inp" style="flex:1;width:auto" placeholder="Add task..."><button class="btn act" id="ssTkAdd" type="button">+</button></div>
+            <div id="ssTkList" style="max-height:190px;overflow-y:auto;display:flex;flex-direction:column;gap:5px"></div>
+          </div>
+          <div style="background:rgba(4,19,28,.88);border:1px solid rgba(var(--rgb),.35);border-radius:12px;padding:12px">
+            <div style="color:var(--c);font-weight:800;margin-bottom:8px;letter-spacing:1px">🧠 UNIFIED MEMORY</div>
+            <div style="display:flex;gap:6px;margin-bottom:8px"><input id="ssMmIn" class="inp" style="flex:1;width:auto" placeholder="Save fact..."><button class="btn act" id="ssMmAdd" type="button">Save</button></div>
+            <div id="ssMmList" style="max-height:190px;overflow-y:auto;display:flex;flex-direction:column;gap:5px"></div>
+          </div>
+        </div>
       </div>
       <div id="vkBox" style="display:none;position:fixed;inset:0;z-index:99;background:rgba(1,9,15,.82);align-items:center;justify-content:center">
         <div style="width:320px;max-width:92vw;background:#04131c;border:1px solid var(--c);border-radius:10px;padding:14px;box-shadow:0 0 24px rgba(var(--rgb),.25);display:flex;flex-direction:column;gap:8px;font-size:.72rem">
@@ -1369,6 +1678,64 @@ HUD_HTML = r"""<!DOCTYPE html>
   if(new URLSearchParams(location.search).get("voice")==="1"){
     setTimeout(()=>{try{$("ci").focus();if(hfOn){startHf();armWakeWindow();}else{$("micB").click();}toast("🎤 Voice ready (Ctrl+Alt+I)");}catch(e){}},450);
   }
+  let asEnabled=false;
+  function renderAs(){
+    const txt=asEnabled?"🚀 Startup: ON":"🚀 Startup: OFF";
+    $("asB").textContent=txt;$("asB").classList.toggle("act",asEnabled);
+    const sb=$("ssAsB");if(sb){sb.textContent=txt;sb.classList.toggle("act",asEnabled);}
+  }
+  async function loadAs(){try{const j=await(await fetch("/autostart")).json();asEnabled=!!j.enabled;renderAs();}catch(e){}}
+  $("asB").onclick=async()=>{
+    try{
+      const j=await(await fetch("/autostart",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled:!asEnabled})})).json();
+      asEnabled=!!j.enabled;renderAs();toast(j.reply||"Done");
+    }catch(e){toast("Startup toggle error");}
+  };
+  loadAs();
+  const shellEl=$("sysShell");
+  function setShell(on){
+    shellEl.style.display=on?"block":"none";
+    if(on){loadBrainPanels();poll();}
+    else if(document.fullscreenElement){try{document.exitFullscreen();}catch(e){}}
+  }
+  $("sysB").onclick=()=>setShell(true);
+  $("ssExit").onclick=()=>setShell(false);
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&shellEl.style.display==="block")setShell(false);});
+  async function loadBrainPanels(){
+    try{
+      const tj=await(await fetch("/tasks")).json();
+      const tl=$("ssTkList");tl.innerHTML="";
+      const tasks=tj.tasks||[];
+      if(!tasks.length){const e=document.createElement("div");e.style.color="var(--mut)";e.textContent="No tasks yet.";tl.appendChild(e);}
+      tasks.forEach(tk=>{
+        const row=document.createElement("div");row.style.cssText="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:5px 7px;background:rgba(var(--rgb),.06);border-left:2px solid var(--c)";
+        const lbl=document.createElement("label");lbl.style.cssText="display:flex;gap:6px;align-items:center;flex:1;cursor:pointer;"+(tk.done?"text-decoration:line-through;opacity:.55":"");
+        const cb=document.createElement("input");cb.type="checkbox";cb.checked=!!tk.done;
+        cb.onchange=async()=>{await fetch("/tasks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"toggle",id:tk.id})});loadBrainPanels();};
+        const sp=document.createElement("span");sp.textContent=tk.text||"";
+        lbl.appendChild(cb);lbl.appendChild(sp);
+        const del=document.createElement("button");del.className="btn rd";del.textContent="✕";del.style.padding="2px 6px";
+        del.onclick=async()=>{await fetch("/tasks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"delete",id:tk.id})});loadBrainPanels();};
+        row.appendChild(lbl);row.appendChild(del);tl.appendChild(row);
+      });
+    }catch(e){}
+    try{
+      const mj=await(await fetch("/memory")).json();
+      const ml=$("ssMmList");ml.innerHTML="";
+      const mem=mj.memory||[];
+      if(!mem.length){const e=document.createElement("div");e.style.color="var(--mut)";e.textContent="No memory facts saved.";ml.appendChild(e);}
+      mem.forEach(m=>{
+        const row=document.createElement("div");row.style.cssText="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:5px 7px;background:rgba(var(--rgb),.06);border-left:2px solid var(--c)";
+        const sp=document.createElement("span");sp.style.flex="1";sp.textContent=m.text||"";
+        const del=document.createElement("button");del.className="btn rd";del.textContent="✕";del.style.padding="2px 6px";
+        del.onclick=async()=>{await fetch("/memory",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"delete",id:m.id})});loadBrainPanels();};
+        row.appendChild(sp);row.appendChild(del);ml.appendChild(row);
+      });
+    }catch(e){}
+  }
+  $("ssTkAdd").onclick=async()=>{const v=$("ssTkIn").value.trim();if(!v)return;$("ssTkIn").value="";await fetch("/tasks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"add",text:v})});loadBrainPanels();};
+  $("ssMmAdd").onclick=async()=>{const v=$("ssMmIn").value.trim();if(!v)return;$("ssMmIn").value="";await fetch("/memory",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"add",text:v})});loadBrainPanels();};
+  if(new URLSearchParams(location.search).get("shell")==="1"){setShell(true);}
   async function poll(){
     try{
       const s=await(await fetch("/status")).json();
@@ -1385,6 +1752,16 @@ HUD_HTML = r"""<!DOCTYPE html>
       $("ramV").textContent=s.ram+"%";$("ramR").setAttribute("stroke-dashoffset",String(219.9*(1-s.ram/100)));
       $("batV").textContent=s.bat+"%";$("batR").setAttribute("stroke-dashoffset",String(182.2*(1-s.bat/100)));
       $("dskV").textContent=s.disk_gb+" GB";$("hst").textContent=s.host;$("netV").textContent=s.net_kb+" KB/s";
+      if(shellEl.style.display==="block"){
+        $("ssCpu").textContent=s.cpu+"%";$("ssRam").textContent=s.ram+"%";$("ssDsk").textContent=s.disk_gb+" GB";$("ssNet").textContent=s.net_kb+" KB/s";$("ssPcBat").textContent=s.bat+"%";
+        const wb=$("ssWake");if(wb)wb.textContent=$("hfB").textContent;
+        const ph=s.phone||{};const ago=ph.last_seen?(Date.now()/1000-ph.last_seen):999999;const online=ago<120;
+        const ps=$("ssPhStat");ps.textContent=online?"● Connected":"● Offline";ps.style.color=online?"#7dffb3":"#fca5a5";
+        $("ssPhDev").textContent=ph.device||"Phone";
+        $("ssPhBat").textContent=(ph.battery>=0)?(ph.battery+"%"):"--%";
+        $("ssPhChg").textContent=ph.charging?"⚡ Charging":"";
+        $("ssPhSeen").textContent=ph.last_seen?(Math.max(0,Math.round(ago))+"s ago"):"Never";
+      }
       if(s.theme&&s.theme!==cur)setTh(s.theme);
       nh.shift();nh.push(s.net_kb);
       ng.clearRect(0,0,220,44);const pk=Math.max(...nh,20);ng.strokeStyle=TH[cur].c;ng.lineWidth=1.6;ng.beginPath();nh.forEach((v,i)=>{const x=i/31*220,y=40-(v/pk)*34;i?ng.lineTo(x,y):ng.moveTo(x,y);});ng.stroke();
@@ -1392,7 +1769,7 @@ HUD_HTML = r"""<!DOCTYPE html>
     try{const fl=await(await fetch("/files")).json();$("fc").textContent=fl.length;$("fl").innerHTML=fl.map(f=>`<li class="fi"><span class="fn">${f.name}</span><span style="color:var(--mut)">${f.size}</span></li>`).join("");}catch(e){}
   }
   setInterval(()=>{const d=new Date();$("clk").textContent=d.toTimeString().slice(0,8);const u=Math.floor((Date.now()-t0)/1000);$("upt").textContent=String(Math.floor(u/3600)).padStart(2,"0")+":"+String(Math.floor(u%3600/60)).padStart(2,"0")+":"+String(u%60).padStart(2,"0");},1000);
-  setInterval(poll,2200);poll();
+  setInterval(()=>{poll();if(shellEl.style.display==="block")loadBrainPanels();},2200);poll();
   // Live Open-Meteo weather (Pune)
   fetch("https://api.open-meteo.com/v1/forecast?latitude=18.5204&longitude=73.8567&current=temperature_2m,relative_humidity_2m,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&timezone=Asia%2FKolkata").then(r=>r.json()).then(j=>{if(j.current){$("wTmp").textContent=Math.round(j.current.temperature_2m)+"°C";$("wMeta").innerHTML="Humidity: "+j.current.relative_humidity_2m+"%<br>Wind: "+j.current.wind_speed_10m+" km/h";$("wCnd").textContent="Live";}}).catch(()=>{});
 
@@ -1730,6 +2107,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(403, json.dumps({"ok": False, "error": "Local/LAN only"}))
             else:
                 self._send(200, json.dumps(get_ai_config_status()))
+        elif p == "/autostart":
+            self._send(200, json.dumps({"ok": True, "enabled": is_autostart_enabled()}))
+        elif p == "/tasks":
+            self._send(200, json.dumps({"ok": True, "tasks": load_brain()["tasks"]}))
+        elif p == "/memory":
+            self._send(200, json.dumps({"ok": True, "memory": load_brain()["memory"]}))
         elif p == "/sfx/custom":
             if os.path.isfile(SFX_CACHE):
                 with open(SFX_CACHE, "rb") as f:
@@ -1804,6 +2187,34 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200 if res.get("ok") else 400, json.dumps(res))
             except Exception as e:
                 self._send(400, json.dumps({"ok": False, "error": str(e), "reply": "Invalid config payload."}))
+        elif p.path == "/autostart":
+            try:
+                j = json.loads(body.decode("utf-8") or "{}")
+                res = set_autostart(bool(j.get("enabled", False)))
+                self._send(200 if res.get("ok") else 400, json.dumps(res))
+            except Exception as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}))
+        elif p.path == "/tasks":
+            try:
+                j = json.loads(body.decode("utf-8") or "{}")
+                res = handle_tasks_action(j)
+                self._send(200 if res.get("ok") else 400, json.dumps(res))
+            except Exception as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}))
+        elif p.path == "/memory":
+            try:
+                j = json.loads(body.decode("utf-8") or "{}")
+                res = handle_memory_action(j)
+                self._send(200 if res.get("ok") else 400, json.dumps(res))
+            except Exception as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}))
+        elif p.path == "/phone_status":
+            try:
+                j = json.loads(body.decode("utf-8") or "{}")
+                res = update_phone_status(j)
+                self._send(200, json.dumps(res))
+            except Exception as e:
+                self._send(400, json.dumps({"ok": False, "error": str(e)}))
         elif p.path == "/clipboard":
             try:
                 j = json.loads(body.decode("utf-8") or "{}")
@@ -1953,9 +2364,16 @@ def start_floating_orb():
                 stop_bg_mic()
             wake()
 
+        autostart_var = tk.BooleanVar(value=is_autostart_enabled())
+        def toggle_autostart():
+            res = set_autostart(bool(autostart_var.get()))
+            autostart_var.set(bool(res.get("enabled", False)))
+
         menu = tk.Menu(root, tearoff=0)
         menu.add_command(label="Open IGRIS HUD", command=lambda: webbrowser.open(f"http://127.0.0.1:{PORT}/hud"))
+        menu.add_command(label="Open System Mode", command=open_system_mode)
         menu.add_command(label="Trigger Pulse", command=lambda: wake(1.8))
+        menu.add_checkbutton(label="Start with Windows", variable=autostart_var, command=toggle_autostart)
         menu.add_checkbutton(label="Video Eco Mode (Auto-Hide)", variable=eco_var, command=toggle_eco)
         menu.add_checkbutton(label="Background Wake Word (Mic)", variable=bg_mic_var, command=toggle_bg_mic)
         menu.add_command(label="Pause / Resume Orb", command=toggle_pause)
@@ -2207,6 +2625,7 @@ def main():
         # Run HTTP server + global hotkey listener in daemon threads so Tkinter Floating Orb owns the MAIN thread
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         threading.Thread(target=start_global_hotkey_listener, daemon=True).start()
+        threading.Thread(target=lambda: (time.sleep(1.0), speak_win("IGRIS online, boss.")), daemon=True).start()
         try:
             start_floating_orb()
         except Exception as e:

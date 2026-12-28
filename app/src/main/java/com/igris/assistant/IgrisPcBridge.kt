@@ -8,12 +8,14 @@ import android.content.Intent
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
@@ -167,11 +169,81 @@ object IgrisPcBridge {
 
     fun fetchStatusQuick(ctx: Context): JSONObject? {
         val saved = getIp(ctx)
-        probeStatus(saved, 1500)?.let { return it }
+        probeStatus(saved, 1500)?.let {
+            pushPhoneStatusToHost(ctx, saved)
+            return it
+        }
         if (saved != "127.0.0.1") {
-            probeStatus("127.0.0.1", 800)?.let { return it }
+            probeStatus("127.0.0.1", 800)?.let {
+                pushPhoneStatusToHost(ctx, "127.0.0.1")
+                return it
+            }
         }
         return null
+    }
+
+    private fun collectPhoneTelemetry(ctx: Context): JSONObject {
+        val obj = JSONObject()
+        try {
+            val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            obj.put("battery", bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
+            obj.put("charging", bm.isCharging)
+        } catch (_: Exception) {
+            obj.put("battery", -1)
+            obj.put("charging", false)
+        }
+        obj.put("device", Build.MODEL ?: "Android Phone")
+        return obj
+    }
+
+    private fun resolveFastHost(ctx: Context): String? {
+        val saved = getIp(ctx)
+        if (probeStatus(saved, 1200) != null) return saved
+        if (saved != "127.0.0.1" && probeStatus("127.0.0.1", 700) != null) return "127.0.0.1"
+        val udpHost = discoverUdp(750)
+        if (!udpHost.isNullOrBlank() && udpHost != saved && probeStatus(udpHost, 900) != null) {
+            setIp(ctx, udpHost)
+            return udpHost
+        }
+        return null
+    }
+
+    private fun pushPhoneStatusToHost(ctx: Context, host: String) {
+        try {
+            httpJson(host, "POST", "/phone_status", collectPhoneTelemetry(ctx), 2000)
+        } catch (_: Exception) {}
+    }
+
+    fun pushPhoneStatusAsync(ctx: Context) {
+        Thread {
+            try {
+                val host = resolveFastHost(ctx) ?: return@Thread
+                pushPhoneStatusToHost(ctx, host)
+            } catch (_: Exception) {}
+        }.start()
+    }
+
+    fun syncBrainWithPc(
+        ctx: Context,
+        tasksJson: String,
+        memoryJson: String,
+        onMerged: (String, String) -> Unit
+    ) {
+        Thread {
+            try {
+                val host = resolveFastHost(ctx) ?: return@Thread
+                pushPhoneStatusToHost(ctx, host)
+                val tArr = try { JSONArray(tasksJson) } catch (_: Exception) { JSONArray() }
+                val mArr = try { JSONArray(memoryJson) } catch (_: Exception) { JSONArray() }
+                val tRes = httpJson(host, "POST", "/tasks", JSONObject().put("action", "sync").put("items", tArr), 3500)
+                val mRes = httpJson(host, "POST", "/memory", JSONObject().put("action", "sync").put("items", mArr), 3500)
+                val mergedTasks = tRes.second?.optJSONArray("tasks")?.toString() ?: return@Thread
+                val mergedMem = mRes.second?.optJSONArray("memory")?.toString() ?: return@Thread
+                if (tRes.first && mRes.first) {
+                    onMerged(mergedTasks, mergedMem)
+                }
+            } catch (_: Exception) {}
+        }.start()
     }
 
     private fun httpJson(
@@ -628,7 +700,10 @@ object IgrisPcBridge {
         val pcCmd = mapToPcCmd(rawCmd, normCmd)
         Thread {
             val payload = JSONObject().put("cmd", pcCmd)
-            val res = runWithAutoDiscovery(ctx) { host -> httpJson(host, "POST", "/cmd", payload) }
+            val res = runWithAutoDiscovery(ctx) { host ->
+                pushPhoneStatusToHost(ctx, host)
+                httpJson(host, "POST", "/cmd", payload)
+            }
             playAckChirp(res.first)
             val reply = if (res.first) {
                 res.second?.optString("reply", "Done, boss.") ?: "Done, boss."

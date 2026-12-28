@@ -2179,11 +2179,13 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
       remember({ text }) {
         state.memory.unshift({ id: "m" + Date.now(), text });
         storage.set("igris_memory", state.memory); updateChrome();
+        try { if (typeof window.igrisSyncPcBrain === "function") window.igrisSyncPcBrain(); } catch (_) {}
         return { ok: true, result: `Saved fact: "${text}"` };
       },
       add_task({ text }) {
         state.tasks.unshift({ id: "tk" + Date.now(), text, done: false });
         storage.set("igris_tasks", state.tasks); updateChrome();
+        try { if (typeof window.igrisSyncPcBrain === "function") window.igrisSyncPcBrain(); } catch (_) {}
         return { ok: true, result: `Task added: "${text}"` };
       },
       create_artifact({ title, type, content }) {
@@ -2193,6 +2195,29 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
         return { ok: true, result: `Artifact "${title}" created`, artifact: art };
       }
     };
+
+    window.igrisSyncPcBrain = function () {
+      try {
+        if (window.IgrisNative && typeof window.IgrisNative.syncBrainToPc === "function") {
+          window.IgrisNative.syncBrainToPc(JSON.stringify(state.tasks || []), JSON.stringify(state.memory || []));
+        }
+      } catch (_) {}
+    };
+    window.onPcBrainSynced = function (tasksJson, memJson) {
+      try {
+        const t = JSON.parse(tasksJson || "[]");
+        const m = JSON.parse(memJson || "[]");
+        if (Array.isArray(t)) { state.tasks = t; storage.set("igris_tasks", t); }
+        if (Array.isArray(m)) { state.memory = m; storage.set("igris_memory", m); }
+        if (typeof updateChrome === "function") updateChrome();
+      } catch (_) {}
+    };
+    setTimeout(function () {
+      try {
+        if (window.IgrisNative && typeof window.IgrisNative.pushPhoneStatusToPc === "function") window.IgrisNative.pushPhoneStatusToPc();
+        window.igrisSyncPcBrain();
+      } catch (_) {}
+    }, 2500);
 
     function dispatch(name, input) {
       const t0 = performance.now();

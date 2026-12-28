@@ -1962,5 +1962,23 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         }
 
+        @JavascriptInterface
+        fun pushPhoneStatusToPc() {
+            IgrisPcBridge.pushPhoneStatusAsync(ctx)
+        }
+
+        @JavascriptInterface
+        fun syncBrainToPc(tasksJson: String, memoryJson: String) {
+            IgrisPcBridge.syncBrainWithPc(ctx, tasksJson, memoryJson) { mergedTasks, mergedMem ->
+                act.runOnUiThread {
+                    try {
+                        val tq = JSONObject.quote(mergedTasks)
+                        val mq = JSONObject.quote(mergedMem)
+                        act.sendJs("window.onPcBrainSynced && window.onPcBrainSynced($tq, $mq);")
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+
     }
 }
