@@ -573,7 +573,7 @@ class WakeOrbActivity : Activity() {
         return false
     }
 
-    private fun getGroqModelPrefs() = getSharedPreferences("igris_groq_prefs", Context.MODE_PRIVATE)
+    private fun getGroqModelPrefs() = getSharedPreferences("igris_groq_prefs", android.content.Context.MODE_PRIVATE)
 
     private fun readCachedGroqModels(groqKey: String): List<String> {
         val prefs = getGroqModelPrefs()
