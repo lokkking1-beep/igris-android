@@ -905,15 +905,192 @@ class WakeOrbActivity : Activity() {
         return ""
     }
 
-    private fun fetchWeatherReply(rawCmd: String): String {
-        val cityMatch = Regex("(?:in|at|me|mein|ka|ki|for)\\s+([A-Za-z][A-Za-z\\s]{2,24})").find(rawCmd.lowercase(Locale.ROOT))
-        val candidateCity = cityMatch?.groupValues?.get(1)
-            ?.replace(Regex("\\b(weather|mausam|temperature|forecast|today|aaj|kaisa|hai|kya|batao)\\b"), "")
-            ?.trim().orEmpty()
+    private val CONV_PREFS = "igris_conv_mem"
+    private val CONV_TTL_MS = 180_000L
+    private val CONV_MAX_TURNS = 8
+
+    private data class ConvIntent(val intent: String, val entity: String = "", val timeHint: String = "today")
+
+    private fun readConvMem(): org.json.JSONObject {
+        val sp = getSharedPreferences(CONV_PREFS, MODE_PRIVATE)
+        val raw = sp.getString("state", "") ?: ""
+        val now = System.currentTimeMillis()
+        if (raw.isNotBlank()) {
+            try {
+                val o = org.json.JSONObject(raw)
+                val lastTs = o.optLong("lastTs", 0L)
+                if (now - lastTs <= CONV_TTL_MS) return o
+            } catch (_: Exception) {}
+        }
+        return org.json.JSONObject()
+            .put("turns", org.json.JSONArray())
+            .put("lastIntent", "")
+            .put("lastEntity", "")
+            .put("lastTs", 0L)
+    }
+
+    private fun saveConvMem(o: org.json.JSONObject) {
+        try {
+            getSharedPreferences(CONV_PREFS, MODE_PRIVATE).edit().putString("state", o.toString()).apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun resetConvMem() {
+        try {
+            getSharedPreferences(CONV_PREFS, MODE_PRIVATE).edit().remove("state").apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun recordConvTurn(userText: String, assistantText: String, intent: String? = null, entity: String? = null) {
+        try {
+            val now = System.currentTimeMillis()
+            val o = readConvMem()
+            val turns = o.optJSONArray("turns") ?: org.json.JSONArray()
+            if (userText.isNotBlank()) {
+                turns.put(org.json.JSONObject().put("role", "user").put("content", userText.trim().take(280)).put("ts", now))
+            }
+            if (assistantText.isNotBlank()) {
+                turns.put(org.json.JSONObject().put("role", "assistant").put("content", assistantText.trim().take(360)).put("ts", now))
+            }
+            val trimmed = org.json.JSONArray()
+            val start = (turns.length() - CONV_MAX_TURNS).coerceAtLeast(0)
+            for (i in start until turns.length()) trimmed.put(turns.getJSONObject(i))
+            o.put("turns", trimmed)
+            o.put("lastTs", now)
+            if (intent != null) o.put("lastIntent", intent)
+            if (entity != null) o.put("lastEntity", entity)
+            saveConvMem(o)
+        } catch (_: Exception) {}
+    }
+
+    private fun buildGroqMessages(sysPrompt: String, currentUserMsg: String): org.json.JSONArray {
+        val arr = org.json.JSONArray()
+        arr.put(org.json.JSONObject().put("role", "system").put("content", sysPrompt))
+        val o = readConvMem()
+        val turns = o.optJSONArray("turns") ?: org.json.JSONArray()
+        val start = (turns.length() - 6).coerceAtLeast(0)
+        for (i in start until turns.length()) {
+            val t = turns.optJSONObject(i) ?: continue
+            val role = t.optString("role", "")
+            val content = t.optString("content", "")
+            if ((role == "user" || role == "assistant") && content.isNotBlank()) {
+                arr.put(org.json.JSONObject().put("role", role).put("content", content))
+            }
+        }
+        arr.put(org.json.JSONObject().put("role", "user").put("content", currentUserMsg))
+        return arr
+    }
+
+    private fun isResetChatCmd(raw: String): Boolean =
+        Regex("^(?:reset(?:\\s+chat|\\s+context|\\s+memory)?|new\\s+chat|nayi\\s+baat|fresh\\s+start|chat\\s+reset|clear\\s+chat|naya\\s+topic)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(raw.trim())
+
+    private fun extractWeatherCityAndTime(rawCmd: String, fallbackCity: String = "Pune"): Pair<String, String> {
+        val lc = rawCmd.lowercase(Locale.ROOT).trim()
+        val timeHint = when {
+            Regex("\\b(kal|tomorrow)\\b").containsMatchIn(lc) -> "tomorrow"
+            Regex("\\b(aaj\\s+raat|aaj\\s+rat|tonight|shaam)\\b").containsMatchIn(lc) -> "tonight"
+            else -> "today"
+        }
+        val prepMatch = Regex("\\b(?:in|at|for|me|mein|of)\\s+([a-z][a-z\\s]{1,22})", RegexOption.IGNORE_CASE).find(lc)
+        val preKaMatch = Regex("^([a-z][a-z\\s]{1,22}?)\\s+(?:ka|ki|ke)\\s+(?:weather|mausam|mosam|temp|temperature|forecast|haal|hal)", RegexOption.IGNORE_CASE).find(lc)
+        val rawCandidate = preKaMatch?.groupValues?.get(1)
+            ?: prepMatch?.groupValues?.get(1)
+            ?: lc
+        val cleaned = rawCandidate
+            .replace(Regex("\\b(weather|mausam|mosam|temperature|temp|forecast|barish|rain|garmi|thandi|humidity|today|tomorrow|tonight|aaj|kal|raat|rat|shaam|kaisa|kaisi|kitna|hai|hoga|kya|batao|btao|dikhao|ka|ki|ke|in|at|me|mein|for|of|aur|and|ab|please|pls|bhai|boss|igris|arise)\\b"), " ")
+            .replace(Regex("(मौसम|हवामान|आज|कल|बारिश|तापमान|कैसा|है|बताओ)"), " ")
+            .replace(Regex("[^a-z\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val city = if (cleaned.length >= 2 && cleaned.split(" ").size <= 2) cleaned else fallbackCity
+        return city to timeHint
+    }
+
+    private fun extractNewsTopicOrb(rawCmd: String): String {
+        val lc = rawCmd.lowercase(Locale.ROOT).trim()
+        val known = Regex("\\b(sports|cricket|ipl|football|tech|technology|business|finance|world|india|science|entertainment|bollywood|politics|health|stocks?|market|crypto|gaming|ai|auto|education)\\b")
+            .find(lc)?.value
+        if (!known.isNullOrBlank()) return known
+        return lc
+            .replace(Regex("\\b(mujhe|muje|aaj|latest|taza|taaza|breaking|top|batao|btao|sunao|dikhao|do|de|please|pls|ki|ka|ke|in|of|the|about|aur|and|ab|news|khabar|khabre|samachar|headlines?)\\b"), " ")
+            .replace(Regex("(न्यूज़|न्यूज|खबर|खबरें|समाचार|बातम्या|आज|की|का|के|ताजा|बताओ|सुनाओ)"), " ")
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun resolveConvIntent(rawCmd: String): ConvIntent? {
+        val raw = rawCmd.trim()
+        if (raw.isBlank()) return null
+        val lc = raw.lowercase(Locale.ROOT)
+        val mem = readConvMem()
+        val lastIntent = mem.optString("lastIntent", "")
+        val lastEntity = mem.optString("lastEntity", "")
+        val wordCount = lc.split(Regex("\\s+")).filter { it.isNotBlank() }.size
+
+        if (Regex("(\\b(weather|mausam|mosam|temperature|temp|forecast|barish|rain|garmi|thandi|humidity)\\b|मौसम|हवामान|बारिश|तापमान)").containsMatchIn(lc)) {
+            val fb = if (lastIntent == "weather" && lastEntity.isNotBlank()) lastEntity else "Pune"
+            val (city, tHint) = extractWeatherCityAndTime(raw, fb)
+            return ConvIntent("weather", city, tHint)
+        }
+        if (Regex("(\\b(news|khabar|khabre|samachar|headlines?)\\b|न्यूज़|न्यूज|खबर|खबरें|समाचार|बातम्या)").containsMatchIn(lc)) {
+            return ConvIntent("news", extractNewsTopicOrb(raw), "today")
+        }
+
+        // Follow-up carryover requires fresh memory (readConvMem enforces 3-min TTL) & short non-Q&A/non-action phrase
+        if (lastIntent.isBlank() || wordCount > 5) return null
+        val isExplicitQaOrAction = Regex("(\\b(kahan|kaha|kaun|kya\\s+hai|kaise|kyun|kab|who|what|where|when|why|how|define|meaning|history|wiki|wikipedia|search|google|explain|difference|story|joke|shayari|code|script|ke\\s+bare|ke\\s+baare|bare\\s+me|baare\\s+me|about|capital|founder|population|distance|price|recipe|open|launch|start|play|call|dial|message|msg|send|whatsapp|youtube|instagram|chrome|camera|torch|flash|volume|brightness|alarm|timer|reminder|task|battery|wifi|bluetooth|mute|unmute|silent|pc|computer|laptop|screenshot|lock|sleep|chess|bug|debug|github|update|backup|restore|missed|settings?|stop|ruk|ruko|chup|bye|band|kholo|bajao|chalao|bhejo)\\b|कौन|कहाँ|कहां|क्या|कैसे|क्यों|कब|बारे|खोलो|बजाओ|कॉल|मैसेज|बंद|चालू)").containsMatchIn(lc)
+        if (isExplicitQaOrAction) return null
+
+        val metaReject = setOf(
+            "us", "uske", "uska", "uski", "iska", "iske", "iski", "ye", "yeh", "wo", "woh", "wohi", "yahi",
+            "short", "hindi", "english", "detail", "details", "aur", "more", "same", "next", "pichla", "last",
+            "dobara", "phir", "again", "ok", "okay", "haan", "nahi", "ha", "na", "thanks", "thank", "shukriya",
+            "good", "nice", "cool", "badhiya", "sahi", "mast", "theek", "thik", "yes", "no", "hello", "hi", "hey",
+            "bhai", "boss", "igris", "arise", "batao", "btao", "dikhao", "bolo", "ka", "ki", "ke", "me", "mein", "bhi", "wala"
+        )
+
+        if (lastIntent == "weather") {
+            if (Regex("^(kal|tomorrow|aaj\\s+raat|aaj\\s+rat|tonight|parso|shaam|evening|subah|morning|dopahar)(\\s+ka|\\s+ki)?(\\s+(batao|btao|dikhao|kaisa|hoga|hai))?[?!.]*$").containsMatchIn(lc)) {
+                val tHint = if (lc.contains("kal") || lc.contains("tomorrow")) "tomorrow" else if (lc.contains("raat") || lc.contains("rat") || lc.contains("tonight") || lc.contains("shaam")) "tonight" else "today"
+                return ConvIntent("weather", lastEntity.ifBlank { "Pune" }, tHint)
+            }
+            val mA = Regex("^(?:aur|and|ab|then|phir)\\s+([a-z][a-z\\s]{1,22}?)(?:\\s+(?:ka|ki|ke|me|mein|batao|btao|dikhao|bolo|wala|bhi))?[?!.]*$").find(lc)
+            val mB = Regex("^([a-z][a-z\\s]{1,22}?)\\s+(?:ka|ki|ke|me|mein)(?:\\s+(?:batao|btao|dikhao|kaisa|haal|hal|bhi|wala))?[?!.]*$").find(lc)
+            val mC = Regex("^([a-z][a-z\\s]{1,20}?)\\s*(?:batao|btao|dikhao|\\?)$").find(lc)
+            val cand = (mA?.groupValues?.get(1) ?: mB?.groupValues?.get(1) ?: mC?.groupValues?.get(1) ?: "")
+                .replace(Regex("\\b(aur|and|ab|phir|bhai|boss|igris|arise|please|pls|ka|ki|ke|me|mein|bhi|batao|btao|dikhao|bolo|wala|kaisa|hai)\\b"), " ")
+                .replace(Regex("\\s+"), " ").trim()
+            if (cand.length >= 2 && cand.split(" ").size <= 2 && cand.split(" ").none { it in metaReject }) {
+                return ConvIntent("weather", cand, "today")
+            }
+        }
+
+        if (lastIntent == "news") {
+            val knownTopic = Regex("\\b(sports|cricket|ipl|football|tech|technology|business|finance|world|india|science|entertainment|bollywood|politics|health|stocks?|market|crypto|gaming|ai|auto|education)\\b")
+                .find(lc)?.value
+            if (!knownTopic.isNullOrBlank()) {
+                return ConvIntent("news", knownTopic, "today")
+            }
+            val mA = Regex("^(?:aur|and|ab|then|phir)\\s+([a-z][a-z\\s]{1,22}?)(?:\\s+(?:ka|ki|ke|batao|btao|dikhao|bhi))?[?!.]*$").find(lc)
+            val mB = Regex("^([a-z][a-z\\s]{1,22}?)\\s+(?:ka|ki|ke)(?:\\s+(?:batao|btao|dikhao|bhi))?[?!.]*$").find(lc)
+            val cand = (mA?.groupValues?.get(1) ?: mB?.groupValues?.get(1) ?: "")
+                .replace(Regex("\\b(aur|and|ab|phir|bhai|boss|igris|arise|please|pls|ka|ki|ke|me|mein|bhi|batao|btao|dikhao|bolo|wala)\\b"), " ")
+                .replace(Regex("\\s+"), " ").trim()
+            if (cand.length >= 3 && cand.split(" ").size <= 2 && cand.split(" ").none { it in metaReject }) {
+                return ConvIntent("news", cand, "today")
+            }
+        }
+        return null
+    }
+
+    private fun fetchWeatherReply(rawCmd: String, explicitCity: String = "", timeHint: String = "today"): Pair<String, String> {
+        val candidateCity = explicitCity.ifBlank { extractWeatherCityAndTime(rawCmd).first }
         var lat = 18.5204
         var lon = 73.8567
         var label = "Pune"
-        if (candidateCity.length >= 3) {
+        if (candidateCity.length >= 2) {
             try {
                 val enc = java.net.URLEncoder.encode(candidateCity, "UTF-8")
                 val g = httpGetText("https://geocoding-api.open-meteo.com/v1/search?name=$enc&count=1&language=en&format=json", 4500)
@@ -922,32 +1099,54 @@ class WakeOrbActivity : Activity() {
                     lat = res.optDouble("latitude", lat)
                     lon = res.optDouble("longitude", lon)
                     label = res.optString("name", candidateCity)
+                } else {
+                    return ("$candidateCity ka weather location nahi mila boss.") to candidateCity
                 }
             } catch (_: Exception) {}
         }
         return try {
-            val w = httpGetText("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,relative_humidity_2m,wind_speed_10m&timezone=Asia%2FKolkata", 5000)
-            val cur = org.json.JSONObject(w).optJSONObject("current") ?: return "Abhi weather data nahi mil paya."
-            val temp = Math.round(cur.optDouble("temperature_2m", 0.0))
-            val hum = cur.optInt("relative_humidity_2m", 0)
-            val wind = Math.round(cur.optDouble("wind_speed_10m", 0.0))
-            "$label me abhi $temp°C hai, humidity $hum%, aur hawa $wind km/h chal rahi hai."
+            if (timeHint == "tomorrow") {
+                val w = httpGetText("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=2&timezone=Asia%2FKolkata", 5000)
+                val d = org.json.JSONObject(w).optJSONObject("daily") ?: return ("Abhi kal ka weather data nahi mil paya.") to label
+                val maxArr = d.optJSONArray("temperature_2m_max")
+                val minArr = d.optJSONArray("temperature_2m_min")
+                val rainArr = d.optJSONArray("precipitation_probability_max")
+                val tMax = Math.round(maxArr?.optDouble(1, 0.0) ?: 0.0)
+                val tMin = Math.round(minArr?.optDouble(1, 0.0) ?: 0.0)
+                val rain = rainArr?.optInt(1, 0) ?: 0
+                "$label me kal temp $tMin°C se $tMax°C rahega, barish chance $rain%." to label
+            } else {
+                val w = httpGetText("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,relative_humidity_2m,wind_speed_10m&timezone=Asia%2FKolkata", 5000)
+                val cur = org.json.JSONObject(w).optJSONObject("current") ?: return ("Abhi weather data nahi mil paya.") to label
+                val temp = Math.round(cur.optDouble("temperature_2m", 0.0))
+                val hum = cur.optInt("relative_humidity_2m", 0)
+                val wind = Math.round(cur.optDouble("wind_speed_10m", 0.0))
+                val whenWord = if (timeHint == "tonight") "aaj raat" else "abhi"
+                "$label me $whenWord $temp°C hai, humidity $hum%, hawa $wind km/h chal rahi hai." to label
+            }
         } catch (_: Exception) {
-            "Weather fetch nahi ho paya — internet check karo boss."
+            "Weather fetch nahi ho paya — internet check karo boss." to label
         }
     }
 
-    private fun fetchNewsReply(): String {
+    private fun fetchNewsReply(topic: String = ""): String {
         return try {
-            val xml = httpGetText("https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en", 5500)
+            val rssUrl = if (topic.isNotBlank()) {
+                val enc = java.net.URLEncoder.encode(topic, "UTF-8")
+                "https://news.google.com/rss/search?q=$enc&hl=en-IN&gl=IN&ceid=IN:en"
+            } else {
+                "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en"
+            }
+            val xml = httpGetText(rssUrl, 5500)
             val titles = Regex("<item>[\\s\\S]*?<title>(?:<!\\[CDATA\\[)?([^<]+?)(?:\\]\\]>)?</title>")
                 .findAll(xml)
                 .map { it.groupValues[1].replace("&amp;", "&").replace("&#39;", "'").replace("&quot;", "\"").trim() }
-                .filter { it.length > 8 }
+                .filter { it.length > 8 && !it.equals("Google News", true) }
                 .take(3)
                 .toList()
-            if (titles.isEmpty()) "Abhi news headlines nahi mil payin."
-            else "Top news: " + titles.mapIndexed { i, t -> "${i + 1}. $t" }.joinToString(" | ")
+            val head = if (topic.isNotBlank()) "$topic news: " else "Top news: "
+            if (titles.isEmpty()) "Abhi ${if (topic.isNotBlank()) "$topic " else ""}news headlines nahi mil payin."
+            else head + titles.mapIndexed { i, t -> "${i + 1}. $t" }.joinToString(" | ")
         } catch (_: Exception) {
             "News fetch nahi ho payi — internet check karo boss."
         }
@@ -957,15 +1156,19 @@ class WakeOrbActivity : Activity() {
         setOrbState(GoldenOrbView.OrbState.THINKING)
         runOnUiThread { statusTv.text = "Dhoondh raha hoon..." }
         Thread {
-            val lc = cmd.lowercase(Locale.ROOT)
-            val direct = when {
-                Regex("(weather|mausam|temperature|forecast|मौसम)").containsMatchIn(lc) -> fetchWeatherReply(cmd)
-                Regex("(news|khabar|samachar|headlines|न्यूज़|खबर)").containsMatchIn(lc) -> fetchNewsReply()
-                else -> ""
+            val resolved = resolveConvIntent(cmd)
+            if (resolved?.intent == "weather") {
+                val (reply, cityLabel) = fetchWeatherReply(cmd, resolved.entity, resolved.timeHint)
+                recordConvTurn(cmd, reply, intent = "weather", entity = cityLabel)
+                try { logVoiceToBug("ORB_WEATHER", "$cityLabel -> ${reply.take(80)}") } catch (_: Exception) {}
+                replyAndFollowUp(reply)
+                return@Thread
             }
-            if (direct.isNotBlank()) {
-                try { logVoiceToBug("ORB_LOCK_QA", direct.take(100)) } catch (_: Exception) {}
-                replyAndFollowUp(direct)
+            if (resolved?.intent == "news") {
+                val reply = fetchNewsReply(resolved.entity)
+                recordConvTurn(cmd, reply, intent = "news", entity = resolved.entity)
+                try { logVoiceToBug("ORB_NEWS", "${resolved.entity.ifBlank { "top" }} -> ${reply.take(80)}") } catch (_: Exception) {}
+                replyAndFollowUp(reply)
                 return@Thread
             }
             val webInfo = try { fetchLiveWebSummary(cmd) } catch (_: Exception) { "" }
@@ -973,8 +1176,9 @@ class WakeOrbActivity : Activity() {
             var ans = ""
             if (groqKey.startsWith("gsk_") && groqKey.length >= 25) {
                 try {
-                    val sys = "You are IGRIS, a concise Hinglish voice assistant running on the user's phone lock screen. Reply in 1-2 short natural sentences (<= 260 chars). Never reveal secrets." +
+                    val sys = "You are IGRIS, a natural, warm Hinglish voice assistant. Keep replies short (1-2 crisp human-style sentences, <= 260 chars). Continue the ongoing conversation naturally from prior turns instead of repeating boilerplate or writing essays. Never reveal secrets." +
                         if (webInfo.isNotBlank()) "\nLive web context: $webInfo" else ""
+                    val messages = buildGroqMessages(sys, cmd)
                     val queue = discoverGroqModels(groqKey, false).toMutableList()
                     var refreshed = false
                     if (queue.isEmpty()) {
@@ -987,12 +1191,9 @@ class WakeOrbActivity : Activity() {
                         if (mdl.isBlank() || !tried.add(mdl)) continue
                         val payload = org.json.JSONObject().apply {
                             put("model", mdl)
-                            put("temperature", 0.35)
+                            put("temperature", 0.4)
                             put("max_tokens", 160)
-                            put("messages", org.json.JSONArray()
-                                .put(org.json.JSONObject().put("role", "system").put("content", sys))
-                                .put(org.json.JSONObject().put("role", "user").put("content", cmd))
-                            )
+                            put("messages", messages)
                         }.toString()
                         val conn = (java.net.URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as java.net.HttpURLConnection).apply {
                             requestMethod = "POST"
@@ -1029,6 +1230,9 @@ class WakeOrbActivity : Activity() {
                 ans.isNotBlank() -> ans.take(380)
                 webInfo.isNotBlank() -> webInfo.take(360)
                 else -> "Boss, abhi internet ya AI se jawab nahi mil paya. Ek baar phir puchho ya phone unlock karo."
+            }
+            if (ans.isNotBlank() || webInfo.isNotBlank()) {
+                recordConvTurn(cmd, finalReply, intent = "qa", entity = "")
             }
             try { logVoiceToBug("ORB_LOCK_QA", finalReply.take(100)) } catch (_: Exception) {}
             replyAndFollowUp(finalReply)
@@ -1577,6 +1781,13 @@ class WakeOrbActivity : Activity() {
             return
         }
 
+        // 000a. Reset multi-turn conversation memory
+        if (isResetChatCmd(normCmd)) {
+            resetConvMem()
+            replyAndFollowUp("Theek hai boss, nayi baat shuru karte hain.")
+            return
+        }
+
         // 000b. Self-contained Lock-Screen Mode (NEVER launches MainActivity!)
         if (isDeviceLocked()) {
             // Safe hardware controls allowed on lock screen
@@ -1798,33 +2009,15 @@ class WakeOrbActivity : Activity() {
             return
         }
 
-        // 00g. v162 Live Weather (Open-Meteo, no API key needed)
-        if (normCmd.contains("weather") || normCmd.contains("mausam") || normCmd.contains("temperature") || normCmd.contains("हवामान") || normCmd.contains("मौसम")) {
-            val city = normCmd.replace(Regex("(weather|mausam|temperature|aaj ka|kaisa hai|kitna hai|batao|in|ka|ki|ke|हवामान|मौसम|आज)"), " ").replace(Regex("\\s+"), " ").trim().ifBlank { "Pune" }
-            statusTv.text = "Weather check: $city..."
+        // 00g. v162 Live Weather + News with multi-turn follow-up carryover (Open-Meteo + Google News RSS)
+        val unlockedIntent = resolveConvIntent(cmd)
+        if (unlockedIntent?.intent == "weather") {
+            statusTv.text = "Weather check: ${unlockedIntent.entity}..."
             Thread {
-                var reply = "$city ka weather nahi mil paya"
-                try {
-                    val enc = java.net.URLEncoder.encode(city, "UTF-8")
-                    val gUrl = "https://geocoding-api.open-meteo.com/v1/search?name=$enc&count=1"
-                    val gBody = java.net.URL(gUrl).readText()
-                    val arr = org.json.JSONObject(gBody).optJSONArray("results")
-                    if (arr != null && arr.length() > 0) {
-                        val o = arr.getJSONObject(0)
-                        val lat = o.getDouble("latitude")
-                        val lon = o.getDouble("longitude")
-                        val nm = o.optString("name", city)
-                        val wUrl = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current_weather=true"
-                        val cw = org.json.JSONObject(java.net.URL(wUrl).readText()).getJSONObject("current_weather")
-                        val temp = cw.optDouble("temperature", 0.0)
-                        val wind = cw.optDouble("windspeed", 0.0)
-                        reply = "$nm me abhi $temp degree Celsius hai, hawa $wind km/h."
-                    }
-                } catch (e: Exception) {
-                    try { logVoiceToBug("ORB_WEATHER_ERR", e.message ?: "err") } catch (_: Exception) {}
-                }
+                val (reply, cityLabel) = fetchWeatherReply(cmd, unlockedIntent.entity, unlockedIntent.timeHint)
+                recordConvTurn(cmd, reply, intent = "weather", entity = cityLabel)
                 ctxPrefs.edit().putString("last_reply", reply).apply()
-                try { logVoiceToBug("ORB_WEATHER", reply) } catch (_: Exception) {}
+                try { logVoiceToBug("ORB_WEATHER", "$cityLabel -> ${reply.take(80)}") } catch (_: Exception) {}
                 runOnUiThread {
                     statusTv.text = reply
                     try { speakOrb(reply) } catch (_: Exception) {}
@@ -1834,27 +2027,14 @@ class WakeOrbActivity : Activity() {
             return
         }
 
-        // 00h. v162 Live News (India top 2 headlines via rss2json)
-        if (normCmd.contains("news") || normCmd.contains("khabar") || normCmd.contains("samachar") || normCmd.contains("बातम्या") || normCmd.contains("समाचार")) {
-            statusTv.text = "Headlines la raha hoon..."
+        // 00h. v162 Live News (India top or topic-filtered headlines)
+        if (unlockedIntent?.intent == "news") {
+            statusTv.text = if (unlockedIntent.entity.isNotBlank()) "${unlockedIntent.entity} headlines la raha hoon..." else "Headlines la raha hoon..."
             Thread {
-                var reply = "Abhi news nahi mil payi"
-                try {
-                    val nUrl = "https://api.rss2json.com/v1/api.json?rss_url=https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en"
-                    val items = org.json.JSONObject(java.net.URL(nUrl).readText()).optJSONArray("items")
-                    if (items != null && items.length() > 0) {
-                        val list = mutableListOf<String>()
-                        for (i in 0 until minOf(2, items.length())) {
-                            val t = items.getJSONObject(i).optString("title", "").substringBeforeLast(" - ").trim()
-                            if (t.isNotBlank()) list.add(t)
-                        }
-                        if (list.isNotEmpty()) reply = list.joinToString(". ")
-                    }
-                } catch (e: Exception) {
-                    try { logVoiceToBug("ORB_NEWS_ERR", e.message ?: "err") } catch (_: Exception) {}
-                }
+                val reply = fetchNewsReply(unlockedIntent.entity)
+                recordConvTurn(cmd, reply, intent = "news", entity = unlockedIntent.entity)
                 ctxPrefs.edit().putString("last_reply", reply).apply()
-                try { logVoiceToBug("ORB_NEWS", reply.take(80)) } catch (_: Exception) {}
+                try { logVoiceToBug("ORB_NEWS", "${unlockedIntent.entity.ifBlank { "top" }} -> ${reply.take(80)}") } catch (_: Exception) {}
                 runOnUiThread {
                     statusTv.text = reply
                     try { speakOrb(reply) } catch (_: Exception) {}

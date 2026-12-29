@@ -2854,15 +2854,206 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
       return { discover, chatWithAutoRetry, clearCache, readCache, cleanKey, CACHE_KEY };
     })();
 
+    // === Shared Multi-Turn Conversation Memory (3-min TTL, last 8 turns, follow-up intent carryover) ===
+    window.igrisConvMemory = (() => {
+      const KEY = "igris_conv_mem_v1";
+      const TTL_MS = 180000;
+      const MAX_TURNS = 8;
+      let memCache = null;
+
+      const WEATHER_RE = /(?:\b(?:weather|mausam|mosam|temperature|temp|forecast|barish|rain|garmi|thandi|humidity)\b|मौसम|हवामान|बारिश|तापमान)/i;
+      const NEWS_RE = /(?:\b(?:news|khabar|khabre|samachar|headlines?)\b|न्यूज़|न्यूज|खबर|खबरें|समाचार|बातम्या)/i;
+      const RESET_RE = /^(?:reset(?:\s+chat|\s+context|\s+memory)?|new\s+chat|nayi\s+baat|fresh\s+start|chat\s+reset|clear\s+chat|naya\s+topic)\b/i;
+      const QA_OR_ACTION_RE = /(?:\b(?:kahan|kaha|kaun|kya\s+hai|kaise|kyun|kab|who|what|where|when|why|how|define|meaning|history|wiki|wikipedia|search|google|explain|difference|story|joke|shayari|code|script|ke\s+bare|ke\s+baare|bare\s+me|baare\s+me|about|capital|founder|population|distance|price|recipe|open|launch|start|play|call|dial|message|msg|send|whatsapp|youtube|instagram|chrome|camera|torch|flash|volume|brightness|alarm|timer|reminder|task|battery|wifi|bluetooth|mute|unmute|silent|pc|computer|laptop|screenshot|lock|sleep|chess|bug|debug|github|update|backup|restore|missed|settings?|stop|ruk|ruko|chup|bye|band|kholo|bajao|chalao|bhejo)\b|कौन|कहाँ|कहां|क्या|कैसे|क्यों|कब|बारे|खोलो|बजाओ|कॉल|मैसेज|बंद|चालू)/i;
+      const NEWS_TOPIC_RE = /\b(sports|cricket|ipl|football|tech|technology|business|finance|world|india|science|entertainment|bollywood|politics|health|stocks?|market|crypto|gaming|ai|auto|education)\b/i;
+      const META_REJECT = new Set([
+        "us", "uske", "uska", "uski", "iska", "iske", "iski", "ye", "yeh", "wo", "woh", "wohi", "yahi",
+        "short", "hindi", "english", "detail", "details", "aur", "more", "same", "next", "pichla", "last",
+        "dobara", "phir", "again", "ok", "okay", "haan", "nahi", "ha", "na", "thanks", "thank", "shukriya",
+        "good", "nice", "cool", "badhiya", "sahi", "mast", "theek", "thik", "yes", "no", "hello", "hi", "hey",
+        "bhai", "boss", "igris", "arise", "batao", "btao", "dikhao", "bolo", "ka", "ki", "ke", "me", "mein", "bhi", "wala"
+      ]);
+
+      function emptyState() {
+        return { turns: [], lastIntent: "", lastEntity: "", lastTs: 0 };
+      }
+      function read(nowMs) {
+        const now = typeof nowMs === "number" ? nowMs : Date.now();
+        let o = memCache;
+        if (!o) {
+          try { o = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (_) { o = null; }
+        }
+        if (o && Array.isArray(o.turns) && (now - Number(o.lastTs || 0)) <= TTL_MS) {
+          memCache = o;
+          return o;
+        }
+        memCache = emptyState();
+        return memCache;
+      }
+      function save(o) {
+        memCache = o;
+        try { localStorage.setItem(KEY, JSON.stringify(o)); } catch (_) {}
+      }
+      function reset() {
+        memCache = emptyState();
+        try { localStorage.removeItem(KEY); } catch (_) {}
+      }
+      function recordTurn(userText, assistantText, intent, entity, nowMs) {
+        const now = typeof nowMs === "number" ? nowMs : Date.now();
+        const o = read(now);
+        const turns = Array.isArray(o.turns) ? o.turns.slice() : [];
+        if (userText && String(userText).trim()) {
+          turns.push({ role: "user", content: String(userText).trim().slice(0, 280), ts: now });
+        }
+        if (assistantText && String(assistantText).trim()) {
+          turns.push({ role: "assistant", content: String(assistantText).trim().slice(0, 360), ts: now });
+        }
+        const next = {
+          turns: turns.slice(-MAX_TURNS),
+          lastIntent: (typeof intent === "string") ? intent : (o.lastIntent || ""),
+          lastEntity: (typeof entity === "string") ? entity : (o.lastEntity || ""),
+          lastTs: now
+        };
+        save(next);
+        return next;
+      }
+      function buildMessages(sysPrompt, currentUserMsg, nowMs) {
+        const msgs = [{ role: "system", content: String(sysPrompt || "") }];
+        const o = read(nowMs);
+        const recent = (Array.isArray(o.turns) ? o.turns : []).slice(-6);
+        for (const t of recent) {
+          if (t && (t.role === "user" || t.role === "assistant") && t.content) {
+            msgs.push({ role: t.role, content: String(t.content) });
+          }
+        }
+        msgs.push({ role: "user", content: String(currentUserMsg || "") });
+        return msgs;
+      }
+      function isResetChat(raw) {
+        return RESET_RE.test(String(raw || "").trim());
+      }
+      function extractWeatherCityAndTime(rawCmd, fallbackCity) {
+        const lc = String(rawCmd || "").toLowerCase().trim();
+        const timeHint = /\b(kal|tomorrow)\b/.test(lc) ? "tomorrow" : (/\b(aaj\s+raat|aaj\s+rat|tonight|shaam)\b/.test(lc) ? "tonight" : "today");
+        const preKa = lc.match(/^([a-z][a-z\s]{1,22}?)\s+(?:ka|ki|ke)\s+(?:weather|mausam|mosam|temp|temperature|forecast|haal|hal)/i);
+        const prep = lc.match(/\b(?:in|at|for|me|mein|of)\s+([a-z][a-z\s]{1,22})/i);
+        const src = (preKa && preKa[1]) || (prep && prep[1]) || lc;
+        const cleaned = src
+          .replace(/\b(weather|mausam|mosam|temperature|temp|forecast|barish|rain|garmi|thandi|humidity|today|tomorrow|tonight|aaj|kal|raat|rat|shaam|kaisa|kaisi|kitna|hai|hoga|kya|batao|btao|dikhao|ka|ki|ke|in|at|me|mein|for|of|aur|and|ab|please|pls|bhai|boss|igris|arise)\b/g, " ")
+          .replace(/(मौसम|हवामान|आज|कल|बारिश|तापमान|कैसा|है|बताओ)/g, " ")
+          .replace(/[^a-z\s]/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+        const city = (cleaned.length >= 2 && cleaned.split(" ").length <= 2) ? cleaned : (fallbackCity || "Pune");
+        return { city, timeHint };
+      }
+      function extractNewsTopic(rawCmd) {
+        const lc = String(rawCmd || "").toLowerCase().trim();
+        const m = lc.match(NEWS_TOPIC_RE);
+        if (m && m[1]) return m[1].toLowerCase();
+        return lc
+          .replace(/\b(mujhe|muje|aaj|latest|taza|taaza|breaking|top|batao|btao|sunao|dikhao|do|de|please|pls|ki|ka|ke|in|of|the|about|aur|and|ab|news|khabar|khabre|samachar|headlines?)\b/g, " ")
+          .replace(/(न्यूज़|न्यूज|खबर|खबरें|समाचार|बातम्या|आज|की|का|के|ताजा|बताओ|सुनाओ)/g, " ")
+          .replace(/[^a-z0-9\s]/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+      }
+      function resolveIntent(rawCmd, nowMs) {
+        const raw = String(rawCmd || "").trim();
+        if (!raw) return null;
+        const lc = raw.toLowerCase();
+        const mem = read(nowMs);
+        const lastIntent = mem.lastIntent || "";
+        const lastEntity = mem.lastEntity || "";
+        const wordCount = lc.split(/\s+/).filter(Boolean).length;
+
+        if (WEATHER_RE.test(lc)) {
+          const fb = (lastIntent === "weather" && lastEntity) ? lastEntity : "Pune";
+          const parsed = extractWeatherCityAndTime(raw, fb);
+          return { intent: "weather", entity: parsed.city, timeHint: parsed.timeHint };
+        }
+        if (NEWS_RE.test(lc)) {
+          return { intent: "news", entity: extractNewsTopic(raw), timeHint: "today" };
+        }
+        if (!lastIntent || wordCount > 5 || QA_OR_ACTION_RE.test(lc)) return null;
+
+        if (lastIntent === "weather") {
+          if (/^(kal|tomorrow|aaj\s+raat|aaj\s+rat|tonight|parso|shaam|evening|subah|morning|dopahar)(\s+ka|\s+ki)?(\s+(batao|btao|dikhao|kaisa|hoga|hai))?[?!.]*$/i.test(lc)) {
+            const tHint = /(kal|tomorrow)/.test(lc) ? "tomorrow" : (/(raat|rat|tonight|shaam)/.test(lc) ? "tonight" : "today");
+            return { intent: "weather", entity: lastEntity || "Pune", timeHint: tHint };
+          }
+          const mA = lc.match(/^(?:aur|and|ab|then|phir)\s+([a-z][a-z\s]{1,22}?)(?:\s+(?:ka|ki|ke|me|mein|batao|btao|dikhao|bolo|wala|bhi))?[?!.]*$/i);
+          const mB = lc.match(/^([a-z][a-z\s]{1,22}?)\s+(?:ka|ki|ke|me|mein)(?:\s+(?:batao|btao|dikhao|kaisa|haal|hal|bhi|wala))?[?!.]*$/i);
+          const mC = lc.match(/^([a-z][a-z\s]{1,20}?)\s*(?:batao|btao|dikhao|\?)$/i);
+          const cand = String((mA && mA[1]) || (mB && mB[1]) || (mC && mC[1]) || "")
+            .replace(/\b(aur|and|ab|phir|bhai|boss|igris|arise|please|pls|ka|ki|ke|me|mein|bhi|batao|btao|dikhao|bolo|wala|kaisa|hai)\b/g, " ")
+            .replace(/\s+/g, " ").trim();
+          const parts = cand ? cand.split(" ") : [];
+          if (cand.length >= 2 && parts.length <= 2 && parts.every((w) => !META_REJECT.has(w))) {
+            return { intent: "weather", entity: cand, timeHint: "today" };
+          }
+        }
+        if (lastIntent === "news") {
+          const mTopic = lc.match(NEWS_TOPIC_RE);
+          if (mTopic && mTopic[1]) return { intent: "news", entity: mTopic[1].toLowerCase(), timeHint: "today" };
+          const mA = lc.match(/^(?:aur|and|ab|then|phir)\s+([a-z][a-z\s]{1,22}?)(?:\s+(?:ka|ki|ke|batao|btao|dikhao|bhi))?[?!.]*$/i);
+          const mB = lc.match(/^([a-z][a-z\s]{1,22}?)\s+(?:ka|ki|ke)(?:\s+(?:batao|btao|dikhao|bhi))?[?!.]*$/i);
+          const cand = String((mA && mA[1]) || (mB && mB[1]) || "")
+            .replace(/\b(aur|and|ab|phir|bhai|boss|igris|arise|please|pls|ka|ki|ke|me|mein|bhi|batao|btao|dikhao|bolo|wala)\b/g, " ")
+            .replace(/\s+/g, " ").trim();
+          const parts = cand ? cand.split(" ") : [];
+          if (cand.length >= 3 && parts.length <= 2 && parts.every((w) => !META_REJECT.has(w))) {
+            return { intent: "news", entity: cand, timeHint: "today" };
+          }
+        }
+        return null;
+      }
+      async function fetchWeatherSmart(city, timeHint) {
+        const qCity = String(city || "Pune").trim() || "Pune";
+        try {
+          const gRes = await fetch("https://geocoding-api.open-meteo.com/v1/search?name=" + encodeURIComponent(qCity) + "&count=1&language=en&format=json");
+          const gData = await gRes.json();
+          const place = gData && gData.results && gData.results[0];
+          if (!place) return { ok: false, city: qCity, text: `"${qCity}" ka weather location nahi mila boss.` };
+          if (timeHint === "tomorrow") {
+            const wRes = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=2&timezone=Asia%2FKolkata`);
+            const wd = await wRes.json();
+            const d = wd && wd.daily;
+            if (!d) return { ok: false, city: place.name, text: "Abhi kal ka weather data nahi mil paya." };
+            const tMin = Math.round(d.temperature_2m_min[1]);
+            const tMax = Math.round(d.temperature_2m_max[1]);
+            const rain = d.precipitation_probability_max ? d.precipitation_probability_max[1] : 0;
+            return { ok: true, city: place.name, text: `${place.name} me kal temp ${tMin}°C se ${tMax}°C rahega, barish chance ${rain}%.` };
+          }
+          const wRes = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,relative_humidity_2m,wind_speed_10m&timezone=Asia%2FKolkata`);
+          const wd = await wRes.json();
+          const cur = wd && wd.current;
+          if (!cur) return { ok: false, city: place.name, text: "Abhi weather data nahi mil paya." };
+          const wWord = timeHint === "tonight" ? "aaj raat" : "abhi";
+          return {
+            ok: true,
+            city: place.name,
+            text: `${place.name} me ${wWord} ${Math.round(cur.temperature_2m)}°C hai, humidity ${cur.relative_humidity_2m}%, hawa ${Math.round(cur.wind_speed_10m)} km/h chal rahi hai.`
+          };
+        } catch (e) {
+          return { ok: false, city: qCity, text: "Weather fetch nahi ho paya — internet check karo boss." };
+        }
+      }
+      return { read, reset, recordTurn, buildMessages, isResetChat, extractWeatherCityAndTime, extractNewsTopic, resolveIntent, fetchWeatherSmart, TTL_MS, MAX_TURNS };
+    })();
+
     async function callAI(prompt, agent) {
       if (state.geminiKey && state.geminiKey.trim().length > 6 && window.IgrisNative?.askGeminiNative) {
-        const sysPrompt = "You are IGRIS, a sharp warm Hinglish voice assistant like JARVIS. Reply short, clear, useful, and add 1 helpful suggestion when relevant.";
+        const sysPrompt = "You are IGRIS, a natural warm Hinglish voice assistant like JARVIS. Reply in 1-3 short human-style conversational sentences, continuing prior context naturally without robotic essays.";
         const gn = await callGeminiNative(state.geminiKey.trim(), sysPrompt, prompt);
-        if (gn.text) return { text: gn.text, provider: "gemini-native" };
+        if (gn.text) {
+          window.igrisConvMemory.recordTurn(prompt, gn.text, "qa", "");
+          return { text: gn.text, provider: "gemini-native" };
+        }
       }
 
       const mem = state.memory.map((m) => "- " + m.text).join("\n");
-      const sys = `You are ${state.assistantName}, a loyal, sharp, warm personal AI like JARVIS (acting as @${agent}). Reply naturally in short fluent Hindi/Hinglish (1-3 sentences), calm and confident. Always address the user warmly. User memory:\n${mem}`;
+      const sys = `You are ${state.assistantName}, a natural, loyal, sharp, warm personal AI like JARVIS (acting as @${agent}). Reply in 1-3 short conversational Hinglish sentences like a helpful friend — no robotic essays or boilerplate. Continue naturally from prior turns ("aur batao", "short me", "hindi me", "uske bare me"). User memory:\n${mem}`;
       const errors = [];
 
       if (state.geminiKey.trim().length > 6) {
@@ -2876,19 +3067,26 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
             if (!r.ok) { errors.push(`${mdl}: HTTP ${r.status}`); continue; }
             const d = await r.json();
             const text = d.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (text) return { text, provider: mdl };
+            if (text) {
+              window.igrisConvMemory.recordTurn(prompt, text, "qa", "");
+              return { text, provider: mdl };
+            }
           } catch (e) { errors.push(`${mdl}: ${e.message}`); }
         }
       }
 
       if (state.groqKey.trim().length > 6 && window.igrisGroqModelPool) {
         const logFn = (tag, msg, lvl) => { try { if (typeof window.igrisLog === "function") window.igrisLog(tag, msg, lvl || "info"); } catch (_) {} };
+        const msgs = window.igrisConvMemory.buildMessages(sys, prompt);
         const res = await window.igrisGroqModelPool.chatWithAutoRetry(
           state.groqKey,
-          (mdl) => ({ model: mdl, messages: [{ role: "system", content: sys }, { role: "user", content: prompt }] }),
+          (mdl) => ({ model: mdl, messages: msgs }),
           logFn
         );
-        if (res.text) return { text: res.text, provider: res.model };
+        if (res.text) {
+          window.igrisConvMemory.recordTurn(prompt, res.text, "qa", "");
+          return { text: res.text, provider: res.model };
+        }
         if (res.error) errors.push(res.error);
       }
 
@@ -7082,18 +7280,20 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     let key = "";
     try { key = String(localStorage.getItem("igris_groq_key") || "").replace(/["']/g, "").trim(); } catch (_) {}
     if (!key.startsWith("gsk_") || key.length < 20 || !window.igrisGroqModelPool) return "";
-    const sys = "You are IGRIS, a sharp, warm Hinglish voice assistant. Answer in 2-3 short natural sentences using the LIVE WEB INFO below if provided.";
+    const sys = "You are IGRIS, a natural, sharp, warm Hinglish voice assistant. Reply in 1-3 short human-style sentences — no robotic essays. Continue prior turns naturally ('aur batao', 'short me', 'hindi me') and use LIVE WEB INFO if provided.";
     const userMsg = contextText ? ("LIVE WEB INFO:\n" + contextText + "\n\nUSER QUESTION: " + prompt) : prompt;
+    const msgs = window.igrisConvMemory ? window.igrisConvMemory.buildMessages(sys, userMsg) : [{ role: "system", content: sys }, { role: "user", content: userMsg }];
     const res = await window.igrisGroqModelPool.chatWithAutoRetry(
       key,
-      (mdl) => ({ model: mdl, messages: [{ role: "system", content: sys }, { role: "user", content: userMsg }], temperature: 0.4, max_tokens: 220 }),
+      (mdl) => ({ model: mdl, messages: msgs, temperature: 0.4, max_tokens: 220 }),
       logBD
     );
+    if (res.text && window.igrisConvMemory) window.igrisConvMemory.recordTurn(prompt, res.text, "qa", "");
     return res.text || "";
   }
   function isReservedCommand(raw) {
     const l = String(raw || "").trim().toLowerCase();
-    return /^(?:chess|play chess|igris chess|chess overlay|chess master|chess tips|github|update check|build status|post issue|backup memory|restore memory|bug report|bugs?|debug|clear bugs|weather|mausam|temperature|forecast|मौसम|open |call |alarm |whatsapp |youtube |dost mode|bhai mode|mentor mode|office mode|funny mode|caring mode)/.test(l);
+    return /^(?:chess|play chess|igris chess|chess overlay|chess master|chess tips|github|update check|build status|post issue|backup memory|restore memory|bug report|bugs?|debug|clear bugs|weather|mausam|mosam|temperature|forecast|मौसम|open |call |alarm |whatsapp |youtube |dost mode|bhai mode|mentor mode|office mode|funny mode|caring mode)/.test(l);
   }
   async function handleLive(raw) {
     if (isNewsQuery(raw)) {
@@ -7104,6 +7304,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         logBD("NEWS", "got=" + res.titles.length + " via " + res.source, "info");
         const head = topic ? (topic + " ki taza khabrein:") : "Aaj ki top headlines:";
         const body = head + "\n" + res.titles.map((t, i) => (i + 1) + ". " + t).join("\n");
+        if (window.igrisConvMemory) window.igrisConvMemory.recordTurn(raw, body, "news", topic || "");
         showMsg("Live News (" + res.source + ")", body);
         try { if (window.IgrisDebug && typeof window.IgrisDebug.logReply === "function") window.IgrisDebug.logReply(body, "live-news"); } catch (_) {}
         speak(head + " " + res.titles.slice(0, 3).join(". "));
@@ -7115,9 +7316,10 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     }
     const qTopic = extractSearchTopic(raw) || raw;
     const webInfo = await fetchLiveWebSummary(qTopic);
-    const aiReply = await askGroq(raw, webInfo);
+    const aiReply = await askGroq(raw, webInfo, raw);
     const finalAns = aiReply || webInfo;
     if (finalAns) {
+      if (!aiReply && window.igrisConvMemory) window.igrisConvMemory.recordTurn(raw, finalAns, "qa", "");
       logBD("LIVE", aiReply ? "groq+web ok" : "web ok", "info");
       showMsg(aiReply ? "IGRIS Live AI" : "IGRIS Live Web", finalAns);
       try { if (window.IgrisDebug && typeof window.IgrisDebug.logReply === "function") window.IgrisDebug.logReply(finalAns, aiReply ? "live-ai" : "live-web"); } catch (_) {}
@@ -7174,13 +7376,14 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     return cachedModel || "";
   }
 
-  async function askGroqAuto(prompt, contextText) {
+  async function askGroqAuto(prompt, contextText, rawUserText) {
       if (window.IgrisNative && typeof window.IgrisNative.tryReflex === "function") {
         try {
           const _gr = window.IgrisNative.tryReflex(String(prompt || ""));
           if (_gr && String(_gr).trim()) {
             const _gTxt = String(_gr).trim();
             if (typeof igrisLog === "function") igrisLog("REFLEX", _gTxt, "info");
+            if (window.igrisConvMemory) window.igrisConvMemory.recordTurn(rawUserText || prompt, _gTxt, "qa", "");
             return _gTxt;
           }
         } catch (_ge) {
@@ -7189,14 +7392,16 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
       }
     const key = getCleanGroqKey();
     if (!key.startsWith("gsk_") || key.length < 20 || !window.igrisGroqModelPool) return "";
-    const sys = "You are IGRIS, a sharp, warm Hinglish voice assistant. Answer clearly in 2-4 helpful sentences. Never mention being scripted.";
+    const sys = "You are IGRIS, a natural, sharp, warm Hinglish voice assistant. Reply in 1-3 short conversational sentences like a helpful friend — no robotic essays or boilerplate. Use prior conversation turns to handle follow-ups like 'aur batao', 'short me', 'hindi me', 'uske bare me'.";
     const userMsg = contextText ? ("LIVE WEB INFO:\n" + contextText + "\n\nUSER QUESTION: " + prompt) : prompt;
+    const msgs = window.igrisConvMemory ? window.igrisConvMemory.buildMessages(sys, userMsg) : [{ role: "system", content: sys }, { role: "user", content: userMsg }];
     const res = await window.igrisGroqModelPool.chatWithAutoRetry(
       key,
-      (mdl) => ({ model: mdl, messages: [{ role: "system", content: sys }, { role: "user", content: userMsg }], temperature: 0.4, max_tokens: 260 }),
+      (mdl) => ({ model: mdl, messages: msgs, temperature: 0.4, max_tokens: 240 }),
       logBD
     );
     if (res.model) cachedModel = res.model;
+    if (res.text && window.igrisConvMemory) window.igrisConvMemory.recordTurn(rawUserText || prompt, res.text, "qa", "");
     return res.text || "";
   }
 
@@ -7322,7 +7527,38 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
         try { if (typeof window.speak === "function") window.speak(reply.slice(0, 400)); } catch (_) {}
         return reply;
       }
-      if (!raw || /(?:news|khabar|samachar|weather|mausam|temperature|forecast|मौसम|न्यूज़|न्यूज|खबर|समाचार)/.test(l) || /^(?:stop|ruk|ruko|bas|chup|band|स्टॉप|रुक|रुको|बस|चुप|बंद|chess|github|update check|build status|post issue|backup memory|restore memory|bug report|bugs?|debug|clear bugs|open |call |alarm |whatsapp |instagram |telegram |sms |send |youtube )/.test(l)) {
+      if (window.igrisConvMemory && window.igrisConvMemory.isResetChat(raw)) {
+        window.igrisConvMemory.reset();
+        const reply = "Theek hai boss, nayi baat shuru karte hain.";
+        try { if (typeof window.addMessage === "function") window.addMessage("assistant", reply, { agent: "auto" }); } catch (_) {}
+        try { if (typeof window.speak === "function") window.speak(reply); } catch (_) {}
+        return reply;
+      }
+      if (window.igrisConvMemory && typeof window.igrisConvMemory.resolveIntent === "function") {
+        const resolved = window.igrisConvMemory.resolveIntent(raw);
+        if (resolved && resolved.intent === "weather") {
+          const wr = await window.igrisConvMemory.fetchWeatherSmart(resolved.entity, resolved.timeHint);
+          window.igrisConvMemory.recordTurn(raw, wr.text, "weather", wr.city || resolved.entity);
+          logBD("WEATHER", (wr.city || resolved.entity) + " (" + (resolved.timeHint || "today") + ")", "info");
+          try { if (typeof window.addMessage === "function") window.addMessage("assistant", wr.text, { agent: "research" }); } catch (_) {}
+          try { if (window.IgrisDebug && typeof window.IgrisDebug.logReply === "function") window.IgrisDebug.logReply(wr.text, "conv-weather"); } catch (_) {}
+          try { if (typeof window.speak === "function") window.speak(wr.text); } catch (_) {}
+          return wr.text;
+        }
+        if (resolved && resolved.intent === "news" && window.igrisLiveBrainV104 && typeof window.igrisLiveBrainV104.fetchLiveNews === "function") {
+          const nRes = await window.igrisLiveBrainV104.fetchLiveNews(resolved.entity || "");
+          const reply = (nRes && nRes.titles && nRes.titles.length)
+            ? ((resolved.entity ? (resolved.entity + " ki taza khabrein:\n") : "Aaj ki top headlines:\n") + nRes.titles.map((t, i) => (i + 1) + ". " + t).join("\n"))
+            : "Abhi news headlines nahi mil payin — internet check karo boss.";
+          window.igrisConvMemory.recordTurn(raw, reply, "news", resolved.entity || "");
+          logBD("NEWS", (resolved.entity || "TOP_INDIA") + " (carryover)", "info");
+          try { if (typeof window.addMessage === "function") window.addMessage("assistant", reply, { agent: "research" }); } catch (_) {}
+          try { if (window.IgrisDebug && typeof window.IgrisDebug.logReply === "function") window.IgrisDebug.logReply(reply, "conv-news"); } catch (_) {}
+          try { if (typeof window.speak === "function") window.speak(nRes && nRes.titles && nRes.titles.length ? ((resolved.entity ? (resolved.entity + " news. ") : "Top news. ") + nRes.titles.slice(0, 3).join(". ")) : reply); } catch (_) {}
+          return reply;
+        }
+      }
+      if (!raw || /(?:news|khabar|samachar|weather|mausam|mosam|temperature|forecast|मौसम|न्यूज़|न्यूज|खबर|समाचार)/.test(l) || /^(?:stop|ruk|ruko|bas|chup|band|स्टॉप|रुक|रुको|बस|चुप|बंद|chess|github|update check|build status|post issue|backup memory|restore memory|bug report|bugs?|debug|clear bugs|open |call |alarm |whatsapp |instagram |telegram |sms |send |youtube )/.test(l)) {
         return await orig.apply(this, arguments);
       }
       const key = getCleanGroqKey();
@@ -7337,7 +7573,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
             webInfo = await window.igrisLiveBrainV104.fetchLiveWebSummary(topic);
           }
         } catch (_) {}
-        const ans = await askGroqAuto(raw, webInfo);
+        const ans = await askGroqAuto(raw, webInfo, raw);
         if (ans) {
           logBD("GROQ", "answered ok (" + cachedModel + (webInfo ? "+web" : "") + ")", "info");
           try { if (typeof window.addMessage === "function") window.addMessage("assistant", ans, { agent: "groq" }); } catch (_) {}
@@ -7346,6 +7582,7 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           return ans;
         }
         if (webInfo) {
+          if (window.igrisConvMemory) window.igrisConvMemory.recordTurn(raw, webInfo, "qa", "");
           logBD("GROQ", "groq failed — served live web fallback", "warn");
           try { if (typeof window.addMessage === "function") window.addMessage("assistant", webInfo, { agent: "web" }); } catch (_) {}
           try { if (window.IgrisDebug && typeof window.IgrisDebug.logReply === "function") window.IgrisDebug.logReply(webInfo, "web-fallback"); } catch (_) {}
