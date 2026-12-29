@@ -848,28 +848,53 @@ class WakeOrbActivity : Activity() {
             .trim()
     }
 
-    private fun httpGetText(urlStr: String, timeoutMs: Int = 5500): String {
-        val conn = (java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = timeoutMs
-            readTimeout = timeoutMs
-            setRequestProperty("User-Agent", "IGRIS-Android/LockOrb")
-        }
+    private val ORB_USER_AGENT = "IGRIS-Android/1.0 (https://github.com/lokkking1-beep/igris-android)"
+
+    private fun shortHost(urlStr: String): String =
+        try { java.net.URL(urlStr).host ?: urlStr.take(40) } catch (_: Exception) { urlStr.take(40) }
+
+    private fun httpGetDetailed(urlStr: String, timeoutMs: Int = 8000): Pair<String, String> {
+        var conn: java.net.HttpURLConnection? = null
         return try {
+            conn = (java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", ORB_USER_AGENT)
+                setRequestProperty("Accept", "application/json, text/xml, text/plain, */*")
+            }
             val code = conn.responseCode
-            if (code in 200..299) conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            if (code in 200..299) {
+                body to ""
+            } else {
+                "" to "${shortHost(urlStr)} HTTP $code"
+            }
+        } catch (e: Exception) {
+            "" to "${shortHost(urlStr)} ${e.javaClass.simpleName}: ${e.message ?: "err"}"
         } finally {
-            try { conn.disconnect() } catch (_: Exception) {}
+            try { conn?.disconnect() } catch (_: Exception) {}
         }
     }
 
-    private fun fetchLiveWebSummary(topicRaw: String): String {
+    private fun httpGetText(urlStr: String, timeoutMs: Int = 8000): String {
+        val (body, err) = httpGetDetailed(urlStr, timeoutMs)
+        if (err.isNotBlank()) {
+            try { logVoiceToBug("ORB_HTTP_ERR", err.take(120)) } catch (_: Exception) {}
+        }
+        return body
+    }
+
+    private fun fetchLiveWebSummary(topicRaw: String, errCollector: MutableList<String>? = null): String {
         val topic = extractCleanTopic(topicRaw).ifBlank { topicRaw.trim() }.take(80)
         if (topic.isBlank()) return ""
         val enc = java.net.URLEncoder.encode(topic, "UTF-8")
         // 1) DuckDuckGo Instant Answer
         try {
-            val body = httpGetText("https://api.duckduckgo.com/?q=$enc&format=json&no_html=1&skip_disambig=1", 4500)
+            val (body, err) = httpGetDetailed("https://api.duckduckgo.com/?q=$enc&format=json&no_html=1&skip_disambig=1", 7000)
+            if (err.isNotBlank()) errCollector?.add(err)
             if (body.isNotBlank()) {
                 val o = org.json.JSONObject(body)
                 val abs = o.optString("AbstractText", "").trim()
@@ -877,31 +902,36 @@ class WakeOrbActivity : Activity() {
                 val ans = o.optString("Answer", "").trim()
                 if (ans.length > 10) return ans.take(300)
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) { errCollector?.add("duckduckgo ${e.message ?: "err"}") }
         // 2) Wikipedia REST Summary (English)
         try {
             val slug = java.net.URLEncoder.encode(topic.replace(" ", "_"), "UTF-8")
-            val body = httpGetText("https://en.wikipedia.org/api/rest_v1/page/summary/$slug", 4500)
+            val (body, err) = httpGetDetailed("https://en.wikipedia.org/api/rest_v1/page/summary/$slug", 7000)
+            if (err.isNotBlank() && !err.contains("HTTP 404")) errCollector?.add(err)
             if (body.isNotBlank()) {
                 val ext = org.json.JSONObject(body).optString("extract", "").trim()
                 if (ext.length > 25) return ext.take(360)
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) { errCollector?.add("wiki-rest ${e.message ?: "err"}") }
         // 3) Wikipedia Search fallback
         try {
-            val sBody = httpGetText("https://en.wikipedia.org/w/api.php?action=opensearch&search=$enc&limit=1&format=json", 4500)
+            val (sBody, sErr) = httpGetDetailed("https://en.wikipedia.org/w/api.php?action=opensearch&search=$enc&limit=1&format=json", 7000)
+            if (sErr.isNotBlank()) errCollector?.add(sErr)
             if (sBody.isNotBlank()) {
                 val arr = org.json.JSONArray(sBody)
                 val titles = arr.optJSONArray(1)
                 val best = titles?.optString(0, "")?.trim().orEmpty()
                 if (best.isNotBlank()) {
                     val slug = java.net.URLEncoder.encode(best.replace(" ", "_"), "UTF-8")
-                    val sumBody = httpGetText("https://en.wikipedia.org/api/rest_v1/page/summary/$slug", 4500)
-                    val ext = org.json.JSONObject(sumBody).optString("extract", "").trim()
-                    if (ext.length > 25) return ext.take(360)
+                    val (sumBody, sumErr) = httpGetDetailed("https://en.wikipedia.org/api/rest_v1/page/summary/$slug", 7000)
+                    if (sumErr.isNotBlank()) errCollector?.add(sumErr)
+                    if (sumBody.isNotBlank()) {
+                        val ext = org.json.JSONObject(sumBody).optString("extract", "").trim()
+                        if (ext.length > 25) return ext.take(360)
+                    }
                 }
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) { errCollector?.add("wiki-search ${e.message ?: "err"}") }
         return ""
     }
 
@@ -992,13 +1022,14 @@ class WakeOrbActivity : Activity() {
             Regex("\\b(aaj\\s+raat|aaj\\s+rat|tonight|shaam)\\b").containsMatchIn(lc) -> "tonight"
             else -> "today"
         }
-        val prepMatch = Regex("\\b(?:in|at|for|me|mein|of)\\s+([a-z][a-z\\s]{1,22})", RegexOption.IGNORE_CASE).find(lc)
-        val preKaMatch = Regex("^([a-z][a-z\\s]{1,22}?)\\s+(?:ka|ki|ke)\\s+(?:weather|mausam|mosam|temp|temperature|forecast|haal|hal)", RegexOption.IGNORE_CASE).find(lc)
+        val strippedMeta = lc.replace(Regex("\\b(?:ke|ki|ka)?\\s*ba+re\\s*(?:me|mein)\\b"), " ")
+        val prepMatch = Regex("\\b(?:in|at|for|me|mein|of)\\s+([a-z][a-z\\s]{1,22})", RegexOption.IGNORE_CASE).find(strippedMeta)
+        val preKaMatch = Regex("^([a-z][a-z\\s]{1,22}?)\\s+(?:ka|ki|ke)\\s+(?:weather|mausam|mosam|temp|temperature|forecast|haal|hal)", RegexOption.IGNORE_CASE).find(strippedMeta)
         val rawCandidate = preKaMatch?.groupValues?.get(1)
             ?: prepMatch?.groupValues?.get(1)
-            ?: lc
+            ?: strippedMeta
         val cleaned = rawCandidate
-            .replace(Regex("\\b(weather|mausam|mosam|temperature|temp|forecast|barish|rain|garmi|thandi|humidity|today|tomorrow|tonight|aaj|kal|raat|rat|shaam|kaisa|kaisi|kitna|hai|hoga|kya|batao|btao|dikhao|ka|ki|ke|in|at|me|mein|for|of|aur|and|ab|please|pls|bhai|boss|igris|arise)\\b"), " ")
+            .replace(Regex("\\b(weather|mausam|mosam|temperature|temp|forecast|barish|rain|garmi|thandi|humidity|today|tomorrow|tonight|aaj|kal|raat|rat|shaam|kaisa|kaisi|kitna|hai|hoga|kya|batao|btao|dikhao|ka|ki|ke|in|at|me|mein|for|of|aur|and|ab|bare|baare|please|pls|bhai|boss|igris|arise)\\b"), " ")
             .replace(Regex("(मौसम|हवामान|आज|कल|बारिश|तापमान|कैसा|है|बताओ)"), " ")
             .replace(Regex("[^a-z\\s]"), " ")
             .replace(Regex("\\s+"), " ")
@@ -1048,7 +1079,8 @@ class WakeOrbActivity : Activity() {
             "short", "hindi", "english", "detail", "details", "aur", "more", "same", "next", "pichla", "last",
             "dobara", "phir", "again", "ok", "okay", "haan", "nahi", "ha", "na", "thanks", "thank", "shukriya",
             "good", "nice", "cool", "badhiya", "sahi", "mast", "theek", "thik", "yes", "no", "hello", "hi", "hey",
-            "bhai", "boss", "igris", "arise", "batao", "btao", "dikhao", "bolo", "ka", "ki", "ke", "me", "mein", "bhi", "wala"
+            "bhai", "boss", "igris", "arise", "batao", "btao", "dikhao", "bolo", "ka", "ki", "ke", "me", "mein", "bhi", "wala",
+            "kya", "kaisa", "kaisi", "kitna", "haan", "acha", "achha", "accha", "hmm", "hm", "please", "pls", "zara"
         )
 
         if (lastIntent == "weather") {
@@ -1059,8 +1091,10 @@ class WakeOrbActivity : Activity() {
             val mA = Regex("^(?:aur|and|ab|then|phir)\\s+([a-z][a-z\\s]{1,22}?)(?:\\s+(?:ka|ki|ke|me|mein|batao|btao|dikhao|bolo|wala|bhi))?[?!.]*$").find(lc)
             val mB = Regex("^([a-z][a-z\\s]{1,22}?)\\s+(?:ka|ki|ke|me|mein)(?:\\s+(?:batao|btao|dikhao|kaisa|haal|hal|bhi|wala))?[?!.]*$").find(lc)
             val mC = Regex("^([a-z][a-z\\s]{1,20}?)\\s*(?:batao|btao|dikhao|\\?)$").find(lc)
-            val cand = (mA?.groupValues?.get(1) ?: mB?.groupValues?.get(1) ?: mC?.groupValues?.get(1) ?: "")
-                .replace(Regex("\\b(aur|and|ab|phir|bhai|boss|igris|arise|please|pls|ka|ki|ke|me|mein|bhi|batao|btao|dikhao|bolo|wala|kaisa|hai)\\b"), " ")
+            // Also allow bare 1-2 word city names (e.g. "nashik", "navi mumbai") when previous turn was weather
+            val mBare = Regex("^([a-z][a-z\\s]{1,22})[?!.]*$").find(lc)
+            val cand = (mA?.groupValues?.get(1) ?: mB?.groupValues?.get(1) ?: mC?.groupValues?.get(1) ?: mBare?.groupValues?.get(1) ?: "")
+                .replace(Regex("\\b(aur|and|ab|phir|bhai|boss|igris|arise|please|pls|ka|ki|ke|me|mein|bhi|batao|btao|dikhao|bolo|wala|kaisa|hai|zara)\\b"), " ")
                 .replace(Regex("\\s+"), " ").trim()
             if (cand.length >= 2 && cand.split(" ").size <= 2 && cand.split(" ").none { it in metaReject }) {
                 return ConvIntent("weather", cand, "today")
@@ -1085,59 +1119,120 @@ class WakeOrbActivity : Activity() {
         return null
     }
 
-    private fun fetchWeatherReply(rawCmd: String, explicitCity: String = "", timeHint: String = "today"): Pair<String, String> {
+    private data class WeatherResult(val ok: Boolean, val text: String, val city: String, val error: String = "")
+
+    private fun fetchWeatherDetailed(rawCmd: String, explicitCity: String = "", timeHint: String = "today"): WeatherResult {
         val candidateCity = explicitCity.ifBlank { extractWeatherCityAndTime(rawCmd).first }
+            .replace(Regex("[^A-Za-z\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
         var lat = 18.5204
         var lon = 73.8567
-        var label = "Pune"
+        var label = candidateCity.ifBlank { "Pune" }
+        var geoErr = ""
+
         if (candidateCity.length >= 2) {
+            val enc = java.net.URLEncoder.encode(candidateCity, "UTF-8")
+            val geoUrl = "https://geocoding-api.open-meteo.com/v1/search?name=$enc&count=1&language=en&format=json"
+            var gBody = ""
+            for (attempt in 1..2) {
+                val (b, e) = httpGetDetailed(geoUrl, 8000)
+                if (b.isNotBlank()) {
+                    gBody = b
+                    geoErr = ""
+                    break
+                }
+                geoErr = e
+                if (attempt == 1) {
+                    try { Thread.sleep(250L) } catch (_: Exception) {}
+                }
+            }
+            if (gBody.isBlank()) {
+                try { logVoiceToBug("ORB_WEATHER_ERR", "geo($candidateCity): $geoErr") } catch (_: Exception) {}
+                return WeatherResult(false, "", candidateCity, "geo:$geoErr")
+            }
             try {
-                val enc = java.net.URLEncoder.encode(candidateCity, "UTF-8")
-                val g = httpGetText("https://geocoding-api.open-meteo.com/v1/search?name=$enc&count=1&language=en&format=json", 4500)
-                val res = org.json.JSONObject(g).optJSONArray("results")?.optJSONObject(0)
+                val res = org.json.JSONObject(gBody).optJSONArray("results")?.optJSONObject(0)
                 if (res != null) {
                     lat = res.optDouble("latitude", lat)
                     lon = res.optDouble("longitude", lon)
                     label = res.optString("name", candidateCity)
                 } else {
-                    return ("$candidateCity ka weather location nahi mila boss.") to candidateCity
+                    try { logVoiceToBug("ORB_WEATHER_ERR", "geo-empty($candidateCity)") } catch (_: Exception) {}
+                    return WeatherResult(false, "", candidateCity, "geo:not_found")
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                val msg = "geo-parse(${candidateCity}): ${e.message ?: "err"}"
+                try { logVoiceToBug("ORB_WEATHER_ERR", msg) } catch (_: Exception) {}
+                return WeatherResult(false, "", candidateCity, msg)
+            }
+        }
+
+        val wUrl = if (timeHint == "tomorrow") {
+            "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=2&timezone=Asia%2FKolkata"
+        } else {
+            "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,relative_humidity_2m,wind_speed_10m&timezone=Asia%2FKolkata"
+        }
+        val (wBody, wErr) = httpGetDetailed(wUrl, 8000)
+        if (wBody.isBlank()) {
+            try { logVoiceToBug("ORB_WEATHER_ERR", "forecast($label): $wErr") } catch (_: Exception) {}
+            return WeatherResult(false, "", label, "forecast:$wErr")
         }
         return try {
             if (timeHint == "tomorrow") {
-                val w = httpGetText("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=2&timezone=Asia%2FKolkata", 5000)
-                val d = org.json.JSONObject(w).optJSONObject("daily") ?: return ("Abhi kal ka weather data nahi mil paya.") to label
+                val d = org.json.JSONObject(wBody).optJSONObject("daily")
+                    ?: return WeatherResult(false, "", label, "forecast:missing_daily")
                 val maxArr = d.optJSONArray("temperature_2m_max")
                 val minArr = d.optJSONArray("temperature_2m_min")
                 val rainArr = d.optJSONArray("precipitation_probability_max")
                 val tMax = Math.round(maxArr?.optDouble(1, 0.0) ?: 0.0)
                 val tMin = Math.round(minArr?.optDouble(1, 0.0) ?: 0.0)
                 val rain = rainArr?.optInt(1, 0) ?: 0
-                "$label me kal temp $tMin°C se $tMax°C rahega, barish chance $rain%." to label
+                WeatherResult(true, "$label me kal temp $tMin°C se $tMax°C rahega, barish chance $rain%.", label)
             } else {
-                val w = httpGetText("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,relative_humidity_2m,wind_speed_10m&timezone=Asia%2FKolkata", 5000)
-                val cur = org.json.JSONObject(w).optJSONObject("current") ?: return ("Abhi weather data nahi mil paya.") to label
+                val cur = org.json.JSONObject(wBody).optJSONObject("current")
+                    ?: return WeatherResult(false, "", label, "forecast:missing_current")
                 val temp = Math.round(cur.optDouble("temperature_2m", 0.0))
                 val hum = cur.optInt("relative_humidity_2m", 0)
                 val wind = Math.round(cur.optDouble("wind_speed_10m", 0.0))
                 val whenWord = if (timeHint == "tonight") "aaj raat" else "abhi"
-                "$label me $whenWord $temp°C hai, humidity $hum%, hawa $wind km/h chal rahi hai." to label
+                WeatherResult(true, "$label me $whenWord $temp°C hai, humidity $hum%, hawa $wind km/h chal rahi hai.", label)
             }
-        } catch (_: Exception) {
-            "Weather fetch nahi ho paya — internet check karo boss." to label
+        } catch (e: Exception) {
+            val msg = "forecast-parse($label): ${e.message ?: "err"}"
+            try { logVoiceToBug("ORB_WEATHER_ERR", msg) } catch (_: Exception) {}
+            WeatherResult(false, "", label, msg)
+        }
+    }
+
+    private fun fetchWeatherReply(rawCmd: String, explicitCity: String = "", timeHint: String = "today"): Pair<String, String> {
+        val wr = fetchWeatherDetailed(rawCmd, explicitCity, timeHint)
+        return if (wr.ok) {
+            wr.text to wr.city
+        } else {
+            val reason = wr.error.ifBlank { "unknown" }
+            val friendly = if (reason == "geo:not_found") {
+                "${wr.city} ka weather location nahi mila boss."
+            } else {
+                "${wr.city} weather fail hua ($reason)."
+            }
+            friendly to wr.city
         }
     }
 
     private fun fetchNewsReply(topic: String = ""): String {
+        val rssUrl = if (topic.isNotBlank()) {
+            val enc = java.net.URLEncoder.encode(topic, "UTF-8")
+            "https://news.google.com/rss/search?q=$enc&hl=en-IN&gl=IN&ceid=IN:en"
+        } else {
+            "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en"
+        }
+        val (xml, err) = httpGetDetailed(rssUrl, 8000)
+        if (xml.isBlank()) {
+            try { logVoiceToBug("ORB_NEWS_ERR", err.ifBlank { "empty" }) } catch (_: Exception) {}
+            return "News fetch fail hua (${err.ifBlank { "empty" }})."
+        }
         return try {
-            val rssUrl = if (topic.isNotBlank()) {
-                val enc = java.net.URLEncoder.encode(topic, "UTF-8")
-                "https://news.google.com/rss/search?q=$enc&hl=en-IN&gl=IN&ceid=IN:en"
-            } else {
-                "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en"
-            }
-            val xml = httpGetText(rssUrl, 5500)
             val titles = Regex("<item>[\\s\\S]*?<title>(?:<!\\[CDATA\\[)?([^<]+?)(?:\\]\\]>)?</title>")
                 .findAll(xml)
                 .map { it.groupValues[1].replace("&amp;", "&").replace("&#39;", "'").replace("&quot;", "\"").trim() }
@@ -1147,8 +1242,9 @@ class WakeOrbActivity : Activity() {
             val head = if (topic.isNotBlank()) "$topic news: " else "Top news: "
             if (titles.isEmpty()) "Abhi ${if (topic.isNotBlank()) "$topic " else ""}news headlines nahi mil payin."
             else head + titles.mapIndexed { i, t -> "${i + 1}. $t" }.joinToString(" | ")
-        } catch (_: Exception) {
-            "News fetch nahi ho payi — internet check karo boss."
+        } catch (e: Exception) {
+            try { logVoiceToBug("ORB_NEWS_ERR", "parse: ${e.message ?: "err"}") } catch (_: Exception) {}
+            "News parse error (${e.message ?: "err"})."
         }
     }
 
@@ -1156,13 +1252,20 @@ class WakeOrbActivity : Activity() {
         setOrbState(GoldenOrbView.OrbState.THINKING)
         runOnUiThread { statusTv.text = "Dhoondh raha hoon..." }
         Thread {
+            val diagErrors = mutableListOf<String>()
             val resolved = resolveConvIntent(cmd)
+            var effectiveQuery = cmd
             if (resolved?.intent == "weather") {
-                val (reply, cityLabel) = fetchWeatherReply(cmd, resolved.entity, resolved.timeHint)
-                recordConvTurn(cmd, reply, intent = "weather", entity = cityLabel)
-                try { logVoiceToBug("ORB_WEATHER", "$cityLabel -> ${reply.take(80)}") } catch (_: Exception) {}
-                replyAndFollowUp(reply)
-                return@Thread
+                val wr = fetchWeatherDetailed(cmd, resolved.entity, resolved.timeHint)
+                if (wr.ok) {
+                    recordConvTurn(cmd, wr.text, intent = "weather", entity = wr.city)
+                    try { logVoiceToBug("ORB_WEATHER", "${wr.city} -> ${wr.text.take(80)}") } catch (_: Exception) {}
+                    replyAndFollowUp(wr.text)
+                    return@Thread
+                }
+                // Record exact Open-Meteo error and fall back gracefully: Wikipedia -> Groq
+                diagErrors.add(wr.error)
+                effectiveQuery = "${resolved.entity} weather"
             }
             if (resolved?.intent == "news") {
                 val reply = fetchNewsReply(resolved.entity)
@@ -1171,19 +1274,31 @@ class WakeOrbActivity : Activity() {
                 replyAndFollowUp(reply)
                 return@Thread
             }
-            val webInfo = try { fetchLiveWebSummary(cmd) } catch (_: Exception) { "" }
+            val webErrs = mutableListOf<String>()
+            val webInfo = try {
+                fetchLiveWebSummary(if (resolved?.intent == "weather") resolved.entity else effectiveQuery, webErrs)
+            } catch (_: Exception) { "" }
+            if (webErrs.isNotEmpty()) {
+                val joined = webErrs.joinToString("; ").take(140)
+                diagErrors.add(joined)
+                try { logVoiceToBug("ORB_WEB_ERR", joined) } catch (_: Exception) {}
+            }
             val groqKey = readOrbGroqKey()
             var ans = ""
+            var groqErr = ""
             if (groqKey.startsWith("gsk_") && groqKey.length >= 25) {
                 try {
                     val sys = "You are IGRIS, a natural, warm Hinglish voice assistant. Keep replies short (1-2 crisp human-style sentences, <= 260 chars). Continue the ongoing conversation naturally from prior turns instead of repeating boilerplate or writing essays. Never reveal secrets." +
                         if (webInfo.isNotBlank()) "\nLive web context: $webInfo" else ""
-                    val messages = buildGroqMessages(sys, cmd)
+                    val messages = buildGroqMessages(sys, effectiveQuery)
                     val queue = discoverGroqModels(groqKey, false).toMutableList()
                     var refreshed = false
                     if (queue.isEmpty()) {
                         refreshed = true
                         queue.addAll(discoverGroqModels(groqKey, true))
+                    }
+                    if (queue.isEmpty()) {
+                        groqErr = "groq:no_active_models"
                     }
                     val tried = mutableSetOf<String>()
                     while (tried.size < 3 && queue.isNotEmpty() && ans.isBlank()) {
@@ -1198,8 +1313,9 @@ class WakeOrbActivity : Activity() {
                         val conn = (java.net.URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as java.net.HttpURLConnection).apply {
                             requestMethod = "POST"
                             doOutput = true
-                            connectTimeout = 6000
-                            readTimeout = 9000
+                            connectTimeout = 8000
+                            readTimeout = 12000
+                            setRequestProperty("User-Agent", ORB_USER_AGENT)
                             setRequestProperty("Authorization", "Bearer $groqKey")
                             setRequestProperty("Content-Type", "application/json")
                         }
@@ -1212,9 +1328,12 @@ class WakeOrbActivity : Activity() {
                             ans = org.json.JSONObject(body)
                                 .getJSONArray("choices").getJSONObject(0)
                                 .getJSONObject("message").getString("content").trim()
+                            groqErr = ""
                             saveCachedGroqModels(groqKey, mdl, listOf(mdl) + queue)
                             break
                         }
+                        groqErr = "groq($mdl) HTTP $code"
+                        try { logVoiceToBug("ORB_LOCK_AI_ERR", "$groqErr: ${body.take(80)}") } catch (_: Exception) {}
                         if (code == 401 || code == 403) break
                         if ((code == 404 || body.contains("model_not_found", true) || body.contains("model_decommissioned", true)) && !refreshed) {
                             refreshed = true
@@ -1223,16 +1342,28 @@ class WakeOrbActivity : Activity() {
                         }
                     }
                 } catch (e: Exception) {
-                    try { logVoiceToBug("ORB_LOCK_AI_ERR", e.message ?: "err") } catch (_: Exception) {}
+                    groqErr = "groq ${e.javaClass.simpleName}: ${e.message ?: "err"}"
+                    try { logVoiceToBug("ORB_LOCK_AI_ERR", groqErr.take(120)) } catch (_: Exception) {}
                 }
+            } else {
+                groqErr = "groq:key_missing"
             }
+            if (groqErr.isNotBlank()) diagErrors.add(groqErr)
+
             val finalReply = when {
                 ans.isNotBlank() -> ans.take(380)
                 webInfo.isNotBlank() -> webInfo.take(360)
-                else -> "Boss, abhi internet ya AI se jawab nahi mil paya. Ek baar phir puchho ya phone unlock karo."
+                else -> {
+                    val summary = diagErrors.filter { it.isNotBlank() }.take(2).joinToString(" | ").take(90)
+                    try { logVoiceToBug("ORB_LOCK_FAIL", "q=\"${cmd.take(40)}\" -> ${diagErrors.joinToString(" | ").take(180)}") } catch (_: Exception) {}
+                    if (summary.isNotBlank()) "Boss, jawab nahi mil paya ($summary)."
+                    else "Boss, abhi jawab nahi mil paya. Ek baar phir puchho."
+                }
             }
             if (ans.isNotBlank() || webInfo.isNotBlank()) {
-                recordConvTurn(cmd, finalReply, intent = "qa", entity = "")
+                val saveIntent = if (resolved?.intent == "weather") "weather" else "qa"
+                val saveEntity = if (resolved?.intent == "weather") resolved.entity else ""
+                recordConvTurn(cmd, finalReply, intent = saveIntent, entity = saveEntity)
             }
             try { logVoiceToBug("ORB_LOCK_QA", finalReply.take(100)) } catch (_: Exception) {}
             replyAndFollowUp(finalReply)
@@ -1533,16 +1664,29 @@ class WakeOrbActivity : Activity() {
     }
 
     private fun initOrbTts() {
+        val listener = android.speech.tts.TextToSpeech.OnInitListener { st ->
+            if (st == android.speech.tts.TextToSpeech.SUCCESS) {
+                try {
+                    orbTts?.let { engine ->
+                        val picked = IgrisTtsHelper.applyDeepMaleProfile(
+                            engine,
+                            Locale("en", "IN"),
+                            IgrisTtsHelper.DEEP_MALE_PITCH,
+                            IgrisTtsHelper.NATURAL_RATE
+                        )
+                        try {
+                            logVoiceToBug("ORB_TTS_VOICE", "Android voice=${picked?.name ?: "default"} pitch=${IgrisTtsHelper.DEEP_MALE_PITCH}")
+                        } catch (_: Exception) {}
+                    }
+                    orbTtsReady = true
+                } catch (_: Exception) {}
+            }
+        }
         try {
-            orbTts = android.speech.tts.TextToSpeech(applicationContext) { st ->
-                if (st == android.speech.tts.TextToSpeech.SUCCESS) {
-                    try {
-                        orbTts?.language = Locale("en", "IN")
-                        orbTts?.setSpeechRate(0.98f)
-                        orbTts?.setPitch(0.85f)
-                        orbTtsReady = true
-                    } catch (_: Exception) {}
-                }
+            orbTts = try {
+                android.speech.tts.TextToSpeech(applicationContext, listener, "com.google.android.tts")
+            } catch (_: Exception) {
+                android.speech.tts.TextToSpeech(applicationContext, listener)
             }
         } catch (_: Exception) {}
     }
@@ -1582,6 +1726,17 @@ class WakeOrbActivity : Activity() {
         if (token != activeSpeechToken) return
         try {
             if (orbTtsReady && orbTts != null) {
+                orbTts?.let { engine ->
+                    val cur = try { engine.voice } catch (_: Exception) { null }
+                    if (cur == null || IgrisTtsHelper.isFemaleVoice(cur.name, cur.features ?: emptySet())) {
+                        IgrisTtsHelper.applyDeepMaleProfile(
+                            engine,
+                            Locale("en", "IN"),
+                            IgrisTtsHelper.DEEP_MALE_PITCH,
+                            IgrisTtsHelper.NATURAL_RATE
+                        )
+                    }
+                }
                 val fired = java.util.concurrent.atomic.AtomicBoolean(false)
                 val uttId = "orb_${token}_${System.currentTimeMillis()}"
                 orbTts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {

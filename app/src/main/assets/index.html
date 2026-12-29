@@ -2935,11 +2935,12 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
       function extractWeatherCityAndTime(rawCmd, fallbackCity) {
         const lc = String(rawCmd || "").toLowerCase().trim();
         const timeHint = /\b(kal|tomorrow)\b/.test(lc) ? "tomorrow" : (/\b(aaj\s+raat|aaj\s+rat|tonight|shaam)\b/.test(lc) ? "tonight" : "today");
-        const preKa = lc.match(/^([a-z][a-z\s]{1,22}?)\s+(?:ka|ki|ke)\s+(?:weather|mausam|mosam|temp|temperature|forecast|haal|hal)/i);
-        const prep = lc.match(/\b(?:in|at|for|me|mein|of)\s+([a-z][a-z\s]{1,22})/i);
-        const src = (preKa && preKa[1]) || (prep && prep[1]) || lc;
+        const strippedMeta = lc.replace(/\b(?:ke|ki|ka)?\s*ba+re\s*(?:me|mein)\b/g, " ");
+        const preKa = strippedMeta.match(/^([a-z][a-z\s]{1,22}?)\s+(?:ka|ki|ke)\s+(?:weather|mausam|mosam|temp|temperature|forecast|haal|hal)/i);
+        const prep = strippedMeta.match(/\b(?:in|at|for|me|mein|of)\s+([a-z][a-z\s]{1,22})/i);
+        const src = (preKa && preKa[1]) || (prep && prep[1]) || strippedMeta;
         const cleaned = src
-          .replace(/\b(weather|mausam|mosam|temperature|temp|forecast|barish|rain|garmi|thandi|humidity|today|tomorrow|tonight|aaj|kal|raat|rat|shaam|kaisa|kaisi|kitna|hai|hoga|kya|batao|btao|dikhao|ka|ki|ke|in|at|me|mein|for|of|aur|and|ab|please|pls|bhai|boss|igris|arise)\b/g, " ")
+          .replace(/\b(weather|mausam|mosam|temperature|temp|forecast|barish|rain|garmi|thandi|humidity|today|tomorrow|tonight|aaj|kal|raat|rat|shaam|kaisa|kaisi|kitna|hai|hoga|kya|batao|btao|dikhao|ka|ki|ke|in|at|me|mein|for|of|aur|and|ab|bare|baare|please|pls|bhai|boss|igris|arise)\b/g, " ")
           .replace(/(मौसम|हवामान|आज|कल|बारिश|तापमान|कैसा|है|बताओ)/g, " ")
           .replace(/[^a-z\s]/g, " ")
           .replace(/\s+/g, " ")
@@ -2985,8 +2986,9 @@ function stop(){clearInterval(iv);iv=null}function rst(){stop();s=1500;r()}<\/sc
           const mA = lc.match(/^(?:aur|and|ab|then|phir)\s+([a-z][a-z\s]{1,22}?)(?:\s+(?:ka|ki|ke|me|mein|batao|btao|dikhao|bolo|wala|bhi))?[?!.]*$/i);
           const mB = lc.match(/^([a-z][a-z\s]{1,22}?)\s+(?:ka|ki|ke|me|mein)(?:\s+(?:batao|btao|dikhao|kaisa|haal|hal|bhi|wala))?[?!.]*$/i);
           const mC = lc.match(/^([a-z][a-z\s]{1,20}?)\s*(?:batao|btao|dikhao|\?)$/i);
-          const cand = String((mA && mA[1]) || (mB && mB[1]) || (mC && mC[1]) || "")
-            .replace(/\b(aur|and|ab|phir|bhai|boss|igris|arise|please|pls|ka|ki|ke|me|mein|bhi|batao|btao|dikhao|bolo|wala|kaisa|hai)\b/g, " ")
+          const mBare = lc.match(/^([a-z][a-z\s]{1,22})[?!.]*$/i);
+          const cand = String((mA && mA[1]) || (mB && mB[1]) || (mC && mC[1]) || (mBare && mBare[1]) || "")
+            .replace(/\b(aur|and|ab|phir|bhai|boss|igris|arise|please|pls|ka|ki|ke|me|mein|bhi|batao|btao|dikhao|bolo|wala|kaisa|hai|zara)\b/g, " ")
             .replace(/\s+/g, " ").trim();
           const parts = cand ? cand.split(" ") : [];
           if (cand.length >= 2 && parts.length <= 2 && parts.every((w) => !META_REJECT.has(w))) {

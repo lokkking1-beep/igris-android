@@ -135,68 +135,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     }
 
-    private fun isKnownFemaleVoice(name: String): Boolean {
-        val n = name.lowercase(Locale.ROOT)
-        return n.contains("#female") ||
-            n.contains("female") ||
-            n.contains("hi-in-x-hia") ||
-            n.contains("hi-in-x-cfn") ||
-            n.contains("en-in-x-ahp") ||
-            n.contains("en-in-x-cxx") ||
-            n.contains("en-in-x-ena") ||
-            n.contains("en-in-x-enc") ||
-            n.contains("en-gb-x-gba") ||
-            n.contains("en-gb-x-gbc") ||
-            n.contains("en-us-x-sfg") && n.contains("female")
-    }
+    private fun isKnownFemaleVoice(name: String): Boolean =
+        IgrisTtsHelper.isFemaleVoice(name)
 
-    private fun isKnownMaleVoice(name: String): Boolean {
-        val n = name.lowercase(Locale.ROOT)
-        return n.contains("#male") ||
-            n.contains("hi-in-x-hie") ||
-            n.contains("hi-in-x-hid") ||
-            n.contains("hi-in-x-hif") ||
-            n.contains("en-in-x-ene") ||
-            n.contains("en-in-x-end") ||
-            n.contains("en-in-x-eng") ||
-            n.contains("en-gb-x-gbb") ||
-            n.contains("en-gb-x-gbd") ||
-            n.contains("en-us-x-tpd") ||
-            n.contains("en-us-x-iom") ||
-            n.contains("en-us-x-iol")
-    }
+    private fun isKnownMaleVoice(name: String): Boolean =
+        IgrisTtsHelper.isMaleVoice(name)
 
-    private fun findBestStableVoice(engine: TextToSpeech, target: Locale): android.speech.tts.Voice? {
-        return try {
-            val all = engine.voices ?: return null
-            val langTag = target.language.lowercase(Locale.ROOT)
-            val countryTag = target.country.lowercase(Locale.ROOT)
-            val candidates = all.filter { v ->
-                v.locale.language.lowercase(Locale.ROOT) == langTag &&
-                !v.features.contains("notInstalled")
-            }
-            if (candidates.isEmpty()) return null
-            candidates.sortedByDescending { v ->
-                var score = v.quality
-                val n = v.name.lowercase(Locale.ROOT)
-                // STRICT MALE PRIORITY — remove female voices!
-                if (isKnownMaleVoice(n)) score += 2000
-                if (isKnownFemaleVoice(n)) score -= 3000
-                if (v.locale.country.lowercase(Locale.ROOT) == countryTag) score += 200
-                if (n.contains("neural") || n.contains("wavenet") || n.contains("natural")) score += 280
-                if (!v.isNetworkConnectionRequired) score += 220
-                if (n.contains("legacy")) score -= 250
-                score
-            }.firstOrNull()
-        } catch (_: Exception) {
-            null
-        }
-    }
+    private fun findBestStableVoice(engine: TextToSpeech, target: Locale): android.speech.tts.Voice? =
+        IgrisTtsHelper.selectBestMaleVoice(engine, target)
 
     private fun pickBestHumanVoice(engine: TextToSpeech, target: Locale) {
         val isHi = target.language.lowercase(Locale.ROOT) == "hi"
         val cached = if (isHi) lockedHiVoice else lockedEnVoice
-        if (cached != null) {
+        if (cached != null && !IgrisTtsHelper.isFemaleVoice(cached.name)) {
             try { engine.voice = cached; return } catch (_: Exception) {}
         }
         val best = findBestStableVoice(engine, target)
@@ -219,10 +170,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             )
             lockedEnVoice = findBestStableVoice(tts!!, Locale("en", "IN"))
             lockedHiVoice = findBestStableVoice(tts!!, Locale("hi", "IN"))
-            if (lockedHiVoice != null) tts?.voice = lockedHiVoice
-            else if (lockedEnVoice != null) tts?.voice = lockedEnVoice
-            tts?.setPitch(0.88f)
-            tts?.setSpeechRate(0.96f)
+            val picked = lockedHiVoice ?: lockedEnVoice
+            if (picked != null) tts?.voice = picked
+            tts?.setPitch(IgrisTtsHelper.DEEP_MALE_PITCH)
+            tts?.setSpeechRate(IgrisTtsHelper.NATURAL_RATE)
         }
     }
 

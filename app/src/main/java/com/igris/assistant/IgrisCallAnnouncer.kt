@@ -63,8 +63,8 @@ object IgrisCallAnnouncer {
     private const val TRUECALLER_FRESH_MS = 15_000L
     private const val EMERGENCY_WINDOW_MS = 3L * 60L * 1000L
     private const val MAX_ANNOUNCEMENTS = 2
-    private const val NATURAL_PITCH = 0.85f
-    private const val NATURAL_RATE = 0.98f
+    private const val NATURAL_PITCH = IgrisTtsHelper.DEEP_MALE_PITCH
+    private const val NATURAL_RATE = IgrisTtsHelper.NATURAL_RATE
 
     enum class CallVoiceAction { NONE, PICK, IGNORE, MUTE_ONLY, BUSY_SMS }
 
@@ -928,7 +928,7 @@ object IgrisCallAnnouncer {
                     pendingSpeech = text
                     pendingUtteranceId = uid
                     pendingIsTest = isTest
-                    tts = TextToSpeech(appCtx) { status ->
+                    val ttsInit = TextToSpeech.OnInitListener { status ->
                         if (status == TextToSpeech.SUCCESS) {
                             configureAlarmTts(appCtx)
                             ttsReady = true
@@ -946,6 +946,11 @@ object IgrisCallAnnouncer {
                                 }
                             }
                         }
+                    }
+                    tts = try {
+                        TextToSpeech(appCtx, ttsInit, "com.google.android.tts")
+                    } catch (_: Exception) {
+                        TextToSpeech(appCtx, ttsInit)
                     }
                     return@post
                 }
@@ -968,9 +973,9 @@ object IgrisCallAnnouncer {
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build()
             tts?.setAudioAttributes(attrs)
-            tts?.language = Locale("en", "IN")
-            tts?.setPitch(NATURAL_PITCH)
-            tts?.setSpeechRate(NATURAL_RATE)
+            tts?.let { engine ->
+                IgrisTtsHelper.applyDeepMaleProfile(engine, Locale("en", "IN"), NATURAL_PITCH, NATURAL_RATE)
+            }
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
                 override fun onDone(utteranceId: String?) {
