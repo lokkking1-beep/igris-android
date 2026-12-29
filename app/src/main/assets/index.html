@@ -5551,6 +5551,10 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           <div style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.12);width:100%;">
             <div id="sUpdateCountBadge" style="margin:0 0 8px;padding:6px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.3);background:rgba(15,23,42,0.55);color:#cbd5e1;font-size:11px;font-weight:700;text-align:center;">Checking available updates...</div>
             <button type="button" id="sSmartUpdate" onclick="window.igrisSmartUpdate && window.igrisSmartUpdate()" style="width:100%;padding:11px 14px;border-radius:10px;border:1px solid rgba(56,189,248,0.55);background:rgba(14,165,233,0.20);color:#e0f2fe;font-weight:700;cursor:pointer;position:relative;z-index:5;">🔄 Update Igris (Smart)</button>
+            <label style="display:flex;align-items:center;gap:8px;margin:8px 2px 2px;font-size:12px;color:#cbd5e1;cursor:pointer;">
+              <input type="checkbox" id="sAutoUpdateChk" ${(!window.igrisAutoUpdate || window.igrisAutoUpdate.isEnabled()) ? "checked" : ""}>
+              <span>Auto-Update (update dikhte hi khud download &amp; apply)</span>
+            </label>
             <div id="sUpdateStatus" style="margin-top:6px;font-size:12px;color:#cbd5e1;text-align:center;min-height:16px;">Ready — tap to check GitHub</div>
             <button type="button" id="sBeamFileBtn" onclick="window.IgrisNative && window.IgrisNative.pickFileToBeamToPc && window.IgrisNative.pickFileToBeamToPc()" style="width:100%;margin-top:8px;padding:10px 14px;border-radius:10px;border:1px solid rgba(250,204,21,0.45);background:rgba(250,204,21,0.14);color:#fef08a;font-weight:700;cursor:pointer;position:relative;z-index:5;">📤 Beam Photo / File to PC</button>
           </div>
@@ -5734,6 +5738,19 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
           storage.set("igris_tts", state.ttsEnabled);
           updateChrome(); closeModal(); showToast("Settings saved & synced!");
         });
+        const sAutoChk = body.querySelector("#sAutoUpdateChk");
+        if (sAutoChk && window.igrisAutoUpdate) {
+          sAutoChk.checked = window.igrisAutoUpdate.isEnabled();
+          sAutoChk.addEventListener("change", () => {
+            const on = Boolean(sAutoChk.checked);
+            window.igrisAutoUpdate.setEnabled(on);
+            const stEl = body.querySelector("#sUpdateStatus");
+            if (stEl) stEl.textContent = on ? "Auto-Update ON (30m background check)" : "Auto-Update OFF — manual button only";
+            if (on && window.IgrisNative && typeof window.IgrisNative.checkAutoUpdateIfDue === "function") {
+              window.IgrisNative.checkAutoUpdateIfDue();
+            }
+          });
+        }
         const sGroqTestBtn = body.querySelector("#sGroqTestBtn");
         const sGroqBadge = body.querySelector("#sGroqStatusBadge");
         if (sGroqTestBtn && sGroqBadge) {
@@ -9690,6 +9707,58 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     }
   };
 
+  // === Canonical Auto-Update Toggle Store (localStorage["igris_auto_update"] <-> SharedPreferences("igris_updater")) ===
+  window.igrisAutoUpdate = (function () {
+    var KEY = "igris_auto_update";
+    function isEnabled() {
+      try {
+        var raw = localStorage.getItem(KEY);
+        if (raw === null || raw === "") return true; // default ON
+        return String(raw).trim().toLowerCase() !== "false" && String(raw).trim() !== "0";
+      } catch (_) {
+        return true;
+      }
+    }
+    function syncNative(val) {
+      try {
+        if (window.IgrisNative && typeof window.IgrisNative.setAutoUpdateEnabled === "function") {
+          window.IgrisNative.setAutoUpdateEnabled(Boolean(val));
+          return true;
+        }
+      } catch (_) {}
+      return false;
+    }
+    function setEnabled(val) {
+      var on = Boolean(val);
+      try { localStorage.setItem(KEY, on ? "true" : "false"); } catch (_) {}
+      syncNative(on);
+      return on;
+    }
+    return { KEY: KEY, isEnabled: isEnabled, setEnabled: setEnabled, syncNative: syncNative };
+  })();
+
+  window.onIgrisUiUpdateReady = function () {
+    setSt("UI updated — Reload");
+    try {
+      if (document.getElementById("igrisUiReloadToast")) return;
+      var t = document.createElement("button");
+      t.id = "igrisUiReloadToast";
+      t.type = "button";
+      t.textContent = "✨ UI updated — Tap to Reload";
+      t.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);top:64px;z-index:2147483644;padding:8px 14px;border-radius:999px;border:1px solid rgba(56,189,248,0.65);background:rgba(12,24,42,0.96);color:#e0f2fe;font:700 12px system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.45);cursor:pointer;";
+      t.onclick = function () {
+        try {
+          if (window.IgrisNative && typeof window.IgrisNative.applyPendingUiUpdate === "function") {
+            window.IgrisNative.applyPendingUiUpdate();
+          } else {
+            location.reload();
+          }
+        } catch (_) { location.reload(); }
+      };
+      document.body.appendChild(t);
+    } catch (_) {}
+  };
+
   window.igrisSmartUpdate = async function() {
     setSt("Checking GitHub...");
     var N = window.IgrisNative;
@@ -9746,7 +9815,15 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     }
   };
 
-  setTimeout(function(){ window.refreshIgrisCiStatus(); }, 1000);
+  setTimeout(function(){
+    var enabled = window.igrisAutoUpdate.isEnabled();
+    window.igrisAutoUpdate.syncNative(enabled);
+    if (!enabled) {
+      setSt("Auto-Update OFF — manual only");
+      return;
+    }
+    window.refreshIgrisCiStatus();
+  }, 1000);
 })();
 </script>
 <script>
@@ -9845,10 +9922,17 @@ h2{color:#00e5ff;margin-top:0}.sec{margin:12px 0;padding:10px;border-left:3px so
     return 0;
   }
 
-  window.refreshIgrisUpdateCount = async function() {
+  window.refreshIgrisUpdateCount = async function(forceManual) {
     var el = document.getElementById("sUpdateCountBadge");
     if (!el) return;
     try {
+      if (!forceManual && window.igrisAutoUpdate && !window.igrisAutoUpdate.isEnabled()) {
+        el.style.borderColor = "rgba(148,163,184,0.3)";
+        el.style.background = "rgba(15,23,42,0.55)";
+        el.style.color = "#cbd5e1";
+        el.textContent = "Auto-Update OFF — manual check only";
+        return;
+      }
       var rlUntil = Number(localStorage.getItem("igris_gh_ratelimit_until") || 0) || 0;
       if (Date.now() < rlUntil) {
         el.textContent = "GitHub cooldown active — tap Update button";

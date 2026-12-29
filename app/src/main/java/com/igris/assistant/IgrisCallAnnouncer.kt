@@ -114,6 +114,7 @@ object IgrisCallAnnouncer {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile private var sessionActive = false
+    fun isCallSessionActive(): Boolean = sessionActive || IgrisCallReceiver.isRinging
     @Volatile private var sessionAnnounced = false
     @Volatile private var sessionAnswered = false
     @Volatile private var sessionVoiceAnswered = false

@@ -520,6 +520,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
             }
         }
+        if (requestCode == IgrisUpdater.REQUEST_INSTALL_PROMPT) {
+            IgrisUpdater.handleInstallPromptResult(this, resultCode)
+        }
         if (wakeLoopActive) scheduleWakeRestart(450L)
     }
 
@@ -687,9 +690,33 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             moveTaskToBack(true)
             return
         }
+        IgrisUpdater.checkPendingInstallCancelOnResume(this)
         if (wasWakeActiveBeforePause && wakeLoopActive) {
             scheduleWakeRestart(900L)
         }
+        // Zero-friction foreground auto-update (30m cooldown, orb/call/lock safe, respects toggle)
+        wakeHandler.postDelayed({
+            if (!isFinishing && !isDestroyed && !isDeviceLocked() &&
+                !IgrisWakeService.orbActive && !IgrisCallAnnouncer.isCallSessionActive() &&
+                IgrisUpdater.isAutoUpdateEnabled(this)
+            ) {
+                IgrisUpdater.checkAndUpdate(
+                    this,
+                    isAuto = true,
+                    onUiReady = { _ ->
+                        runOnUiThread {
+                            sendJs("window.onIgrisUiUpdateReady && window.onIgrisUiUpdateReady();")
+                        }
+                    },
+                    onStatus = { msg ->
+                        runOnUiThread {
+                            val q = JSONObject.quote(msg)
+                            sendJs("window.onIgrisUpdateStatus && window.onIgrisUpdateStatus($q);")
+                        }
+                    }
+                )
+            }
+        }, 3500L)
     }
 
     
@@ -970,6 +997,44 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         @JavascriptInterface
         fun getBuildNumber(): Int = IgrisUpdater.getInstalledBuild(act)
+
+        @JavascriptInterface
+        fun setAutoUpdateEnabled(enabled: Boolean) {
+            IgrisUpdater.setAutoUpdateEnabled(act, enabled)
+        }
+
+        @JavascriptInterface
+        fun isAutoUpdateEnabled(): Boolean = IgrisUpdater.isAutoUpdateEnabled(act)
+
+        @JavascriptInterface
+        fun checkAutoUpdateIfDue() {
+            if (!IgrisUpdater.isAutoUpdateEnabled(act)) return
+            IgrisUpdater.checkAndUpdate(
+                act,
+                isAuto = true,
+                onUiReady = { _ ->
+                    act.runOnUiThread {
+                        act.sendJs("window.onIgrisUiUpdateReady && window.onIgrisUiUpdateReady();")
+                    }
+                },
+                onStatus = { msg ->
+                    act.runOnUiThread {
+                        val q = org.json.JSONObject.quote(msg)
+                        act.sendJs("window.onIgrisUpdateStatus && window.onIgrisUpdateStatus($q);")
+                    }
+                }
+            )
+        }
+
+        @JavascriptInterface
+        fun applyPendingUiUpdate() {
+            val url = IgrisUpdater.getStartUrl(act)
+            act.runOnUiThread {
+                try {
+                    act.webView.loadUrl(url)
+                } catch (_: Exception) {}
+            }
+        }
 
         @JavascriptInterface
         fun checkGitHubUpdate() {
