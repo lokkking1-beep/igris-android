@@ -20,6 +20,25 @@ class IgrisNotifListener : NotificationListenerService() {
         fun getSummary(limit: Int = 3): List<String> {
             return recent.takeLast(limit).reversed()
         }
+
+        private val SENSITIVE_KEYWORDS = listOf(
+            "otp", "one time", "one-time", "verification code", "verification",
+            "passcode", "password", "passwd", "security code", "login code",
+            "mpin", "upi pin", "atm pin", "cvv", "cvc", "pin:", "pin ",
+            "debited", "credited", "debit card", "credit card", "debit",
+            "upi ref", "upi id", "bank txn", "net banking", "account balance",
+            "txn alert", "2fa"
+        )
+        private val SENSITIVE_WORD_RE = Regex("\\b(pin|cvv|cvc|upi|otp|mpin)\\b", RegexOption.IGNORE_CASE)
+        private val SENSITIVE_CODE_RE = Regex("\\b(pin|otp|code|cvv|mpin)\\b[^\\d]{0,12}\\d{3,8}", RegexOption.IGNORE_CASE)
+
+        fun isSensitiveNotification(title: String, text: String, subText: String = ""): Boolean {
+            val low = "$title $text $subText".lowercase(java.util.Locale.ROOT)
+            if (SENSITIVE_KEYWORDS.any { low.contains(it) }) return true
+            if (SENSITIVE_WORD_RE.containsMatchIn(low)) return true
+            if (SENSITIVE_CODE_RE.containsMatchIn(low)) return true
+            return false
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -35,6 +54,8 @@ class IgrisNotifListener : NotificationListenerService() {
         if (sbn.isOngoing) return
         if (pkg == packageName || pkg == "android" || pkg == "com.android.systemui") return
         if (title.isBlank() && text.isBlank()) return
+        // Block sensitive OTP / PIN / CVV / bank / UPI / password notifications before mirroring or storing
+        if (isSensitiveNotification(title, text, subText)) return
         if (pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b") {
             val isGroup = IgrisPcBridge.isGroupWhatsAppNotification(
                 title,

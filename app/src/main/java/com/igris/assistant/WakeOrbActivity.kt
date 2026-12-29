@@ -2104,7 +2104,16 @@ class WakeOrbActivity : Activity() {
         run {
             val nPrefs = getSharedPreferences("igris_nicknames", android.content.Context.MODE_PRIVATE)
             val lc = normCmd.lowercase().trim()
-            val saveM = Regex("^(?:yaad rakhna |save nickname |remember |nickname )?([\\p{L}0-9_]+)\\s+(?:ka\\s+matlab|matlab|means|as|is|=)\\s+(.+)$").find(lc)
+            val blockedNickKeys = setOf(
+                "weather", "mausam", "mosam", "battery", "sky", "time", "date", "news",
+                "phone", "mobile", "internet", "wifi", "today", "tomorrow", "kal", "aaj",
+                "this", "that", "it", "he", "she", "they", "what", "who", "where", "when",
+                "how", "why", "volume", "brightness", "screen", "pc", "laptop", "app"
+            )
+            // Require explicit save prefix when using "is"/"as"/"=" so "weather is nice" or "battery is low" never match
+            val explicitSaveM = Regex("^(?:yaad\\s+rakhna|yaad\\s+rakho|save\\s+nickname|remember|nickname)\\s+([\\p{L}0-9_]+)\\s+(?:ka\\s+matlab|matlab|means|as|is|=)\\s+(.+)$").find(lc)
+            val matlabSaveM = Regex("^([\\p{L}0-9_]+)\\s+(?:ka\\s+matlab|matlab)\\s+(.+)$").find(lc)
+            val saveM = explicitSaveM ?: matlabSaveM
             val delM = Regex("^(?:forget|delete|remove|hatao)\\s+(?:nickname\\s+)?([\\p{L}0-9_]+)$").find(lc)
             if (lc.contains("list nickname") || lc.contains("nicknames dikhao") || lc.contains("saved nickname")) {
                 val all = nPrefs.all
@@ -2125,7 +2134,7 @@ class WakeOrbActivity : Activity() {
             } else if (saveM != null && !lc.contains("kya") && !lc.contains("what") && !lc.contains("call") && !lc.contains("whatsapp")) {
                 val nick = saveM.groupValues[1].trim()
                 val real = saveM.groupValues[2].trim()
-                if (nick.length >= 2 && real.length >= 2) {
+                if (nick.length >= 2 && real.length >= 2 && nick !in blockedNickKeys) {
                     nPrefs.edit().putString(nick, real).apply()
                     val msg = "Yaad rakh liya boss! $nick matlab $real."
                     statusTv.text = msg

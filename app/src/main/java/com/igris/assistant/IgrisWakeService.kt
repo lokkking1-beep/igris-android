@@ -138,19 +138,62 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
         }, waitMs)
     }
 
+    private fun safeEnterForeground(notif: Notification, withMicType: Boolean): Boolean {
+        return try {
+            if (withMicType && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(901, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                startForeground(901, notif)
+            }
+            true
+        } catch (_: Exception) {
+            try {
+                startForeground(901, notif)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    private fun safeStopForegroundAndSelf() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Exception) {}
+        try { stopSelf() } catch (_: Exception) {}
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val notif = buildNotification()
+        val hasMic = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
         if (intent?.action == ACTION_STOP) {
             running = false
-            stopSelf()
+            // Android 12+: satisfy foreground contract before stopSelf() when started via startForegroundService()
+            safeEnterForeground(notif, withMicType = false)
+            safeStopForegroundAndSelf()
             return START_NOT_STICKY
         }
-        val notif = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) { stopSelf(); return START_NOT_STICKY }
-        startForeground(901, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        } else {
-            startForeground(901, notif)
+
+        if (!hasMic) {
+            running = false
+            safeEnterForeground(notif, withMicType = false)
+            safeStopForegroundAndSelf()
+            return START_NOT_STICKY
         }
+
+        if (!safeEnterForeground(notif, withMicType = true)) {
+            running = false
+            safeStopForegroundAndSelf()
+            return START_NOT_STICKY
+        }
+
         try { wakeLock?.acquire() } catch (_: Exception) {}
         if (!running) {
             running = true

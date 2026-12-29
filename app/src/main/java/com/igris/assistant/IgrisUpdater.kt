@@ -225,19 +225,63 @@ object IgrisUpdater {
 
     private const val PREFS_NAME = "igris_updater_prefs"
     private const val KEY_LIVE_UI_BUILD = "live_index_apk_build"
+    private const val KEY_LIVE_UI_SHA256 = "live_index_sha256"
+    private const val MIN_LIVE_HTML_BYTES = 50_000
+
+    private fun sha256Hex(bytes: ByteArray): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val digest = md.digest(bytes)
+        val sb = StringBuilder(digest.size * 2)
+        for (b in digest) {
+            sb.append(String.format(java.util.Locale.US, "%02x", b.toInt() and 0xFF))
+        }
+        return sb.toString()
+    }
+
+    fun isValidLiveHtml(html: String): Boolean {
+        if (html.length < MIN_LIVE_HTML_BYTES) return false
+        val low = html.lowercase(java.util.Locale.ROOT)
+        return low.contains("<html") &&
+            low.contains("</html>") &&
+            low.contains("<head") &&
+            low.contains("</body>") &&
+            low.contains("<script") &&
+            low.contains("</script>") &&
+            low.contains("igris") &&
+            low.contains("handlesend")
+    }
+
+    private fun verifyStoredLiveHtml(ctx: Context, f: File, expectedHash: String): Boolean {
+        return try {
+            if (!f.exists() || f.length() < MIN_LIVE_HTML_BYTES.toLong()) return false
+            val bytes = f.readBytes()
+            val text = String(bytes, Charsets.UTF_8)
+            if (!isValidLiveHtml(text)) return false
+            if (expectedHash.isNotBlank() && sha256Hex(bytes) != expectedHash) return false
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     fun getStartUrl(ctx: Context): String {
         val f = File(ctx.filesDir, "live_index.html")
         if (f.exists()) {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val savedBuild = prefs.getInt(KEY_LIVE_UI_BUILD, 0)
+            val savedHash = prefs.getString(KEY_LIVE_UI_SHA256, "").orEmpty()
             val installedBuild = getInstalledBuild(ctx)
             if (installedBuild > 0 && savedBuild < installedBuild) {
                 f.delete()
-                prefs.edit().remove(KEY_LIVE_UI_BUILD).apply()
+                prefs.edit().remove(KEY_LIVE_UI_BUILD).remove(KEY_LIVE_UI_SHA256).apply()
                 return "file:///android_asset/index.html"
             }
-            if (f.length() > 50_000L) return "file://${f.absolutePath}"
+            if (verifyStoredLiveHtml(ctx, f, savedHash)) {
+                return "file://${f.absolutePath}"
+            }
+            // Corrupt or tampered live_index.html — drop it so built-in HUD is never shadowed
+            f.delete()
+            prefs.edit().remove(KEY_LIVE_UI_BUILD).remove(KEY_LIVE_UI_SHA256).apply()
         }
         return "file:///android_asset/index.html"
     }
@@ -245,12 +289,19 @@ object IgrisUpdater {
     fun resetLiveHtml(ctx: Context): String {
         val f = File(ctx.filesDir, "live_index.html")
         if (f.exists()) f.delete()
-        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().remove(KEY_LIVE_UI_BUILD).apply()
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_LIVE_UI_BUILD)
+            .remove(KEY_LIVE_UI_SHA256)
+            .apply()
         return "file:///android_asset/index.html"
     }
 
     fun updateLiveHtml(ctx: Context, onStatus: (String) -> Unit, onDone: (String?) -> Unit) {
         Thread {
+            val tmp = File(ctx.filesDir, "live_index.html.tmp")
+            val bak = File(ctx.filesDir, "live_index.html.bak")
+            val out = File(ctx.filesDir, "live_index.html")
             try {
                 onStatus("Downloading latest UI/JS...")
                 val url = "$RAW_INDEX_URL?ts=${System.currentTimeMillis()}"
@@ -271,8 +322,7 @@ object IgrisUpdater {
                 val html = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 conn.disconnect()
 
-                val low = html.lowercase()
-                if (html.length < 50_000 || !low.contains("<html") || !low.contains("</html>")) {
+                if (!isValidLiveHtml(html)) {
                     onStatus("Downloaded HTML invalid — purana UI safe hai.")
                     onDone(null)
                     return@Thread
@@ -283,19 +333,46 @@ object IgrisUpdater {
                 } else {
                     html
                 }
+                val finalBytes = finalHtml.toByteArray(Charsets.UTF_8)
+                val expectedHash = sha256Hex(finalBytes)
 
-                val tmp = File(ctx.filesDir, "live_index.html.tmp")
-                val out = File(ctx.filesDir, "live_index.html")
-                tmp.writeText(finalHtml, Charsets.UTF_8)
-                if (out.exists()) out.delete()
-                tmp.renameTo(out)
+                if (tmp.exists()) tmp.delete()
+                tmp.writeBytes(finalBytes)
+                val writtenHash = sha256Hex(tmp.readBytes())
+                if (writtenHash != expectedHash || !isValidLiveHtml(String(tmp.readBytes(), Charsets.UTF_8))) {
+                    tmp.delete()
+                    onStatus("UI integrity check failed — purana UI safe hai.")
+                    onDone(null)
+                    return@Thread
+                }
+
+                // Atomic swap with .bak rollback so corrupt/partial write never shadows built-in HUD
+                if (bak.exists()) bak.delete()
+                val hadOld = out.exists()
+                if (hadOld && !out.renameTo(bak)) {
+                    tmp.delete()
+                    onStatus("UI swap failed — purana UI safe hai.")
+                    onDone(null)
+                    return@Thread
+                }
+                if (!tmp.renameTo(out)) {
+                    if (hadOld && bak.exists()) bak.renameTo(out)
+                    tmp.delete()
+                    onStatus("UI save failed — purana UI safe hai.")
+                    onDone(null)
+                    return@Thread
+                }
+                if (bak.exists()) bak.delete()
+
                 ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
                     .putInt(KEY_LIVE_UI_BUILD, getInstalledBuild(ctx))
+                    .putString(KEY_LIVE_UI_SHA256, expectedHash)
                     .apply()
-                onStatus("UI updated (${finalHtml.length / 1024} KB)! Reloading...")
+                onStatus("UI updated (${finalBytes.size / 1024} KB)! Reloading...")
                 onDone("file://${out.absolutePath}")
             } catch (e: Exception) {
+                try { if (tmp.exists()) tmp.delete() } catch (_: Exception) {}
                 onStatus("UI update error: ${e.message ?: "unknown"}")
                 onDone(null)
             }

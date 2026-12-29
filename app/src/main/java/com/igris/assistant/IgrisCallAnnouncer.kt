@@ -712,7 +712,9 @@ object IgrisCallAnnouncer {
                 }
                 destroyRecognizer()
                 val sr = SpeechRecognizer.createSpeechRecognizer(appCtx)
-                speechRecognizer = sr
+                synchronized(lock) {
+                    speechRecognizer = sr
+                }
                 sr.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {}
                     override fun onBeginningOfSpeech() {}
@@ -720,12 +722,12 @@ object IgrisCallAnnouncer {
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {}
                     override fun onError(error: Int) {
-                        destroyRecognizer()
+                        destroyRecognizer(sr)
                         scheduleRepeatIfNeeded(appCtx)
                     }
                     override fun onResults(results: Bundle?) {
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                        destroyRecognizer()
+                        destroyRecognizer(sr)
                         handleVoiceMatches(appCtx, matches)
                     }
                     override fun onPartialResults(partialResults: Bundle?) {}
@@ -738,7 +740,7 @@ object IgrisCallAnnouncer {
                 }
                 sr.startListening(intent)
                 val tr = Runnable {
-                    destroyRecognizer()
+                    destroyRecognizer(sr)
                     scheduleRepeatIfNeeded(appCtx)
                 }
                 synchronized(lock) {
@@ -824,15 +826,28 @@ object IgrisCallAnnouncer {
         } catch (_: Exception) {}
     }
 
-    private fun destroyRecognizer() {
-        synchronized(lock) {
-            voiceTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
-            voiceTimeoutRunnable = null
+    private fun destroyRecognizer(expected: SpeechRecognizer? = null) {
+        val cleanup = Runnable {
+            val target: SpeechRecognizer? = synchronized(lock) {
+                if (expected == null || speechRecognizer === expected) {
+                    voiceTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                    voiceTimeoutRunnable = null
+                    val old = speechRecognizer
+                    speechRecognizer = null
+                    old
+                } else {
+                    null
+                }
+            }
+            target?.let { sr ->
+                try { sr.cancel() } catch (_: Exception) {}
+                try { sr.destroy() } catch (_: Exception) {}
+            }
         }
-        mainHandler.post {
-            try { speechRecognizer?.cancel() } catch (_: Exception) {}
-            try { speechRecognizer?.destroy() } catch (_: Exception) {}
-            speechRecognizer = null
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            cleanup.run()
+        } else {
+            mainHandler.post(cleanup)
         }
     }
 
