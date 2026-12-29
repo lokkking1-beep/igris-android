@@ -350,7 +350,11 @@ class IgrisWakeService : Service(), TextToSpeech.OnInitListener, RecognitionList
             screenWl.acquire(4500L)
 
             val launch = Intent(this, WakeOrbActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION
+                )
                 putExtra("from_wake_word", true)
                 putExtra("wake_text", commandText)
             }

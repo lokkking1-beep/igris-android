@@ -82,10 +82,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
             } catch (_: Exception) {}
         }, 1800L)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
-        }
+        // Keep MainActivity off the lock screen; only WakeOrbActivity shows when locked.
         requestIgrisPermissions()
         tts = try {
             TextToSpeech(this, this, "com.google.android.tts")
@@ -717,8 +714,28 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun isDeviceLocked(): Boolean {
+        return try {
+            val km = getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+            km.isKeyguardLocked
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (isDeviceLocked()) {
+            moveTaskToBack(true)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        if (isDeviceLocked()) {
+            moveTaskToBack(true)
+            return
+        }
         if (wasWakeActiveBeforePause && wakeLoopActive) {
             scheduleWakeRestart(900L)
         }
@@ -734,6 +751,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun handleWakeIntent(intent: Intent?) {
         if (intent?.getBooleanExtra("from_wake_word", false) != true) return
+        if (isDeviceLocked()) {
+            moveTaskToBack(true)
+            return
+        }
         val text = intent.getStringExtra("wake_text")?.trim().orEmpty()
         val hasCmd = text.replace(Regex("(?<![a-z])(arise|a rise|igris|igrees|egres|egris|iris|agree)(?![a-z])"), "").trim().isNotEmpty()
         if (hasCmd) {

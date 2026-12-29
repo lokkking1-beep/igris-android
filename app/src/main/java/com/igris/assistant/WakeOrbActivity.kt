@@ -201,9 +201,18 @@ class WakeOrbActivity : Activity() {
         stopRecognizer()
         stopAllOrbAudio()
         handler.removeCallbacksAndMessages(null)
-        finish()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            finishAndRemoveTask()
+        } else {
+            finish()
+        }
         @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        closeOrbSmoothly()
     }
 
     private fun playWakeBeep() {
